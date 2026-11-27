@@ -1,0 +1,295 @@
+"""Project data model, JSON persistence and CSV import/export."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import shutil
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+FORMAT_VERSION = 1
+PIXEL_CONVENTION = (
+    "colmap: origin at the top-left corner of the top-left pixel, pixel centres at +0.5"
+)
+
+_LABEL_KEYS = ("label", "marker_label", "marker_name", "marker", "name", "id")
+_IMAGE_KEYS = ("image_name", "image_label", "image", "photo", "camera")
+
+
+@dataclass
+class Point:
+    """A measured point: optional world coordinates and image observations."""
+
+    label: str
+    world: list[float] | None = None
+    observations: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+
+@dataclass
+class Sources:
+    """Where the session's inputs live, so a project can be resumed alone.
+
+    Paths are absolute in memory. On disk they are relative to the project
+    file when the data is within two folders up (so project + data can be
+    moved together), absolute otherwise.
+    """
+
+    image_dir: Path | None = None
+    reconstruction: Path | None = None
+    georeferenced: bool = False
+
+
+@dataclass
+class Project:
+    """All points of a collimation session."""
+
+    points: dict[str, Point] = field(default_factory=dict)
+    sources: Sources = field(default_factory=Sources)
+
+    def point(self, label: str) -> Point:
+        """Get a point, creating it if missing."""
+        return self.points.setdefault(label, Point(label))
+
+
+_MAX_UP_LEVELS = 2
+
+
+def _rel(path: Path | None, base: Path) -> str | None:
+    """Relative to `base` if the data sits near the project, else absolute."""
+    if path is None:
+        return None
+    rel = Path(os.path.relpath(path, base))
+    if rel.parts[: _MAX_UP_LEVELS + 1].count("..") > _MAX_UP_LEVELS:
+        return Path(path).as_posix()
+    return rel.as_posix()
+
+
+def _abs(path: str | None, base: Path) -> Path | None:
+    return None if path is None else (base / path).resolve()
+
+
+def project_to_dict(project: Project, base: Path | str = ".") -> dict:
+    """Serialise a project; source paths are written relative to `base`."""
+    base = Path(base).resolve()
+    src = project.sources
+    return {
+        "version": FORMAT_VERSION,
+        "pixel_convention": PIXEL_CONVENTION,
+        "sources": {
+            "image_dir": _rel(src.image_dir, base),
+            "reconstruction": _rel(src.reconstruction, base),
+            "georeferenced": src.georeferenced,
+        },
+        "points": {
+            p.label: {
+                "world": p.world,
+                "observations": {
+                    name: {"x": x, "y": y} for name, (x, y) in p.observations.items()
+                },
+            }
+            for p in project.points.values()
+        },
+    }
+
+
+def project_from_dict(data: dict, base: Path | str = ".") -> Project:
+    """Inverse of `project_to_dict`."""
+    if data.get("version", FORMAT_VERSION) > FORMAT_VERSION:
+        raise ValueError(f"unsupported project version {data['version']}")
+    base = Path(base).resolve()
+    src = data.get("sources", {})
+    project = Project(
+        sources=Sources(
+            _abs(src.get("image_dir"), base),
+            _abs(src.get("reconstruction"), base),
+            bool(src.get("georeferenced", False)),
+        )
+    )
+    for label, p in data.get("points", {}).items():
+        project.points[label] = Point(
+            label,
+            p.get("world"),
+            {n: (o["x"], o["y"]) for n, o in p.get("observations", {}).items()},
+        )
+    return project
+
+
+def save_project(project: Project, path: Path | str) -> None:
+    """Write the project as JSON, atomically (temp file + rename)."""
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(project_to_dict(project, path.parent), indent=2))
+    os.replace(tmp, path)
+
+
+def backup_project(path: Path | str) -> Path:
+    """Copy the project to `<name>.json.bak` before a session starts editing it.
+
+    Autosave rewrites the file on every edit; the backup keeps the state at
+    the start of the session.
+    """
+    path = Path(path)
+    backup = path.with_suffix(path.suffix + ".bak")
+    shutil.copy2(path, backup)
+    return backup
+
+
+def load_project(path: Path | str) -> Project:
+    """Read a project JSON file."""
+    path = Path(path)
+    return project_from_dict(json.loads(path.read_text()), path.parent)
+
+
+def _parse_table(text: str) -> list[dict[str, str]]:
+    """Parse CSV text with `,`, `;` or tab delimiter; keys lower-cased."""
+    text = text.lstrip("\ufeff")
+    if not text.strip():
+        return []
+    dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=",;\t")
+    rows = csv.DictReader(io.StringIO(text), dialect=dialect)
+    return [
+        {k.strip().lower(): (v or "").strip() for k, v in r.items() if k} for r in rows
+    ]
+
+
+def _pick(row: dict[str, str], keys: Iterable[str], source: str) -> str:
+    """Value of the first key of `keys` present in the row."""
+    for key in keys:
+        if key in row:
+            return row[key]
+    raise KeyError(f"{source}: none of the columns {list(keys)} found")
+
+
+def parse_world_csv(text: str, source: str = "world CSV") -> dict[str, list[float]]:
+    """Parse world coordinates: a label column plus `X`, `Y`, `Z`.
+
+    Column names are case-insensitive; extra columns are ignored.
+    """
+    return {
+        _pick(r, _LABEL_KEYS, source): [float(r["x"]), float(r["y"]), float(r["z"])]
+        for r in _parse_table(text)
+    }
+
+
+def read_world_csv(path: Path | str) -> dict[str, list[float]]:
+    """`parse_world_csv` on a file."""
+    return parse_world_csv(Path(path).read_text(encoding="utf-8-sig"), str(path))
+
+
+def parse_observations_csv(
+    text: str,
+    image_names: Iterable[str],
+    match_regex: str | None = None,
+    source: str = "observations CSV",
+) -> tuple[list[tuple[str, str, float, float]], list[str]]:
+    """Parse image observations and match them to the session's images.
+
+    Accepted columns: image (`image_name`/`image_label`/...), label
+    (`marker_name`/`marker_label`/...), and `x`, `y` or `u`, `v`.
+
+    Matching: exact name, then file stem; with `match_regex`, the first
+    capture group of the regex applied to both sides (e.g. `^([^_]+)_` to
+    match by camera station when the observations come from another epoch).
+
+    Returns:
+        `(observations, unmatched)`: (image_name, label, x, y) tuples and the
+        image labels that matched no image.
+    """
+    names = list(image_names)
+    by_name = {n: n for n in names}
+    by_stem = {Path(n).stem: n for n in names}
+    regex = re.compile(match_regex) if match_regex else None
+
+    def key(s: str) -> str | None:
+        m = regex.search(s) if regex else None
+        return m.group(1) if m else None
+
+    by_key = {key(n): n for n in names} if regex else {}
+    out, unmatched = [], []
+    for r in _parse_table(text):
+        image = _pick(r, _IMAGE_KEYS, source)
+        name = (
+            by_key.get(key(image))
+            if regex
+            else by_name.get(image) or by_stem.get(Path(image).stem)
+        )
+        if name is None:
+            unmatched.append(image)
+            continue
+        x = float(r["x"] if "x" in r else r["u"])
+        y = float(r["y"] if "y" in r else r["v"])
+        out.append((name, _pick(r, _LABEL_KEYS, source), x, y))
+    return out, sorted(set(unmatched))
+
+
+def read_observations_csv(
+    path: Path | str,
+    image_names: Iterable[str],
+    match_regex: str | None = None,
+) -> tuple[list[tuple[str, str, float, float]], list[str]]:
+    """`parse_observations_csv` on a file."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    return parse_observations_csv(text, image_names, match_regex, str(path))
+
+
+def merge_world(project: Project, world: dict[str, list[float]]) -> int:
+    """Set world coordinates (surveyed values always win); returns the count."""
+    for label, xyz in world.items():
+        project.point(label).world = [float(v) for v in xyz]
+    return len(world)
+
+
+def merge_observations(
+    project: Project,
+    observations: Iterable[tuple[str, str, float, float]],
+    overwrite: bool = False,
+) -> tuple[int, int]:
+    """Add observations; existing ones are kept unless `overwrite`.
+
+    Returns:
+        `(imported, kept)` counts.
+    """
+    imported = kept = 0
+    for name, label, x, y in observations:
+        current = project.point(label).observations
+        if name in current and not overwrite:
+            kept += 1  # never clobber edits saved in the project
+            continue
+        current[name] = (float(x), float(y))
+        imported += 1
+    return imported, kept
+
+
+CSV_STYLES = ("markers", "world")
+
+
+def export_csv(project: Project, style: str = "markers") -> str:
+    """Export the project as CSV text.
+
+    Args:
+        project: The project.
+        style: `markers` -> one row per measurement, `image_name,marker_name,u,v`
+            (pycolmap_ba `MarkerConstraints.observations`); `world` -> one row
+            per point with world coordinates, `marker_name,X,Y,Z` (the
+            matching `MarkerConstraints.xyz`; points without them are skipped).
+    """
+    if style not in CSV_STYLES:
+        raise ValueError(f"unknown CSV style {style!r}, use one of {CSV_STYLES}")
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    if style == "world":
+        writer.writerow(("marker_name", "X", "Y", "Z"))
+        for point in project.points.values():
+            if point.world is not None:
+                writer.writerow((point.label, *(f"{v:.4f}" for v in point.world)))
+    else:
+        writer.writerow(("image_name", "marker_name", "u", "v"))
+        for point in project.points.values():
+            for name, (x, y) in sorted(point.observations.items()):
+                writer.writerow((name, point.label, f"{x:.3f}", f"{y:.3f}"))
+    return buf.getvalue()

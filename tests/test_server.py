@@ -1,0 +1,178 @@
+from PIL import Image
+
+from gcp_collimator.project import Project, load_project
+from gcp_collimator.server import Session, create_app
+
+
+def test_api_roundtrip(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project_path = tmp_path / "p.json"
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, project_path)).test_client()
+
+    state = client.get("/api/state").get_json()
+    assert state["images"][0] == {
+        "name": "a.jpg",
+        "width": 40,
+        "height": 30,
+        "oriented": False,
+        "focal": None,
+    }
+    assert client.post("/api/points", json={"label": "D63"}).status_code == 200
+    r = client.put("/api/points/D63/observations/a.jpg", json={"x": 1.25, "y": 2.5})
+    assert r.get_json()["status"]["a.jpg"]["measured"] == [1.25, 2.5]
+    assert load_project(project_path).points["D63"].observations == {
+        "a.jpg": (1.25, 2.5)
+    }
+
+    csv = client.get("/api/export.csv?style=markers").get_data(as_text=True)
+    assert "a.jpg,D63,1.250,2.500" in csv
+    point = client.get("/api/state").get_json()["points"][0]
+    assert point["stats"] == {"n_images": 1, "reproj_px": None, "world_m": None}
+    assert client.get("/api/images/a.jpg").status_code == 200
+    assert client.get("/api/images/../p.json").status_code == 404
+
+
+def test_import_from_ui(tmp_path):
+    import io
+
+    images = tmp_path / "imgs"
+    images.mkdir()
+    Image.new("RGB", (40, 30)).save(images / "cam01_x.jpg")
+    project_path = tmp_path / "p.json"
+    client = create_app(Session(Project(), project_path)).test_client()
+    assert client.get("/api/state").get_json()["images"] == []
+
+    # observations need images first
+    obs = b"image_label,marker_label,x,y\ncam01_y,D63,1,2\n"
+    r = client.post(
+        "/api/import/markers",
+        data={"observations": (io.BytesIO(obs), "o.csv")},
+        content_type="multipart/form-data",
+    )
+    assert r.status_code == 400 and "images" in r.get_json()["error"]
+
+    assert client.post(
+        "/api/sources/images", json={"path": str(images)}
+    ).get_json() == {"n_images": 1}
+    assert client.get(f"/api/fs?path={images}").get_json()["n_images"] == 1
+    r = client.post(
+        "/api/import/markers",
+        data={
+            "world": (io.BytesIO(b"Label;X;Y;Z\nD63;1;2;3\n"), "w.csv"),
+            "observations": (io.BytesIO(obs), "o.csv"),
+            "match_regex": "^([^_]+)_",
+        },
+        content_type="multipart/form-data",
+    )
+    assert r.get_json() == {"world": 1, "imported": 1, "kept": 0, "unmatched": []}
+    saved = load_project(project_path)
+    assert saved.points["D63"].observations == {"cam01_x.jpg": (1.0, 2.0)}
+    assert saved.sources.image_dir == images.resolve()
+    r = client.post("/api/sources/reconstruction", json={"path": str(images)})
+    assert r.status_code == 400 and "COLMAP" in r.get_json()["error"]
+
+
+def test_open_project(tmp_path):
+    from gcp_collimator.project import save_project
+
+    images = tmp_path / "imgs"
+    images.mkdir()
+    Image.new("RGB", (40, 30)).save(images / "a.jpg")
+    other = Project()
+    other.sources.image_dir = images
+    other.sources.reconstruction = tmp_path / "gone"  # moved / deleted
+    other.point("D63").observations["a.jpg"] = (1.0, 2.0)
+    save_project(other, tmp_path / "other.json")
+
+    session = Session(Project(), tmp_path / "first.json")
+    client = create_app(session).test_client()
+    r = client.post("/api/project/open", json={"path": str(tmp_path / "other.json")})
+    body = r.get_json()
+    assert body["n_images"] == 1 and body["n_points"] == 1
+    assert body["warnings"] == [f"reconstruction not found: {tmp_path / 'gone'}"]
+    state = client.get("/api/state").get_json()
+    assert state["project_path"] == str(tmp_path / "other.json")
+    assert (tmp_path / "other.json.bak").exists()
+    # edits now go to the opened file
+    client.put("/api/points/D63/observations/a.jpg", json={"x": 5, "y": 6})
+    assert load_project(tmp_path / "other.json").points["D63"].observations == {
+        "a.jpg": (5.0, 6.0)
+    }
+    r = client.post("/api/project/open", json={"path": str(tmp_path / "nope.json")})
+    assert r.status_code == 400
+    listing = client.get(f"/api/fs?path={tmp_path}&json=1").get_json()
+    assert "other.json" in listing["files"]
+
+
+def test_delete_point(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    for label in ("D63", "D66"):
+        client.post("/api/points", json={"label": label})
+    client.put("/api/points/D63/observations/a.jpg", json={"x": 1, "y": 2})
+    assert client.delete("/api/points/D63").status_code == 200
+    assert [p["label"] for p in client.get("/api/state").get_json()["points"]] == [
+        "D66"
+    ]
+    assert list(load_project(tmp_path / "p.json").points) == ["D66"]
+
+
+def test_export_save_dialog(tmp_path, monkeypatch):
+    from gcp_collimator import native_dialog
+
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    client.post("/api/points", json={"label": "D63"})
+    client.put("/api/points/D63/observations/a.jpg", json={"x": 1, "y": 2})
+
+    chosen = tmp_path / "out" / "mine.csv"
+    chosen.parent.mkdir()
+    asked = {}
+
+    def fake(start, name, title):
+        asked.update(start=start, name=name)
+        return chosen
+
+    monkeypatch.setattr(native_dialog, "pick_save", fake)
+    r = client.post("/api/export/save", json={"style": "markers"}).get_json()
+    assert r == {"path": str(chosen), "folder": str(chosen.parent)}
+    assert asked["name"] == "p_markers.csv"
+    assert chosen.read_text().splitlines() == [
+        "image_name,marker_name,u,v",
+        "a.jpg,D63,1.000,2.000",
+    ]
+    # cancelled dialog: nothing written, no error
+    monkeypatch.setattr(native_dialog, "pick_save", lambda *a: None)
+    assert client.post("/api/export/save", json={"style": "world"}).get_json() == {
+        "path": None
+    }
+
+    # no desktop: clear error, so the UI falls back to a download
+    def no_desktop(*a):
+        raise RuntimeError("no native dialog available")
+
+    monkeypatch.setattr(native_dialog, "pick_save", no_desktop)
+    assert client.post("/api/export/save", json={"style": "markers"}).status_code == 400
+    assert client.post("/api/export/save", json={"style": "bad"}).status_code == 400
+
+
+def test_save_dialog_command(monkeypatch):
+    from pathlib import Path
+
+    from gcp_collimator import native_dialog
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(native_dialog.sys, "platform", "linux")
+    monkeypatch.setattr(native_dialog.shutil, "which", lambda n: "/usr/bin/" + n)
+    cmd = native_dialog._command(Path("/data/x_markers.csv"), "t", "save")
+    assert cmd[:3] == ["kdialog", "--getsavefilename", "/data/x_markers.csv"]
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
+    cmd = native_dialog._command(Path("/data/x_markers.csv"), "t", "save")
+    assert cmd[0] == "zenity" and "--save" in cmd and "--confirm-overwrite" in cmd

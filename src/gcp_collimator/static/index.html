@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GCP collimator</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <section>
+      <h2>Project</h2>
+      <div class="buttons">
+        <button id="btn-open" type="button" title="Open a collimation project (.json): restores images, reconstruction and markers">Open project…</button>
+      </div>
+      <p id="project-name" class="muted small"></p>
+    </section>
+    <section>
+      <h2>Import</h2>
+      <div class="buttons">
+        <button id="btn-images" type="button">Images…</button>
+        <button id="btn-reconstruction" type="button">Reconstruction…</button>
+        <button id="btn-markers" type="button">Markers…</button>
+      </div>
+      <p id="sources" class="muted small"></p>
+    </section>
+    <section>
+      <h2>Points</h2>
+      <form id="add-point">
+        <input id="new-label" placeholder="new point label" autocomplete="off">
+        <button type="submit">Add</button>
+      </form>
+      <div class="tablebox">
+        <table id="points" class="grid">
+          <thead><tr>
+            <th data-key="label" title="point label">Point</th>
+            <th data-key="n" class="num" title="number of images with a measurement">Img</th>
+            <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
+            <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
+            <th></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="images-section">
+      <h2>Images <span id="active-label" class="muted"></span></h2>
+      <label id="filter-row" class="option" hidden>
+        <input type="checkbox" id="only-visible" checked> only images that may see the point
+      </label>
+      <label id="scale-row" class="option" hidden>
+        <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
+      </label>
+      <div class="tablebox">
+        <table id="images" class="grid">
+          <thead><tr>
+            <th>Image</th>
+            <th title="measured / predicted position / epipolar line">State</th>
+            <th class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section>
+      <h2>Export</h2>
+      <div class="buttons">
+        <button type="button" class="export" data-style="markers"
+           title="image_name,marker_name,u,v - one row per measurement (MarkerConstraints.observations)">CSV image coordinates…</button>
+        <button type="button" class="export" data-style="world"
+           title="marker_name,X,Y,Z - one row per point (MarkerConstraints.xyz)">CSV world coordinates…</button>
+      </div>
+      <p class="muted small">Autosaved to <span id="project-path"></span></p>
+    </section>
+    <details>
+      <summary>Keys</summary>
+      <table class="keys small">
+        <tr><td>click</td><td>place / move the active point</td></tr>
+        <tr><td>drag, wheel</td><td>pan, zoom</td></tr>
+        <tr><td>PgDn / PgUp, N / P</td><td>next / previous image (same zoom, centred on the point)</td></tr>
+        <tr><td>J / K</td><td>next / previous point</td></tr>
+        <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
+        <tr><td>Del</td><td>delete the measurement in this image</td></tr>
+        <tr><td>Shift+Del</td><td>delete the whole active point (asks first); also the × in the table</td></tr>
+        <tr><td>arrows</td><td>nudge the measurement 0.1 px (Shift: 1 px)</td></tr>
+        <tr><td>F / 1</td><td>fit image / zoom 1:1</td></tr>
+        <tr><td>C</td><td>centre on the active point</td></tr>
+      </table>
+    </details>
+  </aside>
+  <main>
+    <canvas id="view"></canvas>
+    <footer id="status">
+      <span id="st-image">no image</span>
+      <span id="st-cursor"></span>
+      <span id="st-zoom"></span>
+      <span id="st-msg"></span>
+    </footer>
+  </main>
+  <!-- Folder picker on the machine running the server (images, reconstruction) -->
+  <dialog id="dlg-folder">
+    <h3 id="fd-title"></h3>
+    <div id="fd-help" class="help"></div>
+    <div class="row">
+      <button id="fd-native" type="button" hidden>Browse… (system dialog)</button>
+    </div>
+    <div id="fd-places" class="places"></div>
+    <div id="fd-crumbs" class="crumbs"></div>
+    <form id="fd-go" class="row">
+      <input id="fd-path" spellcheck="false" autocomplete="off" title="type or paste a path, then Enter">
+      <button type="submit">Go</button>
+    </form>
+    <ul id="fd-dirs" class="list folder-list"></ul>
+    <p id="fd-info" class="small"></p>
+    <div id="fd-options"></div>
+    <p id="fd-error" class="bad small"></p>
+    <div class="buttons right">
+      <button id="fd-clear" type="button" class="secondary" hidden>Remove orientation</button>
+      <button id="fd-cancel" type="button" class="secondary">Cancel</button>
+      <button id="fd-ok" type="button">Use this folder</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-markers">
+    <h3>Import markers</h3>
+    <div class="help">
+      <p>Load any combination of the files below. CSV files may use <code>,</code>
+        <code>;</code> or tab as separator; column names are case-insensitive and
+        extra columns are ignored.</p>
+      <dl>
+        <dt>World coordinates (CSV)</dt>
+        <dd>One row per point: a label column (<code>label</code>, <code>name</code>,
+          <code>marker_name</code>, …) and <code>X</code>, <code>Y</code>, <code>Z</code>.
+          Values replace the coordinates already in the project.
+          <pre>Label;X;Y;Z
+D63;6460.146;10872.680;1975.736</pre></dd>
+        <dt>Image coordinates (CSV)</dt>
+        <dd>One row per point and image: an image column (<code>image_name</code>,
+          <code>image_label</code>, …), a label column (<code>marker_name</code>,
+          <code>marker_label</code>, …) and <code>x</code>, <code>y</code> (or
+          <code>u</code>, <code>v</code>) in pixels, COLMAP convention (origin at the
+          top-left corner of the top-left pixel). Images are matched by name, then by
+          file stem. Requires the images to be loaded.
+          <pre>image_name,marker_name,u,v
+cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
+        <dt>Project (JSON)</dt>
+        <dd>Another gcp-collimator project: its world and image coordinates are
+          merged into this one.</dd>
+      </dl>
+    </div>
+    <form id="mk-form">
+      <label class="field">World coordinates <input type="file" name="world" accept=".csv,.txt,.tsv"></label>
+      <label class="field">Image coordinates <input type="file" name="observations" accept=".csv,.txt,.tsv"></label>
+      <label class="field">Project <input type="file" name="project" accept=".json"></label>
+      <label class="field">Match images by regex (optional)
+        <input name="match_regex" placeholder="e.g. ^([^_]+)_  to match by camera station across epochs" spellcheck="false">
+      </label>
+      <label class="option"><input type="checkbox" name="overwrite" value="true">
+        replace image coordinates already in the project (default: keep them, only add missing ones)</label>
+      <p id="mk-result" class="small"></p>
+      <div class="buttons right">
+        <button id="mk-close" type="button" class="secondary">Close</button>
+        <button type="submit">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

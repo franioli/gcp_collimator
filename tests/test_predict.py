@@ -1,0 +1,81 @@
+import numpy as np
+import pytest
+
+from gcp_collimator.orientation import ColmapOrientation, NoOrientation
+from gcp_collimator.predict import point_stats, predict_point, triangulate_rays
+from gcp_collimator.project import Point
+
+pycolmap = pytest.importorskip("pycolmap")
+
+
+def test_triangulate_rays_exact():
+    x = np.array([1.0, 2.0, 10.0])
+    centres = np.array([[0.0, 0, 0], [5.0, 0, 0], [0.0, 5, 0]])
+    assert np.allclose(triangulate_rays(centres, x - centres), x)
+
+
+@pytest.fixture(scope="module")
+def scene():
+    rec = pycolmap.synthesize_dataset(pycolmap.SyntheticDatasetOptions(num_points3D=50))
+    orientation = ColmapOrientation(rec)
+    # A sparse point seen by >= 3 images: measure it in 2, predict the rest.
+    point3d = next(p for p in rec.points3D.values() if p.track.length() >= 3)
+    names = [rec.images[e.image_id].name for e in point3d.track.elements]
+    return rec, orientation, point3d.xyz, names
+
+
+def test_prediction_from_two_measurements(scene):
+    _, orientation, xyz, names = scene
+    point = Point(
+        "P", observations={n: tuple(orientation.project(n, xyz)) for n in names[:2]}
+    )
+    status = predict_point(orientation, point, names)
+    for name in names[2:]:
+        assert status[name].source == "triangulated"
+        assert np.allclose(
+            status[name].predicted, orientation.project(name, xyz), atol=1e-6
+        )
+    for name in names[:2]:
+        assert status[name].residual_px < 1e-6
+
+
+def test_single_measurement_gives_epipolar_and_world_prediction(scene):
+    _, orientation, xyz, names = scene
+    point = Point(
+        "P",
+        world=list(xyz),
+        observations={names[0]: tuple(orientation.project(names[0], xyz))},
+    )
+    status = predict_point(orientation, point, names, use_world=True)
+    other = status[names[1]]
+    assert other.source == "world"
+    assert np.allclose(other.predicted, orientation.project(names[1], xyz), atol=1e-6)
+    # The true projection lies on the epipolar curve.
+    curve = np.vstack([np.array(line) for line in other.epipolar])
+    assert np.min(np.linalg.norm(curve - other.predicted, axis=1)) < 5.0
+
+
+def test_point_stats(scene):
+    _, orientation, xyz, names = scene
+    obs = {n: tuple(orientation.project(n, xyz)) for n in names[:2]}
+    point = Point("P", world=[xyz[0], xyz[1], xyz[2] + 0.25], observations=obs)
+    stats = point_stats(orientation, point, use_world=True)
+    assert stats.n_images == 2
+    assert stats.reproj_px < 1e-6
+    assert abs(stats.world_m - 0.25) < 1e-6
+    # world error is left out when the frames may differ
+    assert point_stats(orientation, point).world_m is None
+    # a perturbed click raises the reprojection error
+    obs[names[0]] = (obs[names[0]][0] + 4.0, obs[names[0]][1])
+    assert point_stats(orientation, Point("P", observations=obs)).reproj_px > 0.5
+    # single measurement: nothing to compare against
+    single = Point("P", observations={names[0]: obs[names[0]]})
+    assert point_stats(orientation, single).reproj_px is None
+
+
+def test_point_stats_without_orientation():
+    point = Point(
+        "P", world=[1, 2, 3], observations={"a.jpg": (1.0, 2.0), "b.jpg": (3.0, 4.0)}
+    )
+    stats = point_stats(NoOrientation(), point, use_world=True)
+    assert (stats.n_images, stats.reproj_px, stats.world_m) == (2, None, None)

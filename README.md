@@ -1,0 +1,185 @@
+# gcp-collimator
+
+Lightweight browser-based tool to measure ground control points (GCPs) and
+other manual points on images. It works with plain images, and with oriented
+images from a COLMAP reconstruction: then it predicts where each point should
+appear in the other images, opens them at the same zoom centred on the
+prediction, and shows the reprojection residual of every measurement.
+
+Dependencies: Flask, NumPy, Pillow (+ pycolmap for oriented mode). The front
+end is plain HTML/JS, with no build step and no third-party scripts.
+
+## Install
+
+```bash
+uv pip install -e ".[colmap]"     # or without [colmap] for plain images only
+```
+
+## Run
+
+Three equivalent ways to start; all inputs can be loaded from the command line
+or from the **Import** buttons in the app.
+
+```bash
+# 1. no arguments: empty session (or ./collimation.json if it exists),
+#    then Import -> Images / Reconstruction / Markers in the app
+gcp-collimator
+
+# 2. resume a session: images, reconstruction and markers come from the JSON
+gcp-collimator gcps.json
+
+# 3. everything from the command line
+gcp-collimator path/to/images --project gcps.json
+
+# oriented images, import world coordinates and existing measurements
+gcp-collimator path/to/images \
+    --reconstruction path/to/sparse \
+    --world gcp_world.csv \
+    --observations gcp_images.csv \
+    --project gcps.json
+```
+
+### Workflow: work file vs export
+
+The project JSON is the **working file**: every click, move or deletion is
+saved to it immediately (atomic write), and a `.json.bak` copy is made at each
+launch. It also remembers the image folder, the reconstruction and
+`--georeferenced` (relative to the JSON when the data is at most two folders
+up, absolute otherwise), so a session is resumed with the project alone, no
+matter whether the inputs were loaded from the command line or from the app:
+
+```bash
+gcp-collimator gcps.json                         # resume, edit, close any time
+gcp-collimator gcps.json --export-csv gcps.csv   # final export, no UI
+```
+
+CSV export (buttons in the UI, or `--export-csv`) is the deliverable for the
+bundle adjustment; it can be repeated whenever needed. Options given on the
+command line override what the project remembers.
+
+The browser opens on `http://127.0.0.1:8765/`. In Docker or on a remote
+machine use `--host 0.0.0.0 --no-browser` and publish / tunnel the port
+(`ssh -L 8765:localhost:8765 host`).
+
+| Option | Meaning |
+|---|---|
+| `--project FILE` | Project JSON = working file (default `./collimation.json`), created if missing, saved on every change; can also be given as the only positional argument to resume |
+| `--reconstruction DIR` | COLMAP sparse model: enables predictions |
+| `--world CSV` | Label + X, Y, Z (`,` `;` or tab separated; column names case-insensitive) |
+| `--observations CSV` | Image + label + x, y (or u, v) to import; only measurements missing from the project are added, so re-running the same command never undoes edits |
+| `--overwrite-observations` | Imported measurements replace those already in the project |
+| `--match-regex RE` | Match imported observations to images by the first regex group, e.g. `'^([^_]+)_'` to reuse measurements of fixed cameras across epochs |
+| `--georeferenced` | World coordinates are in the reconstruction frame: predict from them before any measurement |
+| `--export-csv FILE` | Write a CSV and exit (`--csv-style markers|world`) |
+
+### Open a project from the app
+
+**Open project…** (top of the sidebar, separate from the imports) loads a
+project `.json` at once: image folder, reconstruction, georeferenced flag and
+all markers, exactly like `gcp-collimator gcps.json`. The system file dialog
+(or the web browser, listing `.json` files) picks the file. It becomes the
+working file, with a `.json.bak` of its previous state; if a stored folder
+has moved, the project still opens with a warning and the folder can be
+re-pointed with the import buttons. To merge another project into the current
+one instead, use *Markers…*.
+
+### Import from the app
+
+- **Images…** - folder of images on the machine running the server; nothing
+  is uploaded or copied. *Browse…* opens the desktop's native folder dialog
+  (kdialog on KDE, zenity on GNOME, Finder on macOS, Tk on Windows); without a
+  desktop (Docker, SSH) the built-in web folder browser is used, with path
+  bar and shortcuts (home, project, current images / reconstruction).
+- **Reconstruction…** - COLMAP sparse model folder, with the *georeferenced*
+  option; can also remove the orientation.
+- **Markers…** - upload world coordinates (CSV), image coordinates (CSV)
+  and/or another project (JSON) to merge, with the same options as the CLI
+  (match regex, overwrite). Each dialog describes the expected format.
+
+World and image coordinates are kept in **separate files**: they come from
+different sources (survey vs image measurement) and have different shapes (one
+row per point vs one row per point and image). The project JSON is the joint
+file.
+
+The folder browser lists directory names of the server machine: keep the
+default `--host 127.0.0.1` unless the network is trusted.
+
+## Tables
+
+- **Points**: label, number of images with a measurement, **Reproj px** (mean
+  reprojection error of the measurements against the point triangulated from
+  them, needs >= 2 oriented measurements) and **World m** (distance between the
+  triangulated point and its world coordinates, only when the model is marked
+  *georeferenced*). Click a header to sort; empty means "not available" (no
+  orientation, a single measurement, or no world frame). J / K follow the table
+  order.
+- **Images** (for the active point): state (measured / predicted / epipolar
+  line) and **Resid px**, the distance between the measurement and the
+  position projected from the other images. Values above 3 px are red.
+
+## Use
+
+- **Click** places / moves the active point; drag pans, wheel zooms (pixels
+  are shown as sharp blocks above 200 %).
+- **PageDown / PageUp** (or **N / P**) next / previous image for the active
+  point, at the same zoom,
+  centred on the measurement or the prediction. With "keep ground scale" the
+  zoom is scaled by the focal-length ratio, so the target keeps its size on
+  screen across different lenses.
+- **J / K** next / previous point, **Space** accept the prediction,
+  **Del** delete the measurement in this image, **Shift+Del** (or the × in the
+  Points table) delete the whole point after a confirmation, **arrows** nudge 0.1 px (Shift 1 px), **F** fit, **1** 1:1,
+  **C** centre on the point.
+
+Markers: green cross = measured (red if its residual exceeds 3 px), orange
+circle = predicted, dashed cyan = epipolar curve, grey = other points.
+
+### Predictions (oriented mode)
+
+1. **triangulated**: >= 2 measurements, rays intersected in least squares and
+   projected into every image. The residual of each measurement exposes bad
+   clicks or a camera that moved.
+2. **world**: known world coordinates, with `--georeferenced`.
+3. **depth**: a single measurement: the ray at the median distance of nearby
+   tie points (a guess), plus the epipolar curve (exact up to the orientation).
+
+The image list can be limited to images that may see the point.
+
+## Files
+
+Project JSON (pixel convention: COLMAP, origin at the top-left corner of the
+top-left pixel, pixel centres at +0.5):
+
+```json
+{
+  "version": 1,
+  "pixel_convention": "colmap: ...",
+  "points": {
+    "D63": {
+      "world": [6460.1458, 10872.68, 1975.7364],
+      "observations": {"cam01.jpg": {"x": 777.54, "y": 1575.51}}
+    }
+  }
+}
+```
+
+The export buttons ask where to save with the system "Save as" dialog (the
+last folder is remembered during the session) and the file is written there;
+without a desktop on the server side (Docker, SSH) they start a normal browser
+download instead.
+
+CSV export (both are inputs of pycolmap_ba `MarkerConstraints`, and both can be
+imported back):
+
+- **image coordinates** (`markers`): `image_name,marker_name,u,v`, one row per
+  measurement; `image_name` is the name in the reconstruction, with extension
+  (`MarkerConstraints.observations`).
+- **world coordinates** (`world`): `marker_name,X,Y,Z`, one row per point that
+  has them (`MarkerConstraints.xyz`).
+
+## Limitations
+
+- Only browser-decodable images (JPEG, PNG, WebP). Images with an EXIF
+  rotation tag are flagged, since browsers rotate them and COLMAP does not.
+- Single user, local server: no authentication, keep it on localhost or a
+  trusted network.

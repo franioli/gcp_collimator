@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+wheels/
+.venv/
+
+# Tools
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editors / agents (may hold credentials or local settings)
+.vscode/
+.idea/
+.agents/
+.aws/
+.codex/
+
+# Local sessions of the app (collimation projects and their backups)
+collimation.json
+*.json.bak
+*.json.tmp

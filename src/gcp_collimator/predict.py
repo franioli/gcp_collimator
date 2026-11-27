@@ -1,0 +1,188 @@
+"""Predict where a point should appear in each image, and check measurements.
+
+Sources, in order of preference:
+
+1. `triangulated` - >= 2 oriented measurements: least-squares ray
+   intersection, projected into every image. Also gives per-measurement
+   reprojection residuals, which expose bad clicks.
+2. `world` - known world coordinates, when the orientation is in the same
+   frame (georeferenced reconstruction).
+3. `depth` - a single measurement: the ray at the median distance of the
+   nearby tie points (a guess), plus the full epipolar curve.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+import numpy as np
+
+from .orientation import Orientation
+from .project import Point
+
+_EPIPOLAR_SAMPLES = 256
+
+
+@dataclass
+class ImageStatus:
+    """What is known about one point in one image."""
+
+    measured: tuple[float, float] | None = None
+    residual_px: float | None = None
+    predicted: tuple[float, float] | None = None
+    source: str | None = None
+    epipolar: list[list[tuple[float, float]]] | None = None
+
+
+def triangulate_rays(centres: np.ndarray, directions: np.ndarray) -> np.ndarray:
+    """Point minimising the summed squared distance to N >= 2 rays.
+
+    Solves `sum_i (I - d_i d_i^T) X = sum_i (I - d_i d_i^T) c_i` with unit
+    directions `d_i` (normal equations of the multi-ray midpoint method). It
+    minimises 3D distances, not reprojection error, so it is not the optimal
+    estimate under image noise - adequate here, since it only drives
+    predictions and residual checks.
+    """
+    a, b = np.zeros((3, 3)), np.zeros(3)
+    for c, d in zip(centres, directions, strict=True):
+        d = d / np.linalg.norm(d)
+        proj = np.eye(3) - np.outer(d, d)
+        a += proj
+        b += proj @ c
+    return np.linalg.lstsq(a, b, rcond=None)[0]
+
+
+def _epipolar(
+    orientation: Orientation,
+    target: str,
+    centre: np.ndarray,
+    direction: np.ndarray,
+    depth_range: tuple[float, float],
+) -> list[list[tuple[float, float]]]:
+    """Image of a 3D ray segment in `target`, split where it leaves the frame."""
+    lines, current = [], []
+    for d in np.geomspace(*depth_range, _EPIPOLAR_SAMPLES):
+        uv = orientation.project(target, centre + d * direction)
+        if uv is None:
+            if len(current) > 1:
+                lines.append(current)
+            current = []
+        else:
+            current.append((float(uv[0]), float(uv[1])))
+    if len(current) > 1:
+        lines.append(current)
+    return lines
+
+
+def _collect_rays(
+    orientation: Orientation, point: Point
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Rays of the point's measurements in the oriented images."""
+    rays = {}
+    for name, uv in point.observations.items():
+        ray = orientation.ray(name, np.asarray(uv, float))
+        if ray is not None:
+            rays[name] = ray
+    return rays
+
+
+@dataclass
+class PointStats:
+    """Quality of a point, `None` when it cannot be computed.
+
+    Attributes:
+        n_images: Number of measurements.
+        reproj_px: Mean reprojection error (pixels) of the measurements against
+            the point triangulated from them; needs >= 2 oriented measurements.
+        world_m: Distance (metres) between the triangulated point and its
+            world coordinates; needs the orientation to be in the world frame.
+    """
+
+    n_images: int = 0
+    reproj_px: float | None = None
+    world_m: float | None = None
+
+
+def point_stats(
+    orientation: Orientation, point: Point, use_world: bool = False
+) -> PointStats:
+    """Mean reprojection error and world error of a point.
+
+    Args:
+        orientation: Orientation backend.
+        point: The point.
+        use_world: The orientation is in the frame of `point.world`; without
+            it the world error is not meaningful and is left out.
+    """
+    stats = PointStats(n_images=len(point.observations))
+    rays = _collect_rays(orientation, point)
+    if len(rays) < 2:
+        return stats
+    centres, dirs = zip(*rays.values(), strict=True)
+    xyz = triangulate_rays(np.array(centres), np.array(dirs))
+    errors = []
+    for name in rays:
+        uv = orientation.project(name, xyz)
+        if uv is not None:
+            errors.append(np.linalg.norm(uv - np.asarray(point.observations[name])))
+    if errors:
+        stats.reproj_px = float(np.mean(errors))
+    if use_world and point.world is not None:
+        stats.world_m = float(np.linalg.norm(xyz - np.asarray(point.world)))
+    return stats
+
+
+def predict_point(
+    orientation: Orientation,
+    point: Point,
+    image_names: Iterable[str],
+    use_world: bool = False,
+) -> dict[str, ImageStatus]:
+    """Status of one point in every image.
+
+    Args:
+        orientation: Orientation backend.
+        point: The point with its measurements and optional world coordinates.
+        image_names: Images to report on.
+        use_world: Trust `point.world` to be in the orientation's frame.
+
+    Returns:
+        `ImageStatus` per image name.
+    """
+    rays = _collect_rays(orientation, point)
+
+    xyz, source = None, None
+    if len(rays) >= 2:
+        centres, dirs = zip(*rays.values(), strict=True)
+        xyz, source = (
+            triangulate_rays(np.array(centres), np.array(dirs)),
+            "triangulated",
+        )
+    elif use_world and point.world is not None:
+        xyz, source = np.asarray(point.world, float), "world"
+    elif len(rays) == 1:
+        ((name, (c, d)),) = rays.items()
+        hint = orientation.depth_hint(name, np.asarray(point.observations[name]))
+        if hint is not None:
+            xyz, source = c + hint * d, "depth"
+
+    single = next(iter(rays.items())) if len(rays) == 1 else None
+    depth_range = orientation.depth_range(single[0]) if single else None
+
+    out = {}
+    for name in image_names:
+        status = ImageStatus()
+        measured = point.observations.get(name)
+        if measured is not None:
+            status.measured = (float(measured[0]), float(measured[1]))
+        uv = orientation.project(name, xyz) if xyz is not None else None
+        if uv is not None:
+            if measured is None:
+                status.predicted, status.source = (float(uv[0]), float(uv[1])), source
+            elif source != "depth":
+                status.residual_px = float(np.linalg.norm(uv - np.asarray(measured)))
+        if single and depth_range and measured is None and orientation.has_image(name):
+            status.epipolar = _epipolar(orientation, name, *single[1], depth_range)
+        out[name] = status
+    return out
