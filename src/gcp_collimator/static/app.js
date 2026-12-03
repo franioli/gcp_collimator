@@ -552,6 +552,7 @@ function setLayout(n, fill = true) {
   PANES.forEach((p) => { p.root.hidden = p.index >= W.layout; });
   for (const b of document.querySelectorAll("button.layout")) {
     b.classList.toggle("on", Number(b.dataset.n) === W.layout);
+    b.setAttribute("aria-pressed", String(Number(b.dataset.n) === W.layout));
   }
   if (W.active >= W.layout) W.active = 0;
   if (W.pick && W.pick.pane.index >= W.layout) clearPick(true);
@@ -1326,8 +1327,19 @@ window.addEventListener("mouseup", (e) => {
   Promise.resolve(handleClick(pane, sx, sy, x, y)).catch((err) => msgError(err));
 });
 
+function showKeys() {
+  const help = $("help");
+  help.open = true;
+  help.scrollIntoView({ block: "start" });
+  help.querySelector("summary").focus();
+}
+$("btn-keys").onclick = showKeys;
+
 window.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+  // Keep native keyboard use of focused controls: Space activates a button, Tab moves the focus.
+  if (["BUTTON", "SUMMARY", "A"].includes(e.target.tagName) && (e.key === " " || e.key === "Tab")) return;
+  if (e.key === "?") { showKeys(); e.preventDefault(); return; }
   const labels = sortedPoints().map((p) => p.label);
   const pane = activePane();
   const st = statusOf(pane.name);
