@@ -39,6 +39,24 @@ BANNER_CSS = (
 )
 
 
+NOTICE = """<section id="data-notice" class="small">
+<h2>Sample data</h2>
+<p>Images, GCPs and camera poses come from the ENRICH dataset (CC BY-NC 3.0),
+downscaled, with metadata removed, a subset selected and the reconstruction
+recomputed for this demo. Please use the original dataset for any reference work.</p>
+<p>&copy; 2022 Imaging and Vision Laboratory (IVL) - University of Milano-Bicocca,
+3D Optical Metrology (3DOM) unit - Bruno Kessler Foundation (FBK).
+All rights reserved.</p>
+<p>Authors: D. Marelli, L. Morelli, E. M. Farella, S. Bianco, G. Ciocca, F. Remondino.
+Dataset: <a href="https://board.unimib.it/datasets/md7f7c5pzn/1">dataset page</a>
+(DOI 10.17632/md7f7c5pzn.1). Paper:
+<a href="https://doi.org/10.1016/j.isprsjprs.2023.03.002">doi.org/10.1016/j.isprsjprs.2023.03.002</a>.</p>
+<p>Non-commercial use only:
+<a href="https://creativecommons.org/licenses/by-nc/3.0/">CC BY-NC 3.0</a>.</p>
+</section>
+"""
+
+
 def image_list(recon: dict) -> list[dict]:
     """Name, size and orientation of each demo image (sizes read from the files)."""
     out = []
@@ -105,6 +123,7 @@ def build(out: Path) -> None:
         '  <script src="static/app.js"></script>',
     )
     # fixed bar: <body> is a flex row, so an in-flow banner would squeeze the layout
+    html = html.replace("</aside>", NOTICE + "</aside>", 1)
     html = html.replace("</head>", BANNER_CSS + "</head>", 1)
     html = html.replace("<body>", "<body>\n" + BANNER, 1)
     (out / "index.html").write_text(html)

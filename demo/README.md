@@ -78,9 +78,10 @@ Dataset version 1, published 13 March 2023 (DOI 10.17632/md7f7c5pzn.1).
 
 The dataset is described in:
 
-> Authors, title and journal: **TO BE COMPLETED** (ISPRS Journal of
-> Photogrammetry and Remote Sensing, 2023)
-> DOI: <https://doi.org/10.1016/j.isprsjprs.2023.03.002>
+> D. Marelli, L. Morelli, E. M. Farella, S. Bianco, G. Ciocca, F. Remondino.
+> ENRICH: Multi-purposE dataset for beNchmaRking In Computer vision and
+> pHotogrammetry. ISPRS Journal of Photogrammetry and Remote Sensing, 198,
+> 84–98 (2023). DOI: <https://doi.org/10.1016/j.isprsjprs.2023.03.002>
 
 ## Using the original dataset
 
