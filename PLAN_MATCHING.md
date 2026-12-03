@@ -244,11 +244,8 @@ rules. All thresholds are uncalibrated on real images
 
 Status: the Python API (`match_points`, block mode), the `POST /api/match` and
 `POST /api/match/review` endpoints and the `gcp-collimator match` command are
-implemented and tested (`tests/test_refine.py`, `tests/test_series.py`). The **GUI**
-has the series panel (master, match series, policy), the key `R` (active point in
-the current image), a review list (`Y` / `X`, or the buttons) and pending rings on
-the images; the parameter panel is not done yet. Checked in headless Chrome on the
-Belvedere p2 series (248 images): see `README.md`, "Series in the app".
+implemented and tested (`tests/test_refine.py`); the **UI** (key `R`, review list,
+parameter panel) is not.
 
 - Python API (`api.py`):
   `match_points(project, labels=None, mode="series" | "block",
@@ -284,8 +281,7 @@ Belvedere p2 series (248 images): see `README.md`, "Series in the app".
 1. Engine: ZNCC, sub-pixel (parabola, ECC), quality; `Match` model, policy,
    review; `R` and the Python API (block without warping). **Done except the UI**
    (`R` key, review list); the engine, `Match`, `AcceptPolicy`, `match_points`,
-   the server endpoints, the `match` command and the GUI (`R`, review list, pending
-   rings) are in; the parameter panel is missing. Real-data check
+   the server endpoints and the `match` command are in. Real-data check
    (Belvedere 16/10 stereo pair, one of the two manual measurements hidden, 14
    attempts): the point was never found (errors 2 to 2600 px; the guess from the
    median depth of the tie points was already 20-2600 px off, the views are 10 m
