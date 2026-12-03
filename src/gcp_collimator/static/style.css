@@ -25,6 +25,24 @@ button.layout.on { background: #0e639c; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 2px solid transparent; }
 .pane[hidden] { display: none; }
 .pane.active { border-color: #0e639c; }
+.pane-head {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-bottom: 1px solid #2f2f34;
+  background: #1f1f22;
+  color: #b7c2d0;
+  cursor: pointer;
+}
+.pane-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: .01em;
+}
 .pane canvas { flex: 1; min-height: 0; width: 100%; display: block; background: #111; cursor: crosshair; }
 .pane canvas.panning { cursor: grabbing; }
 .grid tbody tr.shown td:first-child { box-shadow: inset 3px 0 #0e639c; }
