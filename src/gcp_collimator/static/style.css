@@ -308,3 +308,5 @@ button.danger:hover { background: #c4301a; }
 .export-field { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 6px; }
 .export-field select { width: 100%; }
 .export-card .buttons { margin-top: 4px; }
+
+.warn { color: #e5c07b; }

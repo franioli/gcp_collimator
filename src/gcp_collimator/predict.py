@@ -91,6 +91,10 @@ def _collect_rays(
     return rays
 
 
+# Points whose largest intersection angle is below this are poorly constrained in depth.
+MIN_INTERSECTION_DEG = 10.0
+
+
 @dataclass
 class PointStats:
     """Quality of a point, `None` when it cannot be computed.
@@ -101,11 +105,32 @@ class PointStats:
             the point triangulated from them; needs >= 2 oriented measurements.
         world_m: Distance (metres) between the triangulated point and its
             world coordinates; needs the orientation to be in the world frame.
+        rms_px: Root mean square of the reprojection errors [px].
+        max_px: Largest reprojection error [px].
+        angle_deg: Largest intersection angle [deg]: the angle at the point
+            between the directions to two of the cameras (triangulation angle).
+        low_angle: `angle_deg` is below `MIN_INTERSECTION_DEG`.
     """
 
     n_images: int = 0
     reproj_px: float | None = None
     world_m: float | None = None
+    rms_px: float | None = None
+    max_px: float | None = None
+    angle_deg: float | None = None
+    low_angle: bool = False
+
+
+def intersection_angle(centres: np.ndarray, xyz: np.ndarray) -> float:
+    """Largest angle (degrees), at `xyz`, between the directions to two centres.
+
+    Needs at least two centres; a centre at `xyz` gives NaN.
+    """
+    v = np.asarray(centres, float) - np.asarray(xyz, float)
+    v = v / np.linalg.norm(v, axis=1, keepdims=True)
+    # the smallest cosine over all pairs is the largest angle
+    cos = np.clip(v @ v.T, -1.0, 1.0)
+    return float(np.degrees(np.arccos(cos.min())))
 
 
 def point_stats(
@@ -131,7 +156,12 @@ def point_stats(
         if uv is not None:
             errors.append(np.linalg.norm(uv - np.asarray(point.observations[name])))
     if errors:
-        stats.reproj_px = float(np.mean(errors))
+        e = np.array(errors)
+        stats.reproj_px = float(e.mean())
+        stats.rms_px = float(np.sqrt(np.mean(e**2)))
+        stats.max_px = float(e.max())
+    stats.angle_deg = intersection_angle(np.array(centres), xyz)
+    stats.low_angle = bool(stats.angle_deg < MIN_INTERSECTION_DEG)
     if use_world and point.world is not None:
         stats.world_m = float(np.linalg.norm(xyz - np.asarray(point.world)))
     return stats
@@ -149,6 +179,7 @@ class GroupStats:
         world_rms_m: Root mean square of the world errors [m]; for check
             points this is the independent accuracy of the reconstruction.
         world_max_m: Largest world error [m].
+        n_low_angle: Points with an intersection angle below the minimum.
     """
 
     n_points: int = 0
@@ -157,6 +188,7 @@ class GroupStats:
     n_world: int = 0
     world_rms_m: float | None = None
     world_max_m: float | None = None
+    n_low_angle: int = 0
 
 
 def summarize(stats: Iterable[PointStats]) -> GroupStats:
@@ -171,6 +203,7 @@ def summarize(stats: Iterable[PointStats]) -> GroupStats:
         n_world=len(world),
         world_rms_m=float(np.sqrt(np.mean(world**2))) if len(world) else None,
         world_max_m=float(world.max()) if len(world) else None,
+        n_low_angle=sum(s.low_angle for s in stats),
     )
 
 
