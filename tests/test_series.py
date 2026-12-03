@@ -195,6 +195,15 @@ def test_server_runs_series_matching(scene, tmp_path):
     assert detail["matches"]["camA/epoch1.png"]["status"] == "pending"
 
 
+def test_correcting_a_proposed_match_makes_it_a_measurement(scene, tmp_path):
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    client.post("/api/match", json={"mode": "series", "labels": ["P4"]})
+    image = "camA/epoch1.png"
+    r = client.put(f"/api/points/P4/observations/{image}", json={"x": 50.5, "y": 60.5})
+    assert image not in r.get_json()["matches"]  # the proposal is gone from the review
+    assert scene.points["P4"].observations[image] == (50.5, 60.5)
+
+
 def test_match_command_series_mode(scene, tmp_path, capsys):
     from gcp_collimator.cli import main
 

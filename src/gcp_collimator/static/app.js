@@ -14,6 +14,7 @@ const S = {
   label: null, detail: null, sources: {}, series: {},
   sel: new Set(), anchor: null, // points selected in the table (several at once) / start of a Shift range
   imgSel: new Set(), imgAnchor: null, // images selected in the Images table: they fill the windows in order
+  revSel: new Set(), revAnchor: null, // pending matches selected in the Review list
   focus: null, // table last clicked ("points" / "images"): Canc acts on its selection
 };
 
@@ -647,9 +648,85 @@ $("point-filter").onchange = () => renderPoints();
 // Sort arrow on the active column header of a table.
 function markSortHeader(table, sort) {
   for (const th of table.querySelectorAll("th[data-key]")) {
-    th.textContent = th.textContent.replace(/ [▲▼]$/, "");
-    if (th.dataset.key === sort.key) th.textContent += sort.dir > 0 ? " ▲" : " ▼";
+    const label = th.querySelector(".th-label");
+    label.textContent = label.textContent.replace(/ [▲▼]$/, "");
+    if (th.dataset.key === sort.key) label.textContent += sort.dir > 0 ? " ▲" : " ▼";
   }
+}
+
+// ----------------------------------------------------------- column widths
+// Drag the right edge of a heading to resize its column; double-click resets the table.
+// The widths are kept per browser, like the side panel's.
+function setupColumns(table) {
+  for (const th of table.tHead.rows[0].cells) {
+    const label = document.createElement("span");
+    label.className = "th-label";
+    label.append(...th.childNodes);
+    const grip = document.createElement("span");
+    grip.className = "col-grip";
+    grip.title = "drag to resize the column (double-click: reset all columns of this table)";
+    grip.addEventListener("click", (e) => e.stopPropagation()); // not a sort click
+    grip.addEventListener("pointerdown", (e) => startColumnDrag(e, table, th));
+    grip.addEventListener("dblclick", () => resetColumns(table));
+    th.append(label, grip);
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(columnKey(table)) || "null");
+    if (Array.isArray(saved) && saved.length === table.tHead.rows[0].cells.length) {
+      freezeColumns(table);
+      [...table.tHead.rows[0].cells].forEach((th, i) => { if (saved[i]) th.style.width = saved[i]; });
+      fitColumns(table);
+    }
+  } catch (err) { /* unreadable storage: keep the automatic widths */ }
+}
+
+function columnKey(table) {
+  return `gcp-collimator.columns.${table.id}`;
+}
+
+// Fixed layout: each column keeps the width it has now, the table keeps their sum.
+function freezeColumns(table) {
+  if (table.style.tableLayout === "fixed") return;
+  for (const th of table.tHead.rows[0].cells) th.style.width = `${th.getBoundingClientRect().width}px`;
+  table.style.tableLayout = "fixed";
+  fitColumns(table);
+}
+
+function fitColumns(table) {
+  const total = [...table.tHead.rows[0].cells].reduce(
+    (n, th) => n + (parseFloat(th.style.width) || th.getBoundingClientRect().width), 0);
+  table.style.width = `${Math.ceil(total)}px`;
+}
+
+function startColumnDrag(e, table, th) {
+  e.preventDefault();
+  e.stopPropagation();
+  const grip = e.currentTarget;
+  const startX = e.clientX, startW = th.getBoundingClientRect().width;
+  freezeColumns(table);
+  grip.setPointerCapture(e.pointerId);
+  grip.classList.add("dragging");
+  const move = (ev) => {
+    th.style.width = `${Math.max(40, startW + ev.clientX - startX)}px`;
+    fitColumns(table);
+  };
+  const up = () => {
+    grip.removeEventListener("pointermove", move);
+    grip.removeEventListener("pointerup", up);
+    grip.classList.remove("dragging");
+    try {
+      localStorage.setItem(columnKey(table), JSON.stringify([...table.tHead.rows[0].cells].map((c) => c.style.width)));
+    } catch (err) { /* storage unavailable */ }
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up);
+}
+
+function resetColumns(table) {
+  for (const th of table.tHead.rows[0].cells) th.style.width = "";
+  table.style.tableLayout = "";
+  table.style.width = "";
+  try { localStorage.removeItem(columnKey(table)); } catch (err) { /* ignore */ }
 }
 
 // Click on a column header: sort by it, click again to reverse.
@@ -702,6 +779,7 @@ function renderPoints() {
   renderWorkflowHints();
 }
 
+setupColumns($("points"));
 onSortClick($("points"), S_SORT, renderPoints);
 
 function renderImages() {
@@ -744,6 +822,7 @@ function renderImages() {
   renderWorkflowHints();
 }
 
+setupColumns($("images"));
 onSortClick($("images"), IMG_SORT, renderImages);
 
 // ------------------------------------------------------------------ actions
@@ -838,6 +917,7 @@ async function showSelectedImages() {
 
 async function selectPoint(label, keepSelection = false) {
   clearPick(true);
+  if (label !== S.label) { S.revSel = new Set(); S.revAnchor = null; }
   S.label = label;
   if (!keepSelection) { S.sel = new Set([label]); S.anchor = label; }
   S.detail = await api("GET", pointUrl(label));
@@ -858,6 +938,7 @@ async function setObservation(name, x, y) {
   S.detail = await api("PUT", obsUrl(S.label, name), { x, y });
   await refreshPoints();
   renderImages();
+  renderReview(); // the measurement may have replaced a pending match of this image
   draw();
   msg(`${S.label} @ ${x.toFixed(2)}, ${y.toFixed(2)} saved`);
 }
@@ -1688,9 +1769,44 @@ async function matchSeries() {
   );
 }
 
-async function reviewMatch(label, name, status) {
-  await api("POST", "/api/match/review", { label, image: name, status });
+async function reviewMatches(label, names, status) {
+  await api("POST", "/api/match/review", { label, images: names, status });
   await reloadState();
+}
+
+function reviewMatch(label, name, status) {
+  return reviewMatches(label, [name], status);
+}
+
+// Accept or reject the entries selected in the Review list.
+async function reviewSelected(status) {
+  const names = [...S.revSel];
+  if (!names.length) return;
+  await reviewMatches(S.label, names, status);
+  S.revSel = new Set();
+  S.revAnchor = null;
+  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`, { level: "ok" });
+}
+
+// Review list click: plain selects one entry and opens it; Ctrl toggles; Shift selects a range.
+async function clickReview(e, name) {
+  const order = pendingEntries().map(([n]) => n);
+  if (e.shiftKey && S.revAnchor && order.includes(S.revAnchor)) {
+    const a = order.indexOf(S.revAnchor), b = order.indexOf(name);
+    S.revSel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+    renderReview();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) {
+    if (S.revSel.has(name)) S.revSel.delete(name); else S.revSel.add(name);
+    S.revAnchor = name;
+    renderReview();
+    return;
+  }
+  S.revSel = new Set([name]);
+  S.revAnchor = name;
+  renderReview();
+  await openImage(name);
 }
 
 // Next image (after `pane`'s, wrapping round) where the active point has a pending match.
@@ -1719,6 +1835,7 @@ function jumpPending(delta) {
 function reviewActive(status) {
   const pane = activePane();
   const m = pendingOf()[pane.name];
+  if (S.revSel.size > 1) return reviewSelected(status);
   if (!S.label || !m || m.status !== "pending") {
     msg("No pending match of the active point in this image", { level: "warn" });
     return Promise.resolve();
@@ -1739,12 +1856,21 @@ async function reviewAll(status) {
   msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`, { level: "ok" });
 }
 
+// Pending matches of the active point, in name order.
+function pendingEntries() {
+  return Object.entries(pendingOf())
+    .filter(([, m]) => m.status === "pending")
+    .sort(([a], [b]) => byLabel(a, b));
+}
+
 function renderReview() {
   const list = $("review-list");
   list.replaceChildren();
-  const pending = Object.entries(pendingOf())
-    .filter(([, m]) => m.status === "pending")
-    .sort(([a], [b]) => byLabel(a, b));
+  const pending = pendingEntries();
+  S.revSel = new Set([...S.revSel].filter((n) => pending.some(([p]) => p === n)));
+  $("btn-accept-sel").disabled = $("btn-reject-sel").disabled = !S.revSel.size;
+  $("btn-accept-sel").textContent = `Accept ${S.revSel.size || ""} selected`.replace("  ", " ");
+  $("btn-reject-sel").textContent = `Reject ${S.revSel.size || ""} selected`.replace("  ", " ");
   const total = S.points.reduce((n, p) => n + (p.pending || 0), 0);
   $("review-count").textContent = S.label
     ? `${pending.length} for ${S.label}, ${total} in all points`
@@ -1777,7 +1903,8 @@ function renderReview() {
     no.title = "reject (X)";
     no.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "rejected").catch((err) => msgError(err)); };
     li.append(text, info, ok, no);
-    li.onclick = () => openImage(name).catch((err) => msgError(err));
+    li.classList.toggle("sel", S.revSel.has(name));
+    li.onclick = (e) => clickReview(e, name).catch((err) => msgError(err));
     if (m.reason) li.classList.add("bad");
     list.append(li);
   }
@@ -1786,6 +1913,8 @@ function renderReview() {
 
 $("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => toggleMaster()).catch((err) => msgError(err));
 $("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchSeries()).catch((err) => msgError(err));
+$("btn-accept-sel").onclick = () => withBusy("btn-accept-sel", "Accepting…", () => reviewSelected("accepted")).catch((err) => msgError(err));
+$("btn-reject-sel").onclick = () => withBusy("btn-reject-sel", "Rejecting…", () => reviewSelected("rejected")).catch((err) => msgError(err));
 $("btn-accept-all").onclick = () => withBusy("btn-accept-all", "Accepting…", () => reviewAll("accepted")).catch((err) => msgError(err));
 $("btn-reject-all").onclick = () => withBusy("btn-reject-all", "Rejecting…", () => reviewAll("rejected")).catch((err) => msgError(err));
 

@@ -58,7 +58,7 @@
         <button type="button" id="btn-delete-sel" class="danger" hidden></button>
       </div>
       <div class="tablebox">
-        <table id="points" class="grid">
+        <table id="points" class="grid cols">
           <thead><tr>
             <th data-key="label" title="point label">Point</th>
             <th data-key="check" title="check point: held out of any adjustment and only used to measure accuracy (unchecked: control point)">Chk</th>
@@ -85,7 +85,7 @@
     <section id="images-section" data-block="images" aria-labelledby="h-images">
       <h2 id="h-images">Images <span id="active-label" class="muted"></span></h2>
       <div class="tablebox">
-        <table id="images" class="grid">
+        <table id="images" class="grid cols">
           <thead><tr>
             <th data-key="name" title="image name (click a heading to sort; again to reverse)">Image</th>
             <th data-key="state" title="measured / pending match / predicted position / epipolar line">State</th>
@@ -154,6 +154,12 @@
         <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
         <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
       </div>
+      <div class="buttons">
+        <button id="btn-accept-sel" type="button" disabled>Accept selected</button>
+        <button id="btn-reject-sel" type="button" class="danger" disabled>Reject selected</button>
+      </div>
+      <p class="muted small">Click an entry; Ctrl+click or Shift+click to select several. With
+        several selected, <b>Y</b> / <b>X</b> decide all of them.</p>
       <ul id="review-list" class="list"></ul>
       <p id="review-hint" class="muted small hint"></p>
     </section>
