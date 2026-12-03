@@ -3,6 +3,8 @@
 Empty session:  gcp-collimator            (import everything from the UI)
 New session:    gcp-collimator IMAGE_DIR --project gcps.json [--reconstruction ...]
 Resume session: gcp-collimator gcps.json
+Match points:   gcp-collimator match gcps.json [--labels A,B] [--policy auto]
+                (template matching in the other images, needs the `match` extra)
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import logging
 import sys
 import threading
 import webbrowser
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import __version__
@@ -26,6 +29,7 @@ from .project import (
     merge_world,
     read_observation_rows,
     read_world_csv,
+    save_project,
 )
 from .server import Session, create_app
 
@@ -120,8 +124,135 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _match_command(argv: list[str]) -> None:
+    """`gcp-collimator match PROJECT`: find measured points in the other images."""
+    from .refine import PRESETS, AcceptPolicy, match_points, params_from_preset
+
+    p = argparse.ArgumentParser(
+        prog="gcp-collimator match",
+        description="Find the points measured in some images in the others by "
+        "template matching, starting from the prediction of the orientation. "
+        "The project file is changed (a .bak copy is kept).",
+    )
+    p.add_argument("project", type=Path, help="project .json (with image folder)")
+    p.add_argument("--labels", help="comma-separated points (default all)")
+    p.add_argument(
+        "--mode",
+        choices=("block", "series"),
+        default="block",
+        help="block: oriented images, the guess comes from the orientation; "
+        "series: images of a fixed camera, one folder per camera (p2/..., p3/...), "
+        "found near their position in the earliest measured image (default: block)",
+    )
+    p.add_argument(
+        "--master",
+        action="append",
+        metavar="IMAGE",
+        help="series: image to cut the templates from, for the points measured in "
+        "it (repeat for several cameras); default: the earliest measured image of "
+        "each point. A name as in the app or a pattern, e.g. '*20261016*'",
+    )
+    p.add_argument(
+        "--images",
+        metavar="PATTERNS",
+        help="images to search the points in: comma-separated names or patterns, "
+        "e.g. 'p2/*20261024*,p3/*20261024*' (default: all that lack the point)",
+    )
+    p.add_argument(
+        "--series-radius", type=int, default=60, help="series: wide search [px]"
+    )
+    p.add_argument(
+        "--local-radius",
+        type=int,
+        default=8,
+        help="series: search around the drift prediction [px]",
+    )
+    p.add_argument(
+        "--max-consensus-px",
+        type=float,
+        default=AcceptPolicy.max_consensus_px,
+        help="series: largest distance of a match from the drift prediction",
+    )
+    p.add_argument(
+        "--min-drift-points",
+        type=int,
+        default=AcceptPolicy.min_drift_points,
+        help="series: points the drift must agree with (1: no consensus needed)",
+    )
+    p.add_argument(
+        "--policy",
+        choices=("auto", "manual"),
+        default="auto",
+        help="auto: accept the matches passing the criteria, the others stay for "
+        "review; manual: everything stays pending for review (default: auto)",
+    )
+    p.add_argument("--preset", choices=sorted(PRESETS), default="robust")
+    p.add_argument("--search-radius", type=int, help="search half range [px]")
+    p.add_argument("--min-peak-ratio", type=float, default=AcceptPolicy.min_peak_ratio)
+    p.add_argument("--max-pred-px", type=float, default=AcceptPolicy.max_pred_px)
+    p.add_argument(
+        "--reject-failed",
+        action="store_true",
+        help="auto mode: reject the matches failing a criterion instead of "
+        "leaving them pending",
+    )
+    p.add_argument("--retry-rejected", action="store_true")
+    args = p.parse_args(argv)
+    if not args.project.is_file():
+        sys.exit(f"no such project: {args.project}")
+    project = load_project(args.project)
+    backup_project(args.project)
+    policy = AcceptPolicy(
+        mode=args.policy,
+        min_peak_ratio=args.min_peak_ratio,
+        max_pred_px=args.max_pred_px,
+        max_consensus_px=args.max_consensus_px,
+        min_drift_points=args.min_drift_points,
+        on_fail="rejected" if args.reject_failed else "pending",
+    )
+    labels = [x for x in (args.labels or "").split(",") if x] or None
+    names = scan_images(project.sources.image_dir) if project.sources.image_dir else []
+
+    def resolve(patterns: list[str], what: str) -> list[str]:
+        for pattern in patterns:
+            if not any(fnmatchcase(n, pattern) for n in names):
+                sys.exit(f"{what}: no image matches {pattern!r}")
+        return [n for n in names if any(fnmatchcase(n, p) for p in patterns)]
+
+    masters = resolve(args.master, "--master") if args.master else None
+    images = (
+        resolve([x for x in args.images.split(",") if x], "--images")
+        if args.images
+        else None
+    )
+    try:
+        report = match_points(
+            project,
+            labels=labels,
+            params=params_from_preset(args.preset, args.search_radius),
+            policy=policy,
+            retry_rejected=args.retry_rejected,
+            mode=args.mode,
+            series_radius=args.series_radius,
+            local_radius=args.local_radius,
+            images=images,
+            masters=masters,
+        )
+    except (ImportError, ValueError, KeyError) as err:
+        sys.exit(str(err))
+    save_project(project, args.project)
+    print("\n".join(report.summary()))
+    for o in report.outcomes:
+        if o.status != "accepted":
+            print(f"  {o.label} in {o.image}: {o.status}  {o.reason}")
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the app."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "match":
+        _match_command(argv[1:])
+        return
     args = _parser().parse_args(argv)
     image_dir = args.source
     if image_dir is not None and image_dir.suffix.lower() == ".json":

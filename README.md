@@ -321,6 +321,62 @@ gc.list_images(project)  # name, width, height
 statuses = gc.predict(project, "D63")  # per-image prediction and residual
 ```
 
+### Series in the app
+
+Image folders with sub-folders per camera (e.g. `p2/…`) are **series**: one camera
+at several epochs. In the app, the *Series* panel lists them:
+
+1. **Images…**: choose the folder that contains the camera folders (e.g.
+   `belvedere/`, so the names are `p2/images/…`). A series needs at least two images.
+2. **Set the master**: open the epoch where the points are measured in the active
+   window and press *Master = this image*. The master is saved in the project.
+3. **Find the points**: select the points and press *Match series…* (all the images
+   of the active series, with the policy chosen in the panel), or press **R** for the
+   active point in the image of the active window.
+4. **Review**: pending matches appear as yellow dashed rings and in the *Review*
+   panel. **Y** accepts, **X** rejects (or the ✓ / ✗ buttons; *Accept all of this
+   point*). Accepted matches become measurements.
+
+Points measured in several epochs are searched from the master; the drift between
+epochs is shown in the command-line output (`gcp-collimator match …`).
+
+### Finding points in other images (template matching)
+
+Optional (`pip install 'gcp-collimator[match]'`). A point measured by hand in one
+or more oriented images is searched in the others, starting from the predicted
+position:
+
+```python
+policy = gc.AcceptPolicy(mode="auto")  # or "manual": everything waits for review
+report = gc.match_points(project, labels=["D63"], policy=policy)
+print(report.summary())
+```
+
+Every match is kept in `Point.matches` with its quality values; only the accepted
+ones (and your manual ones) enter the measurements, triangulation and exports. A
+match failing a criterion (peak ratio, distance from the prediction) stays
+`pending` for review, or is `rejected`. From a shell:
+`gcp-collimator match collimation.json --policy auto`.
+
+- **Block** (default): oriented images, the search starts at the predicted
+  position; needs a good prediction (several measurements or world
+  coordinates).
+- **Series** (`mode="series"`, `--mode series`): images of one fixed camera at
+  different times, one folder per camera (`p2/...`, `p3/...`), ordered by name.
+  A point measured in the earliest epoch is searched in the others: a wide
+  search, then a drift of the whole image is fitted from all points (and from the
+  points you measured in both images) and every point is matched again near the
+  position the drift predicts, which must agree with the match. The drift is kept
+  in the project and gives the app `series` predictions on images without
+  orientation. No reconstruction is needed.
+  `--master IMAGE` (repeatable, names or patterns as in the app) chooses the image
+  the templates are cut from, for the points measured in it, instead of the
+  earliest measured one; `--images PATTERNS` limits the images searched:
+  `gcp-collimator match collimation.json --mode series --master 'p2/*20261016*'
+  --master 'p3/*2026_10_16*' --images '*20261024*,*2026_10_24*' --policy auto`.
+
+Matching in the browser and warped templates are planned (`PLAN_MATCHING.md`).
+
 ## Limitations
 
 - Only browser-decodable images (JPEG, PNG, WebP). Images with an EXIF

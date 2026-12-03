@@ -11,7 +11,7 @@ const CHECK_COLOR = "#c586ff"; // check points: held out of any adjustment
 
 const S = {
   images: [], byName: {}, points: [], summary: { control: {}, check: {} }, oriented: false,
-  label: null, detail: null, sources: {},
+  label: null, detail: null, sources: {}, series: {},
   sel: new Set(), anchor: null, // points selected in the table (several at once) / start of a Shift range
   imgSel: new Set(), imgAnchor: null, // images selected in the Images table: they fill the windows in order
 };
@@ -455,7 +455,14 @@ function drawOverlay(pane, ctx) {
       }, "#3cc8e6", 1.5);
     }
   }
-  if (st.predicted) {
+  const pending = S.detail && S.detail.matches && S.detail.matches[name];
+  if (pending && pending.status === "pending") {
+    const [px, py] = pane.toScreen(pending.x, pending.y);
+    stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.arc(px, py, 9, 0, 2 * Math.PI); }, "#ffd84d", 1.5);
+    label(ctx, `${S.label}? ratio ${fmt(pending.peak_ratio, 1)}`, px, py, "#ffd84d");
+  }
+  const waiting = pending && pending.status === "pending"; // the pending ring replaces the prediction
+  if (st.predicted && !waiting) {
     const [sx, sy] = pane.toScreen(...st.predicted);
     stroke(ctx, () => { ctx.beginPath(); ctx.arc(sx, sy, 12, 0, 2 * Math.PI); }, "#f0a030", 2);
     label(ctx, `${S.label} ? (${st.source})`, sx, sy, "#f0a030");
@@ -516,6 +523,7 @@ function sortValue(p, key) {
   switch (key) {
     case "check": return p.check ? 1 : 0;
     case "n": return Object.keys(p.observations).length;
+    case "pending": return p.pending;
     case "reproj": return p.stats.reproj_px;
     case "world": return p.stats.world_m;
     default: return p.label;
@@ -596,6 +604,7 @@ function renderPoints() {
     };
     chk.append(box);
     cell(tr, n || "", "num " + (n ? "measured" : "muted"));
+    cell(tr, p.pending || "", "num " + (p.pending ? "pending" : "muted"));
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(p.stats.reproj_px, 2), "num " + (bad ? "bad" : ""));
     cell(tr, fmt(p.stats.world_m, 3), "num");
@@ -615,6 +624,7 @@ for (const th of $("points").querySelectorAll("th[data-key]")) {
 
 function renderImages() {
   $("active-label").textContent = S.label ? `for ${S.label}` : "";
+  updateMasterButton();
   const body = $("images").tBodies[0];
   body.replaceChildren();
   const shown = new Set(visiblePanes().map((p) => p.name));
@@ -623,8 +633,11 @@ function renderImages() {
     const tr = document.createElement("tr");
     tr.className = (name === activePane().name ? "active" : shown.has(name) ? "shown" : "") + (S.imgSel.has(name) ? " sel" : "");
     let state = "", cls = "";
+    const pending = S.detail && S.detail.matches && S.detail.matches[name];
     if (st.measured) {
       state = "✔ measured"; cls = "measured";
+    } else if (pending && pending.status === "pending") {
+      state = `◌ pending ${fmt(pending.peak_ratio, 2)}`; cls = "pending";
     } else if (st.predicted) {
       state = "◎ " + st.source; cls = "predicted";
     } else if (st.epipolar && st.epipolar.length) {
@@ -730,6 +743,7 @@ async function selectPoint(label, keepSelection = false) {
   S.detail = await api("GET", pointUrl(label));
   renderPoints();
   renderImages();
+  renderReview();
   for (const pane of visiblePanes()) {
     const target = pane.name && targetIn(pane.name);
     if (target) pane.centerOn(target[0], target[1]); else pane.render();
@@ -951,6 +965,9 @@ window.addEventListener("keydown", (e) => {
       break;
     }
     case "c": case "C": { const t = pane.name && targetIn(pane.name); if (t) pane.centerOn(t[0], t[1]); break; }
+    case "r": case "R": run(matchActive()); break;
+    case "y": case "Y": run(reviewActive("accepted")); break;
+    case "x": case "X": run(reviewActive("rejected")); break;
     case "ArrowLeft": case "ArrowRight": case "ArrowUp": case "ArrowDown": {
       if (!st.measured) return;
       const d = e.shiftKey ? 1 : 0.1;
@@ -1004,6 +1021,7 @@ async function reloadState() {
   S.byName = Object.fromEntries(st.images.map((im) => [im.name, im]));
   S.points = st.points;
   S.summary = st.summary;
+  S.series = st.series || {};
   S.crs = st.crs;
   $("crs").value = st.crs || "";
   renderExportNote();
@@ -1020,9 +1038,10 @@ async function reloadState() {
   const labels = sortedPoints().map((p) => p.label);
   if (S.label && !S.points.some((p) => p.label === S.label)) { S.label = null; S.detail = null; }
   renderPoints();
+  renderSeries();
   const label = S.label || labels[0];
   if (label) await selectPoint(label);
-  else renderImages();
+  else { renderImages(); renderReview(); }
   if (!activePane().name && S.images.length) await openImage(navList()[0] || S.images[0].name, false);
   await fillPanes();
   draw();
@@ -1323,3 +1342,166 @@ $("btn-export").onclick = async () => {
 // --------------------------------------------------------------------- init
 setLayout(Number(localStorage.getItem("layout")) || 1);
 loadFormats().then(reloadState).catch((e) => msg(e.message));
+
+// ------------------------------------------------------------------- series
+// Series = first folder of an image name (p2/…): one camera at several epochs.
+function seriesOf(name) {
+  return (S.byName[name] && S.byName[name].series) || null;
+}
+function pendingOf() {
+  return (S.detail && S.detail.matches) || {};
+}
+
+function renderSeries() {
+  const keys = Object.keys(S.series).sort(byLabel);
+  $("series-section").hidden = !keys.length;
+  $("series-note").textContent = keys.length ? `${keys.length} series` : "";
+  const body = $("series-table").tBodies[0];
+  body.replaceChildren();
+  const current = seriesOf(activePane().name);
+  for (const key of keys) {
+    const g = S.series[key];
+    const tr = document.createElement("tr");
+    tr.className = key === current ? "active" : "";
+    cell(tr, key, "name");
+    cell(tr, g.n, "num");
+    cell(tr, g.master ? shortPath(g.master) : "not set", g.master ? "" : "muted").title = g.master || "not set: the earliest measured image is used";
+    tr.onclick = () => {
+      const first = S.images.find((im) => im.series === key);
+      const target = g.master || (first && first.name);
+      if (target) openImage(target).catch((err) => msg(err.message));
+    };
+    body.append(tr);
+  }
+}
+
+function updateMasterButton() {
+  const name = activePane().name;
+  const key = seriesOf(name);
+  const button = $("btn-master");
+  button.disabled = !key;
+  button.textContent = key && S.series[key] && S.series[key].master === name ? "Clear master" : "Master = this image";
+}
+
+async function toggleMaster() {
+  const name = activePane().name;
+  const key = seriesOf(name);
+  if (!key) { msg("the active image is not in a series folder (e.g. p2/…)"); return; }
+  if (S.series[key].master === name) {
+    await api("POST", "/api/series/master", { series: key, clear: true });
+    msg(`${key}: master cleared`);
+  } else {
+    await api("POST", "/api/series/master", { image: name });
+    msg(`${key}: master is now ${name}`);
+  }
+  await reloadState();
+}
+
+// Runs a matching request; the report goes to the status line, the new matches
+// and measurements to the lists and the images.
+async function runMatch(body, what) {
+  msg(`${what}…`);
+  const report = await api("POST", "/api/match", body);
+  await reloadState();
+  msg(report.summary.join(" · "));
+  return report;
+}
+
+// R: the active point in the current image; in its series when there is one.
+async function matchActive() {
+  const pane = activePane();
+  if (!S.label) { msg("select a point first"); return; }
+  const key = seriesOf(pane.name);
+  const mode = key && S.series[key].n > 1 ? "series" : "block";
+  await runMatch(
+    { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" } },
+    `matching ${S.label} in ${shortPath(pane.name)}`,
+  );
+}
+
+async function matchSeries() {
+  const key = seriesOf(activePane().name);
+  if (!key) { msg("the active image is not in a series folder (e.g. p2/…)"); return; }
+  const labels = S.sel.size ? [...S.sel] : S.label ? [S.label] : [];
+  if (!labels.length) { msg("select a point first"); return; }
+  const images = S.images.filter((im) => im.series === key).map((im) => im.name);
+  const ok = window.confirm(
+    `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
+      " Images where a point is already measured are skipped. This can take a while on a long series.",
+  );
+  if (!ok) return;
+  await runMatch(
+    { mode: "series", labels, images, policy: { mode: $("match-policy").value } },
+    `matching ${labels.length} point(s) in series ${key}`,
+  );
+}
+
+async function reviewMatch(label, name, status) {
+  await api("POST", "/api/match/review", { label, image: name, status });
+  await reloadState();
+}
+
+function reviewActive(status) {
+  const pane = activePane();
+  const m = pendingOf()[pane.name];
+  if (!S.label || !m || m.status !== "pending") {
+    msg("no pending match of the active point in this image");
+    return Promise.resolve();
+  }
+  return reviewMatch(S.label, pane.name, status).then(() => msg(`${S.label} in ${shortPath(pane.name)}: ${status}`));
+}
+
+async function reviewAll(status) {
+  const names = Object.keys(pendingOf()).filter((n) => pendingOf()[n].status === "pending");
+  for (const name of names) await api("POST", "/api/match/review", { label: S.label, image: name, status });
+  await reloadState();
+  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`);
+}
+
+function renderReview() {
+  const list = $("review-list");
+  list.replaceChildren();
+  const pending = Object.entries(pendingOf())
+    .filter(([, m]) => m.status === "pending")
+    .sort(([a], [b]) => byLabel(a, b));
+  const total = S.points.reduce((n, p) => n + (p.pending || 0), 0);
+  $("review-count").textContent = S.label
+    ? `${pending.length} for ${S.label}, ${total} in all points`
+    : `${total} in all points`;
+  $("btn-accept-all").disabled = $("btn-reject-all").disabled = !pending.length;
+  if (!pending.length) {
+    const li = document.createElement("li");
+    li.className = "dim";
+    li.textContent = S.label ? `no pending matches for ${S.label}` : "select a point";
+    list.append(li);
+    return;
+  }
+  for (const [name, m] of pending) {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "name";
+    text.textContent = name;
+    text.title = (m.reason ? `${m.reason}\n` : "") + name;
+    const info = document.createElement("span");
+    info.className = "tag small";
+    info.textContent = `ratio ${fmt(m.peak_ratio, 2)} · score ${fmt(m.score, 2)}`;
+    const ok = document.createElement("button");
+    ok.textContent = "✓";
+    ok.title = "accept (Y)";
+    ok.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "accepted").catch((err) => msg(err.message)); };
+    const no = document.createElement("button");
+    no.textContent = "✗";
+    no.className = "danger";
+    no.title = "reject (X)";
+    no.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "rejected").catch((err) => msg(err.message)); };
+    li.append(text, info, ok, no);
+    li.onclick = () => openImage(name).catch((err) => msg(err.message));
+    if (m.reason) li.classList.add("bad");
+    list.append(li);
+  }
+}
+
+$("btn-master").onclick = () => toggleMaster().catch((err) => msg(err.message));
+$("btn-match-series").onclick = () => matchSeries().catch((err) => msg(err.message));
+$("btn-accept-all").onclick = () => reviewAll("accepted").catch((err) => msg(err.message));
+$("btn-reject-all").onclick = () => reviewAll("rejected").catch((err) => msg(err.message));

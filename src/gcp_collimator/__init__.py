@@ -20,6 +20,7 @@ from .api import (
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import ImageStatus, predict_point, triangulate_rays
 from .project import (
+    Match,
     Point,
     Project,
     export_csv,
@@ -28,14 +29,18 @@ from .project import (
     read_world_csv,
     save_project,
 )
+from .refine import AcceptPolicy, MatchReport, match_points
 
 __version__ = version("gcp-collimator")
 
 __all__ = [
+    "AcceptPolicy",
     "ColmapOrientation",
     "ImageInfo",
     "ImageStatus",
     "ImportReport",
+    "Match",
+    "MatchReport",
     "NoOrientation",
     "Orientation",
     "Point",
@@ -48,6 +53,7 @@ __all__ = [
     "list_images",
     "load_orientation",
     "load_project",
+    "match_points",
     "open_project",
     "predict",
     "predict_point",

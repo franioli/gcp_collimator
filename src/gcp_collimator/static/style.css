@@ -101,3 +101,8 @@ button.danger:hover { background: #c4301a; }
 #points-bar .option { margin: 0; }
 #points-bar button { padding: 2px 8px; }
 .grid tbody tr.dim { color: #777; }
+.pending { color: #ffd84d; }
+#review-list li { flex-wrap: wrap; }
+#review-list li .name { flex: 1; min-width: 120px; }
+#review-list li button { padding: 0 6px; line-height: 16px; }
+#series-table tbody tr.active td:first-child { box-shadow: inset 3px 0 #0e639c; }

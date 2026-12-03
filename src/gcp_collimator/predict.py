@@ -9,6 +9,9 @@ Sources, in order of preference:
    frame (georeferenced reconstruction).
 3. `depth` - a single measurement: the ray at the median distance of the
    nearby tie points (a guess), plus the full epipolar curve.
+4. `series` - images of a fixed camera without orientation: the measurement in
+   another epoch moved by the drift between the two images (`Project.drift`,
+   estimated by the series matching).
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .orientation import Orientation
-from .project import Point
+from .project import Drift, Point
 
 _EPIPOLAR_SAMPLES = 256
 
@@ -176,6 +179,7 @@ def predict_point(
     point: Point,
     image_names: Iterable[str],
     use_world: bool = False,
+    drift: dict[str, dict[str, Drift]] | None = None,
 ) -> dict[str, ImageStatus]:
     """Status of one point in every image.
 
@@ -184,6 +188,10 @@ def predict_point(
         point: The point with its measurements and optional world coordinates.
         image_names: Images to report on.
         use_world: Trust `point.world` to be in the orientation's frame.
+        drift: Image motion of a fixed camera, by target then reference image
+            (`Project.drift`): where the orientation gives no prediction, the
+            point is predicted from a measurement in the reference image
+            (`source == "series"`).
 
     Returns:
         `ImageStatus` per image name.
@@ -220,6 +228,12 @@ def predict_point(
                 status.predicted, status.source = (float(uv[0]), float(uv[1])), source
             elif source != "depth":
                 status.residual_px = float(np.linalg.norm(uv - np.asarray(measured)))
+        if measured is None and status.predicted is None and drift and name in drift:
+            known = [(d, r) for r, d in drift[name].items() if r in point.observations]
+            if known:
+                best, ref = max(known, key=lambda t: t[0].n_inliers)
+                pred = best.apply(point.observations[ref])
+                status.predicted, status.source = (pred[0], pred[1]), "series"
         if single and depth_range and measured is None and orientation.has_image(name):
             status.epipolar = _epipolar(orientation, name, *single[1], depth_range)
         out[name] = status

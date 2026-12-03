@@ -46,6 +46,7 @@
             <th data-key="label" title="point label">Point</th>
             <th data-key="check" title="check point: held out of any adjustment and only used to measure accuracy (unchecked: control point)">Chk</th>
             <th data-key="n" class="num" title="number of images with a measurement">Img</th>
+            <th data-key="pending" class="num" title="matches found by template matching, waiting for review (Y accepts, X rejects)">Pend.</th>
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
           </tr></thead>
@@ -62,6 +63,44 @@
         </tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+    <section id="series-section" hidden>
+      <h2>Series <span id="series-note" class="muted small"></span></h2>
+      <p class="muted small">Folders of the images are series of one camera at
+        different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
+        points are measured: templates are cut there and searched in the other
+        images of the series.</p>
+      <div class="buttons">
+        <button id="btn-master" type="button" title="the image of the active window becomes the master of its series (press again to clear)">Master = this image</button>
+        <button id="btn-match-series" type="button" title="find the selected points (or the active one) in the other images of the active series">Match series…</button>
+      </div>
+      <label class="option small">policy
+        <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted">
+          <option value="manual">manual: review every match</option>
+          <option value="auto">auto: accept the ones that pass</option>
+        </select>
+      </label>
+      <div class="tablebox">
+        <table id="series-table" class="grid">
+          <thead><tr>
+            <th>Series</th>
+            <th class="num">Images</th>
+            <th>Master</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="review-section">
+      <h2>Review <span id="review-count" class="muted small"></span></h2>
+      <p class="muted small">Matches wait here until accepted (<b>Y</b>, or the ✓ button)
+        or rejected (<b>X</b>, or ✗). Accepted ones become measurements; <b>R</b> finds
+        the active point in the current image.</p>
+      <div class="buttons">
+        <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
+        <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
+      </div>
+      <ul id="review-list" class="list"></ul>
     </section>
     <section id="images-section">
       <h2>Images <span id="active-label" class="muted"></span></h2>
@@ -131,7 +170,15 @@
           the same offset from the selected point, so it is only right close to
           the point; <i>off</i> links nothing.</p>
         <p><b>Colours.</b> green: measured; red: measurement more than 3 px from
-          the other images; orange: prediction; purple: check point.</p>
+          the other images; orange: prediction; purple: check point; yellow dashed:
+          a match waiting for review.</p>
+        <p><b>Series and matching.</b> Images in folders (<code>p2/…</code>) are
+          series of one camera. Set the master (the epoch where the points are
+          measured) with <i>Master = this image</i>. Then press <b>R</b> to find the
+          active point in the current image, or <i>Match series…</i> to find the
+          selected points in all the images of the series. Matches appear in the
+          Review list: <b>Y</b> accepts, <b>X</b> rejects. With the policy
+          <i>auto</i>, the matches passing the criteria are accepted directly.</p>
         <p><b>Control and check points.</b> Control points constrain an adjustment.
           Check points are held out and only measure its accuracy: tick
           <i>Chk</i> (or press T). The table under the list gives the reprojection and
@@ -154,6 +201,8 @@
         <tr><td>J / K</td><td>next / previous point (follows the filter)</td></tr>
         <tr><td>T</td><td>toggle the active point between control and check point</td></tr>
         <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
+        <tr><td>R</td><td>find the active point in the current image by template matching (in its series if it has one)</td></tr>
+        <tr><td>Y / X</td><td>accept / reject the pending match of the active point in this image</td></tr>
         <tr><td>Del</td><td>delete the measurement in this image; with 2 or more points selected, delete those points (asks first)</td></tr>
         <tr><td>Ctrl+click, Shift+click</td><td>select several points in the Points table (toggle one / a range); in the Images table, open the selected images in the windows, in table order</td></tr>
         <tr><td>Ctrl+A, Esc</td><td>select all the points shown / clear the selection</td></tr>

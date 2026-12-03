@@ -29,6 +29,7 @@ from .interop import Imported, import_text
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
+    Match,
     Project,
     backup_project,
     load_project,
@@ -38,7 +39,10 @@ from .project import (
     parse_world_csv,
     project_from_dict,
     save_project,
+    set_match_status,
 )
+from .refine import AcceptPolicy, match_points, params_from_preset
+from .series import group_series, series_key
 
 
 class Session:
@@ -111,6 +115,13 @@ class Session:
         """Whether any image is oriented."""
         return any(im["oriented"] for im in self.images)
 
+    def state_series(self) -> dict[str, dict[str, Any]]:
+        """Series of the image folder: number of images and master image."""
+        return {
+            key: {"n": len(members), "master": self.project.series_masters.get(key)}
+            for key, members in group_series(im["name"] for im in self.images).items()
+        }
+
     def _index_images(self) -> None:
         self.images = []
         if self.image_dir is not None and self.image_dir.is_dir():
@@ -124,6 +135,7 @@ class Session:
                         "height": height,
                         "oriented": self.orientation.has_image(name),
                         "focal": self.orientation.focal(name),
+                        "series": series_key(name),
                     }
                 )
         self.names = [im["name"] for im in self.images]
@@ -170,13 +182,36 @@ class Session:
     def point_detail(self, label: str) -> dict[str, Any]:
         """A point with its per-image status."""
         point = self.project.points[label]
-        status = predict_point(self.orientation, point, self.names, self.use_world)
+        status = predict_point(
+            self.orientation, point, self.names, self.use_world, self.project.drift
+        )
         return {
             "label": label,
             "world": point.world,
             "check": point.check,
+            "pending": sum(m.status == "pending" for m in point.matches.values()),
             "status": {name: asdict(s) for name, s in status.items()},
+            "matches": {n: _match_json(m) for n, m in point.matches.items()},
         }
+
+
+def _match_json(m: Match) -> dict[str, Any]:
+    """A match for the UI (NaN becomes null: JSON has no NaN)."""
+
+    def num(v: float) -> float | None:
+        return v if v == v and abs(v) != float("inf") else None
+
+    return {
+        "x": m.uv[0],
+        "y": m.uv[1],
+        "status": m.status,
+        "score": num(m.score),
+        "peak_ratio": num(m.peak_ratio),
+        "reference": m.reference,
+        "method": m.method,
+        "flags": m.flags,
+        "reason": m.reason,
+    }
 
 
 def _list_folder(path: Path, with_json: bool = False) -> dict[str, Any]:
@@ -238,9 +273,19 @@ def create_app(session: Session) -> Flask:
                         n: {"x": x, "y": y} for n, (x, y) in p.observations.items()
                     },
                     "stats": asdict(all_stats[p.label]),
+                    "pending": sum(m.status == "pending" for m in p.matches.values()),
                 }
                 for p in session.project.points.values()
             ]
+            series = {
+                key: {
+                    "n": len(members),
+                    "master": session.project.series_masters.get(key),
+                }
+                for key, members in group_series(
+                    im["name"] for im in session.images
+                ).items()
+            }
             summary = {
                 role: asdict(
                     summarize(
@@ -255,6 +300,7 @@ def create_app(session: Session) -> Flask:
             return jsonify(
                 images=session.images,
                 points=points,
+                series=series,
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -469,6 +515,7 @@ def create_app(session: Session) -> Flask:
         with session.lock:
             point = session.project.point(label)
             point.observations[name] = (float(body["x"]), float(body["y"]))
+            point.matches.pop(name, None)  # a manual measurement overrides a match
             session.save()
             return jsonify(session.point_detail(label))
 
@@ -478,6 +525,79 @@ def create_app(session: Session) -> Flask:
             if label not in session.project.points:
                 abort(404)
             session.project.points[label].observations.pop(name, None)
+            session.project.points[label].matches.pop(name, None)
+            session.save()
+            return jsonify(session.point_detail(label))
+
+    # ------------------------------------------------------------ matching
+    @app.post("/api/match")
+    def run_match() -> Response:
+        """Find points in other images by template matching (extra `match`).
+
+        Body: `labels` and `images` (default all), `mode` (`block`, default, or
+        `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
+        `series_radius`, `local_radius`, `masters` (series: images to cut the
+        templates from), `policy` (`AcceptPolicy` fields; default manual
+        review) and `retry_rejected`.
+        """
+        body = request.get_json(force=True)
+        policy = AcceptPolicy.from_dict({"mode": "manual", **body.get("policy", {})})
+        params = params_from_preset(
+            str(body.get("preset", "robust")), body.get("search_radius")
+        )
+        with session.lock:
+            try:
+                report = match_points(
+                    session.project,
+                    labels=body.get("labels"),
+                    images=body.get("images"),
+                    params=params,
+                    policy=policy,
+                    orientation=session.orientation,
+                    retry_rejected=bool(body.get("retry_rejected", False)),
+                    mode=str(body.get("mode", "block")),
+                    series_radius=int(body.get("series_radius", 60)),
+                    local_radius=int(body.get("local_radius", 8)),
+                    masters=body.get("masters"),
+                )
+            except ImportError as err:
+                abort(501, str(err))
+            session.save()
+            return jsonify(report.to_dict())
+
+    @app.post("/api/series/master")
+    def set_master() -> Response:
+        """Set or clear the master image of a series.
+
+        Body: `{"image": name}` makes `name` the master of its series; `{"series":
+        key, "clear": true}` removes the master of a series.
+        """
+        body = request.get_json(force=True)
+        with session.lock:
+            if body.get("image"):
+                image = str(body["image"])
+                key = series_key(image)
+                if key is None or image not in session.names:
+                    abort(400, f"{image} is not in a series folder")
+                session.project.series_masters[key] = image
+            elif body.get("clear") and body.get("series"):
+                session.project.series_masters.pop(str(body["series"]), None)
+            else:
+                abort(400, "give an image, or a series with clear")
+            session.save()
+            return jsonify(series=session.state_series())
+
+    @app.post("/api/match/review")
+    def review_match() -> Response:
+        """Accept, reject or reset a match: `{"label", "image", "status"}`."""
+        body = request.get_json(force=True)
+        with session.lock:
+            label = str(body["label"])
+            if label not in session.project.points:
+                abort(404)
+            set_match_status(
+                session.project.points[label], str(body["image"]), str(body["status"])
+            )
             session.save()
             return jsonify(session.point_detail(label))
 
