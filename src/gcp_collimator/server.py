@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from dataclasses import asdict
@@ -26,6 +27,7 @@ from .api import (
     scan_images,
 )
 from .interop import Imported, import_text
+from .log import MEMORY, current_level, ensure_buffer
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
@@ -43,6 +45,8 @@ from .project import (
 )
 from .refine import AcceptPolicy, match_points, params_from_preset
 from .series import group_series, series_key
+
+logger = logging.getLogger(__name__)
 
 
 class Session:
@@ -86,6 +90,13 @@ class Session:
         self.project_path = Path(project_path).resolve()
         self.orientation = orientation
         self._index_images()
+        logger.info(
+            "project %s: %d images (%d oriented), %d points",
+            self.project_path, len(self.images),
+            sum(im["oriented"] for im in self.images), len(project.points),
+        )  # fmt: skip
+        for warning in warnings:
+            logger.warning("%s", warning)
         return warnings
 
     def open_project(self, path: Path | str) -> list[str]:
@@ -114,6 +125,12 @@ class Session:
     def oriented(self) -> bool:
         """Whether any image is oriented."""
         return any(im["oriented"] for im in self.images)
+
+    def series_mode(self) -> bool:
+        """Whether this is a series project: set explicitly, else a series exists."""
+        if self.project.series_mode is not None:
+            return self.project.series_mode
+        return bool(self.state_series())
 
     def state_series(self) -> dict[str, dict[str, Any]]:
         """Series of the image folder: number of images and master image."""
@@ -150,6 +167,7 @@ class Session:
         self.project.sources.image_dir = folder
         self._index_images()
         self.save()
+        logger.info("image folder %s: %d images", folder, len(self.images))
         return len(self.images)
 
     def set_reconstruction(self, path: Path | str | None, georeferenced: bool) -> int:
@@ -173,7 +191,13 @@ class Session:
         self.project.sources.georeferenced = georeferenced
         self._index_images()
         self.save()
-        return sum(im["oriented"] for im in self.images)
+        oriented = int(sum(bool(im["oriented"]) for im in self.images))
+        logger.info(
+            "orientation %s%s: %d of %d images oriented",
+            path or "removed", " (georeferenced)" if georeferenced else "",
+            oriented, len(self.images),
+        )  # fmt: skip
+        return oriented
 
     def save(self) -> None:
         """Persist the project."""
@@ -241,16 +265,20 @@ def _list_folder(path: Path, with_json: bool = False) -> dict[str, Any]:
 
 def create_app(session: Session) -> Flask:
     """Build the Flask app around a session."""
+    ensure_buffer()
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     app.config["SESSION"] = session
 
     @app.errorhandler(HTTPException)
     def http_error(err: HTTPException) -> tuple[Response, int]:
+        if (err.code or 500) >= 500 or err.code == 400:
+            logger.warning("%s %s: %s", request.method, request.path, err.description)
         return jsonify(error=err.description), err.code or 500
 
     @app.errorhandler(ValueError)
     @app.errorhandler(KeyError)
     def bad_input(err: Exception) -> tuple[Response, int]:
+        logger.warning("%s %s: %s", request.method, request.path, str(err).strip("'\""))
         return jsonify(error=str(err).strip("'\"")), 400
 
     @app.get("/")
@@ -277,15 +305,7 @@ def create_app(session: Session) -> Flask:
                 }
                 for p in session.project.points.values()
             ]
-            series = {
-                key: {
-                    "n": len(members),
-                    "master": session.project.series_masters.get(key),
-                }
-                for key, members in group_series(
-                    im["name"] for im in session.images
-                ).items()
-            }
+            series = session.state_series()
             summary = {
                 role: asdict(
                     summarize(
@@ -301,6 +321,8 @@ def create_app(session: Session) -> Flask:
                 images=session.images,
                 points=points,
                 series=series,
+                series_mode=session.series_mode(),
+                series_mode_set=session.project.series_mode,
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -545,6 +567,13 @@ def create_app(session: Session) -> Flask:
         params = params_from_preset(
             str(body.get("preset", "robust")), body.get("search_radius")
         )
+        logger.info(
+            "match request: %s mode, %s point(s), %s image(s), preset %s, policy %s",
+            body.get("mode", "block"),
+            len(body["labels"]) if body.get("labels") is not None else "all",
+            len(body["images"]) if body.get("images") is not None else "all",
+            body.get("preset", "robust"), policy.mode,
+        )  # fmt: skip
         with session.lock:
             try:
                 report = match_points(
@@ -561,9 +590,46 @@ def create_app(session: Session) -> Flask:
                     masters=body.get("masters"),
                 )
             except ImportError as err:
+                logger.error("%s", err)
                 abort(501, str(err))
+            except Exception:
+                logger.exception("matching failed")
+                raise
             session.save()
             return jsonify(report.to_dict())
+
+    @app.post("/api/project/series")
+    def set_series_mode() -> Response:
+        """Project type: `{"enabled": true}` series, `false` block, `null` auto."""
+        body = request.get_json(force=True)
+        value = body.get("enabled")
+        if value is not None and not isinstance(value, bool):
+            abort(400, "enabled must be true, false or null")
+        with session.lock:
+            session.project.series_mode = value
+            logger.info(
+                "project type: %s",
+                "auto" if value is None else "series" if value else "block",
+            )
+            session.save()
+            return jsonify(series_mode=session.series_mode(), series_mode_set=value)
+
+    # ----------------------------------------------------------------- log
+    @app.get("/api/log")
+    def get_log() -> Response:
+        """Records of the log after id `after` (the app's log panel polls this).
+
+        No session lock: the log must stay readable during a long matching.
+        """
+        after = request.args.get("after", default=0, type=int)
+        limit = min(request.args.get("limit", default=1000, type=int), 5000)
+        records, last = MEMORY.since(after, limit)
+        return jsonify(records=records, last=last, level=current_level())
+
+    @app.post("/api/log/clear")
+    def clear_log() -> Response:
+        MEMORY.clear()
+        return jsonify(ok=True)
 
     @app.post("/api/series/master")
     def set_master() -> Response:
@@ -580,8 +646,10 @@ def create_app(session: Session) -> Flask:
                 if key is None or image not in session.names:
                     abort(400, f"{image} is not in a series folder")
                 session.project.series_masters[key] = image
+                logger.info("series %s: master is %s", key, image)
             elif body.get("clear") and body.get("series"):
                 session.project.series_masters.pop(str(body["series"]), None)
+                logger.info("series %s: master cleared", body["series"])
             else:
                 abort(400, "give an image, or a series with clear")
             session.save()
@@ -598,6 +666,7 @@ def create_app(session: Session) -> Flask:
             set_match_status(
                 session.project.points[label], str(body["image"]), str(body["status"])
             )
+            logger.info("review: %s in %s %s", label, body["image"], body["status"])
             session.save()
             return jsonify(session.point_detail(label))
 

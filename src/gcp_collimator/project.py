@@ -118,6 +118,9 @@ class Project:
     # series mode: master image of each series (its first folder), the image the
     # templates are cut from; default: the earliest measured image of the point
     series_masters: dict[str, str] = field(default_factory=dict)
+    # Whether this is a series project (shows the series panel). None: decided
+    # from the folders (a series exists) until set explicitly.
+    series_mode: bool | None = None
 
     def point(self, label: str) -> Point:
         """Get a point, creating it if missing."""
@@ -216,6 +219,11 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             else {}
         ),
         **(
+            {"series_mode": project.series_mode}
+            if project.series_mode is not None
+            else {}
+        ),
+        **(
             {
                 "drift": {
                     t: {r: asdict(d) for r, d in by_ref.items()}
@@ -263,6 +271,8 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
         for t, by_ref in data.get("drift", {}).items()
     }
     project.series_masters = dict(data.get("series_masters", {}))
+    mode = data.get("series_mode")
+    project.series_mode = None if mode is None else bool(mode)
     for label, p in data.get("points", {}).items():
         project.points[label] = Point(
             label,

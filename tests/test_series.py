@@ -1,3 +1,5 @@
+import logging
+
 import cv2
 import numpy as np
 import pytest
@@ -289,3 +291,94 @@ def test_pending_count_is_in_the_state(scene, tmp_path):
         p["label"]: p["pending"] for p in client.get("/api/state").get_json()["points"]
     }
     assert points["P4"] == 2 and points["P0"] == 0
+
+
+def test_project_type_is_auto_from_the_folders_unless_set(scene, tmp_path):
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    state = client.get("/api/state").get_json()
+    assert state["series_mode"] is True and state["series_mode_set"] is None
+    r = client.post("/api/project/series", json={"enabled": False})
+    assert r.get_json() == {"series_mode": False, "series_mode_set": False}
+    assert (
+        load_project(tmp_path / "p.json").series_mode is False
+    )  # saved in the project
+    assert client.get("/api/state").get_json()["series_mode"] is False
+    client.post("/api/project/series", json={"enabled": None})  # back to auto
+    assert load_project(tmp_path / "p.json").series_mode is None
+    assert (
+        client.post("/api/project/series", json={"enabled": "yes"}).status_code == 400
+    )
+
+
+def test_a_flat_folder_is_a_block_project_by_default(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    Image.new("RGB", (40, 30)).save(tmp_path / "b.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    state = client.get("/api/state").get_json()
+    assert state["series"] == {} and state["series_mode"] is False
+
+
+def test_series_matching_logs_progress_and_details(scene, caplog):
+    caplog.set_level(logging.DEBUG, logger="gcp_collimator")
+    match_points(scene, mode="series", labels=["P0", "P4"])
+    info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert any(m.startswith("matching, series mode: 2 point(s)") for m in info)
+    assert any("series camA: 2 image(s) to search" in m for m in info)
+    assert any(m.startswith("done in") for m in info)
+    assert any("4 matches: 4 accepted" in m for m in info)
+    assert any("drift camA/epoch0.png -> camA/epoch1.png" in m for m in debug)
+    assert any(m.startswith("P0 in camA/epoch1.png: accepted") for m in debug)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_points_not_found_give_a_single_warning(scene, caplog):
+    caplog.set_level(logging.INFO, logger="gcp_collimator")
+    scene.points["EDGE"] = Point("EDGE", observations={"camA/epoch0.png": (10.5, 10.5)})
+    match_points(scene, mode="series", labels=["EDGE"])
+    warnings_ = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert (
+        len(warnings_) == 1 and "not found" in warnings_[0] and "EDGE" in warnings_[0]
+    )
+
+
+def test_match_command_logs_to_stderr_and_prints_the_result_to_stdout(
+    scene, tmp_path, capsys
+):
+    from gcp_collimator.cli import main
+
+    path = tmp_path / "p.json"
+    save_project(scene, path)
+    main(["match", str(path), "--mode", "series", "--labels", "P4", "--policy", "auto"])
+    out = capsys.readouterr()
+    assert "2 accepted" in out.out and "matching, series mode" not in out.out
+    assert "INFO" in out.err and "matching, series mode: 1 point(s)" in out.err
+    assert "DEBUG" not in out.err  # the default level is INFO
+    main(
+        [
+            "match",
+            str(path),
+            "--mode",
+            "series",
+            "--labels",
+            "P4",
+            "--log-level",
+            "debug",
+        ]
+    )
+    assert "DEBUG" in capsys.readouterr().err
+    main(
+        [
+            "match",
+            str(path),
+            "--mode",
+            "series",
+            "--labels",
+            "P4",
+            "--log-level",
+            "ERROR",
+        ]
+    )
+    assert capsys.readouterr().err == ""
