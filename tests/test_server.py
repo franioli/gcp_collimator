@@ -30,7 +30,15 @@ def test_api_roundtrip(tmp_path):
     csv = client.get("/api/export.csv?style=markers").get_data(as_text=True)
     assert "a.jpg,D63,1.250,2.500" in csv
     point = client.get("/api/state").get_json()["points"][0]
-    assert point["stats"] == {"n_images": 1, "reproj_px": None, "world_m": None}
+    assert point["stats"] == {
+        "n_images": 1,
+        "reproj_px": None,
+        "world_m": None,
+        "rms_px": None,
+        "max_px": None,
+        "angle_deg": None,
+        "low_angle": False,
+    }
     assert client.get("/api/images/a.jpg").status_code == 200
     assert client.get("/api/images/../p.json").status_code == 404
 
@@ -255,3 +263,17 @@ def test_delete_several_points_at_once(tmp_path):
         "B",
         "D",
     ]
+
+
+def test_report_download(tmp_path):
+    from gcp_collimator.project import Project
+    from gcp_collimator.server import Session, create_app
+
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    client.post("/api/points", json={"label": "D63"})
+    r = client.get("/api/report.csv")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert 'filename="p_report.csv"' in r.headers["Content-Disposition"]
+    assert r.get_data(as_text=True).startswith("label,role,n_images,")

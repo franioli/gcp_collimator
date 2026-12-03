@@ -733,6 +733,8 @@ function sortValue(p, key) {
     case "n": return Object.keys(p.observations).length;
     case "pending": return p.pending;
     case "reproj": return p.stats.reproj_px;
+    case "max": return p.stats.max_px;
+    case "angle": return p.stats.angle_deg;
     case "world": return p.stats.world_m;
     default: return p.label;
   }
@@ -779,6 +781,19 @@ function renderSummary() {
 }
 
 $("point-filter").onchange = () => renderPoints();
+
+// Colour of a point: red for a large residual, amber for a small intersection angle.
+function flagClass(s) {
+  if (s.max_px != null && s.max_px > RESIDUAL_WARN_PX) return "bad";
+  return s.low_angle ? "warn" : "";
+}
+
+function pointFlags(s) {
+  const out = [];
+  if (s.low_angle) out.push(`intersection angle ${fmt(s.angle_deg, 1)}° (below 10°: depth poorly constrained)`);
+  if (s.max_px != null && s.max_px > RESIDUAL_WARN_PX) out.push(`largest residual ${fmt(s.max_px, 2)} px`);
+  return out;
+}
 
 // Sort arrow on the active column header of a table.
 function markSortHeader(table, sort) {
@@ -891,7 +906,9 @@ function renderPoints() {
     const tr = document.createElement("tr");
     tr.className = (p.label === S.label ? "active " : "") + (S.sel.has(p.label) ? "sel" : "");
     const n = Object.keys(p.observations).length;
-    cell(tr, p.label, "name").title = p.label + (p.world ? "" : " (no world coordinates)");
+    const flags = pointFlags(p.stats);
+    cell(tr, p.label, "name " + flagClass(p.stats)).title =
+      p.label + (p.world ? "" : " (no world coordinates)") + (flags.length ? `\n${flags.join("\n")}` : "");
     const chk = cell(tr, "", "chk");
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -907,6 +924,11 @@ function renderPoints() {
     cell(tr, p.pending || "", "num " + (p.pending ? "pending" : "muted"));
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(p.stats.reproj_px, 2), "num " + (bad ? "bad" : ""));
+    const worst = p.stats.max_px != null && p.stats.max_px > RESIDUAL_WARN_PX;
+    cell(tr, fmt(p.stats.max_px, 2), "num " + (worst ? "bad" : ""));
+    const thin = p.stats.low_angle;
+    cell(tr, fmt(p.stats.angle_deg, 1), "num " + (thin ? "warn" : "")).title =
+      thin ? "below 10°: the depth of this point is poorly constrained" : "";
     cell(tr, fmt(p.stats.world_m, 3), "num");
     tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
@@ -1750,6 +1772,12 @@ function resetView() {
 
 $("btn-open").onclick = () => openFolderDialog("project");
 $("btn-images").onclick = () => openFolderDialog("images");
+$("btn-report").onclick = (e) => {
+  e.currentTarget.blur();
+  const a = document.createElement("a");
+  a.href = "/api/report.csv";
+  a.click();
+};
 $("btn-copy-images").onclick = () => openFolderDialog("export");
 $("btn-reconstruction").onclick = () => openFolderDialog("reconstruction");
 $("fd-go").onsubmit = (e) => {

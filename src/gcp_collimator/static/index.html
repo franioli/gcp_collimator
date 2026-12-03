@@ -65,6 +65,8 @@
             <th data-key="n" class="num" title="number of images with a measurement">Img</th>
             <th data-key="pending" class="num" title="matches found by template matching, waiting for review (Y accepts, X rejects)">Pend.</th>
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
+            <th data-key="max" class="num" title="largest reprojection error of the measurements [px]; red above 3 px">Max px</th>
+            <th data-key="angle" class="num" title="largest intersection angle between two of the rays [degrees]; amber below 10°: the depth is poorly constrained">Angle°</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
           </tr></thead>
           <tbody></tbody>
@@ -174,6 +176,14 @@
         <p id="export-note" class="muted small"></p>
         <div class="buttons">
           <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
+        </div>
+      </div>
+      <div class="export-card">
+        <p class="export-title">Quality report</p>
+        <p class="muted small">Per point: images, residuals (mean, RMS, largest), intersection angle
+          and world error, with the flags; then the control / check summary. CSV; useful with a reconstruction.</p>
+        <div class="buttons">
+          <button type="button" id="btn-report" class="secondary" title="Download the quality report as a CSV file">Download report (CSV)</button>
         </div>
       </div>
       <div class="export-card">

@@ -47,6 +47,7 @@ from .project import (
     set_match_status,
 )
 from .refine import AcceptPolicy, match_points, params_from_preset
+from .report import report_csv
 from .series import group_series, series_key
 
 logger = logging.getLogger(__name__)
@@ -289,6 +290,18 @@ def create_app(session: Session) -> Flask:
     @app.get("/")
     def index() -> Response:
         return app.send_static_file("index.html")
+
+    @app.get("/api/report.csv")
+    def report_file() -> Response:
+        """The quality report (points, then control / check summary) as CSV."""
+        with session.lock:
+            text = report_csv(session.project, session.orientation, session.use_world)
+            name = f"{session.project_path.stem}_report.csv"
+        return Response(
+            text,
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/api/state")
     def state() -> Response:
