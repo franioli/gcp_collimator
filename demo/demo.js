@@ -244,8 +244,10 @@ function detail(label) {
 
 // ------------------------------------------------------------- routes
 const DEMO_FORMATS = [
-  { name: "markers-csv", description: "CSV image coordinates (demo: import only)", can_export: false, can_import: true },
-  { name: "world-csv", description: "CSV world coordinates (demo: import only)", can_export: false, can_import: true },
+  { name: "markers-csv", description: "CSV image coordinates: image_name,marker_name,u,v (pycolmap_ba)", can_export: true, can_import: true },
+  { name: "world-csv", description: "CSV world coordinates: marker_name,X,Y,Z (pycolmap_ba)", can_export: true, can_import: true },
+  { name: "metashape-xml", description: "Metashape markers XML: world + image projections (Import Markers; replaces the chunk's markers)", can_export: true, can_import: false },
+  { name: "metashape-txt", description: "Metashape reference text: label X Y Z (Reference pane > Import)", can_export: true, can_import: false },
 ];
 
 async function route(method, url, body, form) {
@@ -315,11 +317,106 @@ window.fetch = async function (input, init = {}) {
   }
 };
 
+// ------------------------------------------------------------- export
+// The same files the server writes (interop/*.py), built in the browser and
+// handed to the user as a download: nothing is stored by the demo.
+const FILE_STEM = "demo_collimation";
+const WKT = /^\s*(PROJCS|GEOGCS|GEOCCS|COMPD_CS|LOCAL_CS|PROJCRS|GEOGCRS|COMPOUNDCRS|ENGCRS|GEODCRS|BOUNDCRS)\s*\[/;
+const num = (v) => String(v); // repr-like: shortest round-trip
+
+function exportFile(format) {
+  const points = [...DEMO.points.values()];
+  const warnings = [];
+  if (format === "markers-csv") {
+    const rows = ["image_name,marker_name,u,v"];
+    for (const p of points) for (const n of Object.keys(p.observations).sort()) {
+      const o = p.observations[n];
+      rows.push(`${n},${p.label},${o.x.toFixed(3)},${o.y.toFixed(3)}`);
+    }
+    return { name: `${FILE_STEM}_markers.csv`, text: rows.join("\n") + "\n", warnings };
+  }
+  if (format === "world-csv") {
+    const rows = ["marker_name,X,Y,Z"];
+    for (const p of points) if (p.world) rows.push(`${p.label},${p.world.map(num).join(",")}`);
+    return { name: `${FILE_STEM}_world.csv`, text: rows.join("\n") + "\n", warnings };
+  }
+  if (format === "metashape-txt") {
+    const rows = ["# label\tX\tY\tZ"];
+    for (const p of points) if (p.world) rows.push([p.label, ...p.world.map(num)].join("\t"));
+    return { name: `${FILE_STEM}_metashape_reference.txt`, text: rows.join("\n") + "\n", warnings };
+  }
+  if (format === "metashape-xml") {
+    const names = [...new Set(points.flatMap((p) => Object.keys(p.observations)))].sort();
+    const labels = new Map();
+    for (const n of names) {
+      const l = stem(n);
+      if ([...labels.values()].includes(l)) throw new Error(`several images share the label ${l}`);
+      labels.set(n, l);
+    }
+    const size = (n) => { const im = DEMO.images.find((x) => x.name === n); return im ? [im.width, im.height] : null; };
+    const sizes = [...new Set(names.map((n) => size(n) && size(n).join("x")).filter(Boolean))];
+    const sensorOf = (n) => sizes.indexOf(size(n).join("x"));
+    const camId = new Map(names.map((n, i) => [n, i]));
+    const x = [];
+    x.push('<?xml version="1.0" encoding="UTF-8"?>', '<document version="1.2.0">', '  <chunk label="Chunk 1" enabled="true">');
+    x.push("    <sensors>");
+    sizes.forEach((s, i) => { const [w, h] = s.split("x"); x.push(`      <sensor id="${i}" label="gcp-collimator ${s}" type="frame">`, `        <resolution width="${w}" height="${h}"/>`, "      </sensor>"); });
+    x.push("    </sensors>", "    <cameras>");
+    for (const n of names) x.push(`      <camera id="${camId.get(n)}" sensor_id="${sensorOf(n)}" label="${labels.get(n)}"/>`);
+    x.push("    </cameras>", "    <markers>");
+    points.forEach((p, i) => {
+      x.push(`      <marker id="${i}" label="${p.label}">`);
+      if (p.world) x.push(`        <reference x="${num(p.world[0])}" y="${num(p.world[1])}" z="${num(p.world[2])}" enabled="${p.check ? "false" : "true"}"/>`);
+      x.push("      </marker>");
+    });
+    x.push("    </markers>");
+    if (DEMO.crs && WKT.test(DEMO.crs)) x.push(`    <reference>${DEMO.crs.trim()}</reference>`);
+    else if (DEMO.crs) warnings.push(`CRS "${DEMO.crs}" is not WKT and was not written: Metashape will reset the chunk CRS to Local on import`);
+    x.push('    <frames>', '      <frame id="0">', "        <markers>");
+    points.forEach((p, i) => {
+      x.push(`          <marker marker_id="${i}">`);
+      for (const n of Object.keys(p.observations).sort()) {
+        const o = p.observations[n];
+        x.push(`            <location camera_id="${camId.get(n)}" pinned="true" x="${o.x.toFixed(5)}" y="${o.y.toFixed(5)}"/>`);
+      }
+      x.push("          </marker>");
+    });
+    x.push("        </markers>", "      </frame>", "    </frames>", "  </chunk>", "</document>");
+    return { name: `${FILE_STEM}_metashape_markers.xml`, text: x.join("\n") + "\n", warnings };
+  }
+  throw new Error("unknown format " + format);
+}
+window.demoExport = exportFile; // for the browser tests
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Buttons that would touch the server's file system or save anything.
 window.addEventListener("DOMContentLoaded", () => {
-  for (const id of ["btn-open", "btn-images", "btn-reconstruction", "btn-export"]) {
+  for (const id of ["btn-open", "btn-images", "btn-reconstruction"]) {
     const b = document.getElementById(id);
     if (b) { b.disabled = true; b.title = "not available in the demo"; }
   }
-  for (const b of document.querySelectorAll("button.export")) { b.disabled = true; b.title = "export is not available in the demo"; }
+  // replace the app's export handler (it asks the server) with a browser download
+  const old = document.getElementById("btn-export");
+  if (old) {
+    const btn = old.cloneNode(true);
+    old.replaceWith(btn);
+    btn.title = "exports are built in your browser and downloaded: nothing is stored";
+    btn.onclick = () => {
+      const format = document.getElementById("export-format").value;
+      try {
+        const f = exportFile(format);
+        download(f.name, f.text);
+        const note = f.warnings.length ? " - " + f.warnings.join(" ") : "";
+        document.getElementById("st-msg").textContent = `downloaded ${f.name}${note}`;
+      } catch (err) {
+        document.getElementById("st-msg").textContent = err.message;
+      }
+    };
+  }
 });
