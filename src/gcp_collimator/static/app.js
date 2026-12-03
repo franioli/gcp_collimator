@@ -576,6 +576,9 @@ async function reloadState() {
   S.byName = Object.fromEntries(st.images.map((im) => [im.name, im]));
   S.points = st.points;
   S.summary = st.summary;
+  S.crs = st.crs;
+  $("crs").value = st.crs || "";
+  renderExportNote();
   S.oriented = st.oriented;
   S.sources = st.sources;
   S.native = st.native_dialog;
@@ -811,8 +814,9 @@ $("mk-form").onsubmit = async (e) => {
     if (r.kept) parts.push(`${r.kept} kept (already in the project)`);
     let text = parts.join(", ") + ".";
     if (r.unmatched.length) text += ` No image found for: ${r.unmatched.join(", ")}.`;
+    if (r.warnings.length) text += " " + r.warnings.join(" ");
     result.textContent = text;
-    result.className = "small " + (r.unmatched.length ? "predicted" : "measured");
+    result.className = "small " + (r.unmatched.length || r.warnings.length ? "predicted" : "measured");
     e.target.reset();
     await reloadState();
   } catch (err) {
@@ -825,22 +829,65 @@ $("mk-form").onsubmit = async (e) => {
 // With a desktop on the server side, ask where to save with the system dialog
 // and let the server write the file; otherwise fall back to a browser download.
 let lastExportDir = null;
-for (const button of document.querySelectorAll("button.export")) {
-  button.onclick = async () => {
-    const style = button.dataset.style;
-    if (!S.native) { window.location.href = "/api/export.csv?style=" + style; return; }
-    button.disabled = true;
-    msg("choose where to save …");
-    try {
-      const r = await api("POST", "/api/export/save", { style, start: lastExportDir });
-      if (r.path) { lastExportDir = r.folder; msg("exported to " + r.path); } else msg("export cancelled");
-    } catch (e) {
-      msg(e.message);
-    } finally {
-      button.disabled = false;
+let FORMATS = [];
+
+async function loadFormats() {
+  FORMATS = await api("GET", "/api/formats");
+  const fill = (id, key) => {
+    const select = $(id);
+    select.replaceChildren();
+    for (const f of FORMATS.filter((f) => f[key])) {
+      const option = document.createElement("option");
+      option.value = f.name;
+      option.textContent = f.name;
+      option.title = f.description;
+      select.append(option);
     }
   };
+  fill("export-format", "can_export");
+  fill("import-format", "can_import");
+  renderExportNote();
 }
 
+function renderExportNote() {
+  const f = FORMATS.find((x) => x.name === $("export-format").value);
+  let text = f ? f.description : "";
+  if (f && f.name === "metashape-xml" && !S.crs) {
+    text += ". No CRS set: Metashape will reset the chunk CRS to Local on import";
+  }
+  $("export-note").textContent = text;
+}
+$("export-format").onchange = renderExportNote;
+
+$("crs").onchange = async () => {
+  try {
+    S.crs = (await api("PUT", "/api/crs", { crs: $("crs").value })).crs;
+    $("crs").value = S.crs || "";
+    renderExportNote();
+    msg(S.crs ? "CRS set" : "CRS cleared");
+  } catch (e) {
+    msg(e.message);
+  }
+};
+
+$("btn-export").onclick = async () => {
+  const format = $("export-format").value;
+  if (!format) return;
+  if (!S.native) { window.location.href = "/api/export?format=" + encodeURIComponent(format); return; }
+  $("btn-export").disabled = true;
+  msg("choose where to save …");
+  try {
+    const r = await api("POST", "/api/export/save", { format, start: lastExportDir });
+    if (r.path) {
+      lastExportDir = r.folder;
+      msg("exported to " + r.path + (r.warnings.length ? " - " + r.warnings.join(" ") : ""));
+    } else msg("export cancelled");
+  } catch (e) {
+    msg(e.message);
+  } finally {
+    $("btn-export").disabled = false;
+  }
+};
+
 // --------------------------------------------------------------------- init
-reloadState().catch((e) => msg(e.message));
+loadFormats().then(reloadState).catch((e) => msg(e.message));

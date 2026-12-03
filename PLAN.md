@@ -2,7 +2,9 @@
 
 Phases 1 (plain images: viewer, points, JSON/CSV) and 2 (COLMAP orientation,
 predictions, residuals, epipolar curves, same-zoom navigation) are
-imple
+implemented, as are the check points (control vs check, filter, per-group
+statistics) and the Metashape import / export with the Python API. This file
+plans the next steps, in priority order.
 
 ## 3.1 Side-by-side view
 
@@ -71,15 +73,46 @@ Each is one class implementing the `Orientation` protocol:
 - Packaging: publish to PyPI, optional `pycolmap_ba[collimate]` extra pulling
   this package.
 
-## 3.7 Re-run the bundle adjustment with control points (real check statistics)
+## 3.7 Per-point accuracy
 
-Why: the control / check summary table of the app only groups the same numbers. The check
-points are triangulated against a reconstruction that was adjusted without
-them *or* with them, and the app cannot tell which. A real accuracy estimate
-needs the adjustment to be run with the control points as constraints and
-without the check points, then the check points compared with their surveyed
-coordinates. Until then the guide must say: "check statistics are independent
-only if the reconstruction was adjusted without these points".
+Why: surveyed points rarely share one accuracy (GNSS fix vs total station,
+height vs plan). The bundle adjustment, the check statistics and the exports
+should be able to weight each point; today the accuracy is stored nowhere and
+every consumer uses its own default.
+
+- Model: `Point.sigma: float | list[float] | None`, the 1-sigma accuracy of the
+  world coordinates in metres, a scalar or `(sx, sy, sz)`; `None` = unknown,
+  the consumer's default applies. Optional `"sigma"` key in the project JSON,
+  written only when set (as for `check`), so old files load unchanged.
+- UI: an editable column in the Points table (one value or `sx, sy, sz`).
+- Import / export where the format has it:
+  - Metashape XML: `sxyz` (or `sx`, `sy`, `sz`) on `<reference>`; verified to set
+    the marker's world accuracy. Write it when set, read it back.
+  - ASP: the three sigmas of each GCP line (constants until this exists).
+  - World CSV: optional `sigma` or `sx,sy,sz` columns.
+  - ODM has none.
+- Bundle adjustment (3.9): per-marker `sigma_m`. `MarkerConstraints.sigma_m` is
+  one value for all markers today, so this needs a small extension in
+  `pycolmap_ba` or one call per group.
+- Not now: accuracy of the image measurements per observation (Metashape keeps
+  it global; ASP has it per observation).
+- Test: JSON round trip; files without it load as `None`.
+
+## 3.8 More formats of other software
+
+Round 1 (Metashape) is done. Round 2, in `PLAN_FORMATS.md`: OpenDroneMap
+`gcp_list.txt`, Ames Stereo Pipeline `.gcp`, MicMac v2 (MMVII). Not started.
+Each decides what to do with check points when implemented (same file).
+
+## 3.9 Re-run the bundle adjustment with control points (real check statistics)
+
+Why: the control / check summary table of the app only groups the same
+numbers. The check points are triangulated against a reconstruction that was
+adjusted without them *or* with them, and the app cannot tell which. A real
+accuracy estimate needs the adjustment to be run with the control points as
+constraints and without the check points, then the check points compared with
+their surveyed coordinates. Until then the guide says: "check statistics are
+independent only if the reconstruction was adjusted without these points".
 
 Feasible with little new code: the sibling project `pycolmap_ba` already
 provides it.
@@ -109,8 +142,9 @@ Design:
   the adjusted model (to `<project>_adjusted/`) is an explicit option.
 - **Inputs from the project:** control = points with world coordinates and
   `check == False`; check = points with `check == True` (and world
-  coordinates); sigmas from options (defaults of `MarkerConstraints`, the
-  measurement sigma in px being the one that matters for hand-placed targets).
+  coordinates); sigmas from the points (3.7), else from options (defaults of
+  `MarkerConstraints`, the measurement sigma in px being the one that matters
+  for hand-placed targets).
   Refuse with a clear message with fewer than 3 control points (datum) or no
   check point.
 - **Results:** per point: 3D, horizontal and vertical error [m] and reprojection

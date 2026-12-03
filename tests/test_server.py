@@ -66,7 +66,13 @@ def test_import_from_ui(tmp_path):
         },
         content_type="multipart/form-data",
     )
-    assert r.get_json() == {"world": 1, "imported": 1, "kept": 0, "unmatched": []}
+    assert r.get_json() == {
+        "world": 1,
+        "imported": 1,
+        "kept": 0,
+        "unmatched": [],
+        "warnings": [],
+    }
     saved = load_project(project_path)
     assert saved.points["D63"].observations == {"cam01_x.jpg": (1.0, 2.0)}
     assert saved.sources.image_dir == images.resolve()
@@ -141,7 +147,7 @@ def test_export_save_dialog(tmp_path, monkeypatch):
 
     monkeypatch.setattr(native_dialog, "pick_save", fake)
     r = client.post("/api/export/save", json={"style": "markers"}).get_json()
-    assert r == {"path": str(chosen), "folder": str(chosen.parent)}
+    assert r == {"path": str(chosen), "folder": str(chosen.parent), "warnings": []}
     assert asked["name"] == "p_markers.csv"
     assert chosen.read_text().splitlines() == [
         "image_name,marker_name,u,v",
@@ -190,3 +196,50 @@ def test_check_point_toggle(tmp_path):
     summary = client.get("/api/state").get_json()["summary"]
     assert (summary["control"]["n_points"], summary["check"]["n_points"]) == (0, 1)
     assert client.patch("/api/points/nope", json={"check": True}).status_code == 404
+
+
+def test_formats_export_and_import_of_other_software(tmp_path):
+    import io
+    from pathlib import Path
+
+    images = tmp_path / "imgs"
+    images.mkdir()
+    Image.new("RGB", (40, 30)).save(images / "cam01_x.jpg")
+    project = Project()
+    project.sources.image_dir = images
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+
+    names = {f["name"] for f in client.get("/api/formats").get_json()}
+    assert {"metashape-xml", "metashape-txt", "markers-csv"} <= names
+
+    client.post("/api/points", json={"label": "D63", "world": [1.5, 2.5, 3.5]})
+    client.put("/api/points/D63/observations/cam01_x.jpg", json={"x": 5, "y": 6})
+    assert client.put("/api/crs", json={"crs": "EPSG:32632"}).get_json() == {
+        "crs": "EPSG:32632"
+    }
+    r = client.get("/api/export?format=metashape-xml")
+    assert "metashape_markers.xml" in r.headers["Content-Disposition"]
+    assert "not WKT" in r.headers["X-Export-Warnings"]
+    xml = r.get_data(as_text=True)
+    assert 'label="cam01_x"' in xml and 'width="40"' in xml
+
+    # the old CSV route still works, and an unknown format is a clean 400
+    assert "D63,1.5,2.5,3.5" in client.get("/api/export.csv?style=world").get_data(
+        as_text=True
+    )
+    assert client.get("/api/export?format=nope").status_code == 400
+
+    # import the XML into a fresh session of the same images
+    other = create_app(Session(Project(), tmp_path / "q.json"))
+    other_client = other.test_client()
+    other_client.post("/api/sources/images", json={"path": str(images)})
+    r = other_client.post(
+        "/api/import/markers",
+        data={"other": (io.BytesIO(xml.encode()), "m.xml"), "format": "metashape-xml"},
+        content_type="multipart/form-data",
+    )
+    assert r.get_json()["world"] == 1 and r.get_json()["imported"] == 1
+    point = other_client.get("/api/state").get_json()["points"][0]
+    assert point["world"] == [1.5, 2.5, 3.5]
+    assert point["observations"]["cam01_x.jpg"] == {"x": 5.0, "y": 6.0}
+    assert Path(tmp_path / "q.json").exists()

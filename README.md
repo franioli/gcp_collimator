@@ -96,6 +96,9 @@ machine use `--host 0.0.0.0 --no-browser` and publish / tunnel the port
 | `--match-regex RE` | Match imported observations to images by the first regex group, e.g. `'^([^_]+)_'` to reuse measurements of fixed cameras across epochs |
 | `--georeferenced` | World coordinates are in the reconstruction frame: predict from them before any measurement |
 | `--export-csv FILE` | Write a CSV and exit (`--csv-style markers|world`) |
+| `--import FILE` `--import-format NAME` | Import a file of other software, see [Formats](#formats-other-software) |
+| `--export FILE` `--export-format NAME` | Write the project in the format of other software and exit |
+| `--crs STRING` | CRS of the world coordinates (WKT, `EPSG:xxxx` or PROJ string), stored in the project and written by formats that carry it |
 
 ### Open a project from the app
 
@@ -117,8 +120,9 @@ one instead, use *Markers…*.
   bar and shortcuts (home, project, current images / reconstruction).
 - **Reconstruction…** - COLMAP sparse model folder, with the *georeferenced*
   option; can also remove the orientation.
-- **Markers…** - upload world coordinates (CSV), image coordinates (CSV)
-  and/or another project (JSON) to merge, with the same options as the CLI
+- **Markers…** - upload world coordinates (CSV), image coordinates (CSV),
+  another project (JSON) and/or a file from other software (choose its format,
+  e.g. a Metashape markers XML) to merge, with the same options as the CLI
   (match regex, overwrite). Each dialog describes the expected format.
 
 World and image coordinates are kept in **separate files**: they come from
@@ -210,6 +214,58 @@ imported back):
   (`MarkerConstraints.observations`).
 - **world coordinates** (`world`): `marker_name,X,Y,Z`, one row per point that
   has them (`MarkerConstraints.xyz`).
+
+## Formats (other software)
+
+The **Export** section of the sidebar (or `--export FILE --export-format NAME`)
+writes the points for other software; *Markers…* (or `--import FILE
+--import-format NAME`) reads them. The list is `gcp-collimator --help`, or
+`gc.formats()` in Python.
+
+| Format | File | Carries | Notes |
+|---|---|---|---|
+| `markers-csv` | CSV | image coordinates | pycolmap_ba `MarkerConstraints.observations` |
+| `world-csv` | CSV | world coordinates | pycolmap_ba `MarkerConstraints.xyz` |
+| `metashape-xml` | XML | world + image coordinates | File > Import > Import Markers |
+| `metashape-txt` | text | world coordinates | Reference pane > Import: label=1, X=2, Y=3, Z=4 |
+
+**Metashape XML** (tested with Metashape 2.1):
+- Cameras are matched by **label**: the image file name without extension, so
+  the images in the chunk must be named like the project's (and no two images
+  of the project may share a name stem). Their calibration is not touched.
+- Importing **replaces all markers of the chunk**.
+- Without a CRS in the file the import **resets the chunk CRS to Local**: set
+  the project CRS (`--crs`, or the field in the Export section) as **WKT**, e.g.
+  copied from *Reference settings*, or fix the CRS in Metashape afterwards.
+  `EPSG:` and PROJ strings are not written (a warning says so).
+- **Check points** are written as disabled references: Metashape shows them
+  unchecked in the Reference pane, with their coordinates and projections, and
+  uses them as check points once the cameras are aligned. This is one way: on
+  import, references that are **disabled** in Metashape (check points, or
+  markers never surveyed) are skipped with a warning, so the flag is not read
+  back; only the first frame is read.
+
+World coordinates are written with full precision, in the CRS of the project
+(for geographic CRSs the order is lon, lat, height). Image coordinates keep the
+project's convention, which is also Metashape's (centre of the top-left pixel =
+(0.5, 0.5)).
+
+## Python API
+
+Everything the app does is available without the browser:
+
+```python
+import gcp_collimator as gc
+
+project = gc.open_project("collimation.json")  # new project if missing
+report = gc.import_file(project, "markers.xml", "metashape-xml")
+print(report.world, report.imported, report.unmatched, report.warnings)
+gc.export_file(project, "gcp_reference.txt", "metashape-txt")
+gc.save_project(project, "collimation.json")
+
+gc.list_images(project)  # name, width, height
+statuses = gc.predict(project, "D63")  # per-image prediction and residual
+```
 
 ## Limitations
 

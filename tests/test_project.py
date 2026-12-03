@@ -47,9 +47,7 @@ def test_csv_import_export(tmp_path):
     assert "cam01_2026_10_16.jpg,D63,1.500,2.500" in text
     project.point("D63").world = [1.0, 2.0, 3.5]
     project.point("D66")  # no world coordinates: skipped
-    assert (
-        export_csv(project, "world") == "marker_name,X,Y,Z\nD63,1.0000,2.0000,3.5000\n"
-    )
+    assert export_csv(project, "world") == "marker_name,X,Y,Z\nD63,1.0,2.0,3.5\n"
 
 
 def test_resume_from_project_alone(tmp_path):

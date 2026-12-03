@@ -56,6 +56,7 @@ class Project:
 
     points: dict[str, Point] = field(default_factory=dict)
     sources: Sources = field(default_factory=Sources)
+    crs: str | None = None  # WKT, "EPSG:xxxx" or PROJ string of the world coordinates
 
     def point(self, label: str) -> Point:
         """Get a point, creating it if missing."""
@@ -91,6 +92,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "reconstruction": _rel(src.reconstruction, base),
             "georeferenced": src.georeferenced,
         },
+        **({"crs": project.crs} if project.crs else {}),
         "points": {
             p.label: {
                 "world": p.world,
@@ -112,11 +114,12 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
     base = Path(base).resolve()
     src = data.get("sources", {})
     project = Project(
+        crs=data.get("crs"),
         sources=Sources(
             _abs(src.get("image_dir"), base),
             _abs(src.get("reconstruction"), base),
             bool(src.get("georeferenced", False)),
-        )
+        ),
     )
     for label, p in data.get("points", {}).items():
         project.points[label] = Point(
@@ -159,7 +162,10 @@ def _parse_table(text: str) -> list[dict[str, str]]:
     text = text.lstrip("\ufeff")
     if not text.strip():
         return []
-    dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=",;\t")
+    try:
+        dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=",;\t")
+    except csv.Error:
+        raise ValueError("not a CSV table (no , ; or tab separated header)") from None
     rows = csv.DictReader(io.StringIO(text), dialect=dialect)
     return [
         {k.strip().lower(): (v or "").strip() for k, v in r.items() if k} for r in rows
@@ -190,16 +196,31 @@ def read_world_csv(path: Path | str) -> dict[str, list[float]]:
     return parse_world_csv(Path(path).read_text(encoding="utf-8-sig"), str(path))
 
 
-def parse_observations_csv(
-    text: str,
-    image_names: Iterable[str],
-    match_regex: str | None = None,
-    source: str = "observations CSV",
-) -> tuple[list[tuple[str, str, float, float]], list[str]]:
-    """Parse image observations and match them to the session's images.
+def parse_observation_rows(
+    text: str, source: str = "observations CSV"
+) -> list[tuple[str, str, float, float]]:
+    """Parse image observations as `(image, label, x, y)`, without matching.
 
     Accepted columns: image (`image_name`/`image_label`/...), label
     (`marker_name`/`marker_label`/...), and `x`, `y` or `u`, `v`.
+    """
+    return [
+        (
+            _pick(r, _IMAGE_KEYS, source),
+            _pick(r, _LABEL_KEYS, source),
+            float(r["x"] if "x" in r else r["u"]),
+            float(r["y"] if "y" in r else r["v"]),
+        )
+        for r in _parse_table(text)
+    ]
+
+
+def match_images(
+    rows: Iterable[tuple[str, str, float, float]],
+    image_names: Iterable[str],
+    match_regex: str | None = None,
+) -> tuple[list[tuple[str, str, float, float]], list[str]]:
+    """Match the image labels of observations to the session's images.
 
     Matching: exact name, then file stem; with `match_regex`, the first
     capture group of the regex applied to both sides (e.g. `^([^_]+)_` to
@@ -220,8 +241,7 @@ def parse_observations_csv(
 
     by_key = {key(n): n for n in names} if regex else {}
     out, unmatched = [], []
-    for r in _parse_table(text):
-        image = _pick(r, _IMAGE_KEYS, source)
+    for image, label, x, y in rows:
         name = (
             by_key.get(key(image))
             if regex
@@ -229,11 +249,23 @@ def parse_observations_csv(
         )
         if name is None:
             unmatched.append(image)
-            continue
-        x = float(r["x"] if "x" in r else r["u"])
-        y = float(r["y"] if "y" in r else r["v"])
-        out.append((name, _pick(r, _LABEL_KEYS, source), x, y))
+        else:
+            out.append((name, label, x, y))
     return out, sorted(set(unmatched))
+
+
+def parse_observations_csv(
+    text: str,
+    image_names: Iterable[str],
+    match_regex: str | None = None,
+    source: str = "observations CSV",
+) -> tuple[list[tuple[str, str, float, float]], list[str]]:
+    """Parse image observations and match them to the session's images.
+
+    See `parse_observation_rows` for the columns and `match_images` for the
+    matching rules.
+    """
+    return match_images(parse_observation_rows(text, source), image_names, match_regex)
 
 
 def read_observations_csv(
@@ -295,7 +327,9 @@ def export_csv(project: Project, style: str = "markers") -> str:
         writer.writerow(("marker_name", "X", "Y", "Z"))
         for point in project.points.values():
             if point.world is not None:
-                writer.writerow((point.label, *(f"{v:.4f}" for v in point.world)))
+                # repr: lossless; a fixed number of decimals would lose precision
+                # for geographic coordinates (1e-4 deg is ~11 m)
+                writer.writerow((point.label, *(repr(float(v)) for v in point.world)))
     else:
         writer.writerow(("image_name", "marker_name", "u", "v"))
         for point in project.points.values():

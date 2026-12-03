@@ -1,0 +1,46 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<document version="1.7.0">
+  <chunk label="Chunk 1" enabled="true">
+    <sensors>
+      <sensor id="0" label="Canon EOS 2000D, EF35mm f/2 IS USM (35mm)" type="frame">
+        <resolution width="6000" height="4000" />
+      </sensor>
+      <sensor id="1" label="Canon EOS 2000D (50mm)" type="frame">
+        <resolution width="6000" height="4000" />
+      </sensor>
+    </sensors>
+    <cameras>
+      <camera id="0" sensor_id="0" label="cam01_canon_rgb_2026_10_24_140000" />
+      <camera id="1" sensor_id="1" label="p2_20261024_135932_IMG_3288" />
+    </cameras>
+    <markers>
+      <marker id="0" label="D63">
+        <reference x="6460.1458000000002" y="10872.68" z="1975.7364" enabled="true" />
+      </marker>
+      <marker id="12" label="CAMERA">
+        <reference x="6832.5100000000002" y="11550.514999999999" z="1934.278" enabled="true" />
+      </marker>
+      <marker id="23" label="point 12">
+        <reference x="6361.354926" y="11024.539953" z="1871.424266" enabled="false" />
+      </marker>
+    </markers>
+    <reference>LOCAL_CS["Local Coordinates (m)",LOCAL_DATUM["Local Datum",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]]]</reference>
+    <frames>
+      <frame id="0">
+        <markers>
+          <marker marker_id="0">
+            <location camera_id="0" pinned="true" x="777.544983" y="1575.51392" />
+            <location camera_id="1" pinned="true" x="829.073425" y="1208.0426" />
+          </marker>
+          <marker marker_id="12">
+            <location camera_id="0" pinned="true" x="5376.57568" y="1496.11023" />
+          </marker>
+          <marker marker_id="23">
+            <location camera_id="0" pinned="true" x="3010.04736" y="2809.78125" />
+            <location camera_id="1" pinned="true" x="2010.98669" y="3029.05762" />
+          </marker>
+        </markers>
+      </frame>
+    </frames>
+  </chunk>
+</document>

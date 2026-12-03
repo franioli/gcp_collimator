@@ -14,12 +14,21 @@ from PIL import Image
 from werkzeug.exceptions import HTTPException
 
 from . import native_dialog
+from .api import (
+    IMAGE_SUFFIXES,
+    export_text,
+    formats,
+    is_colmap_model,
+    load_orientation,
+    merge_imported,
+    scan_images,
+)
+from .interop import import_text
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
     Project,
     backup_project,
-    export_csv,
     load_project,
     merge_observations,
     merge_world,
@@ -28,27 +37,6 @@ from .project import (
     project_from_dict,
     save_project,
 )
-
-# Formats every browser decodes natively.
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
-COLMAP_FILES = ("cameras", "images", "points3D")
-
-
-def scan_images(image_dir: Path) -> list[str]:
-    """Browser-readable images below `image_dir`, as relative POSIX paths."""
-    return sorted(
-        p.relative_to(image_dir).as_posix()
-        for p in image_dir.rglob("*")
-        if p.suffix.lower() in IMAGE_SUFFIXES
-    )
-
-
-def is_colmap_model(folder: Path) -> bool:
-    """Whether the folder holds a COLMAP sparse model (.bin or .txt)."""
-    return all(
-        (folder / f"{n}.bin").is_file() or (folder / f"{n}.txt").is_file()
-        for n in COLMAP_FILES
-    )
 
 
 class Session:
@@ -82,15 +70,10 @@ class Session:
         Missing folders do not prevent opening: the points stay usable and the
         inputs can be re-pointed with the import buttons.
         """
-        warnings = []
+        warnings: list[str] = []
         src = project.sources
         if orientation is None:
-            orientation = NoOrientation()
-            if src.reconstruction is not None:
-                if is_colmap_model(src.reconstruction):
-                    orientation = ColmapOrientation(src.reconstruction)
-                else:
-                    warnings.append(f"reconstruction not found: {src.reconstruction}")
+            orientation, warnings = load_orientation(project)
         if src.image_dir is not None and not src.image_dir.is_dir():
             warnings.append(f"image folder not found: {src.image_dir}")
         self.project = project
@@ -280,6 +263,7 @@ def create_app(session: Session) -> Flask:
                     "georeferenced": src.georeferenced,
                 },
                 project_path=str(session.project_path.resolve()),
+                crs=session.project.crs,
                 native_dialog=session.native_dialog,
             )
 
@@ -355,19 +339,29 @@ def create_app(session: Session) -> Flask:
     def import_markers() -> Response:
         overwrite = request.form.get("overwrite") == "true"
         regex = request.form.get("match_regex") or None
-        report: dict[str, Any] = {"world": 0, "imported": 0, "kept": 0, "unmatched": []}
+        report: dict[str, Any] = {
+            "world": 0,
+            "imported": 0,
+            "kept": 0,
+            "unmatched": [],
+            "warnings": [],
+        }
 
         def text(field: str) -> str | None:
             f = request.files.get(field)
             return f.read().decode("utf-8-sig") if f and f.filename else None
 
-        world_text, obs_text, project_text = (
+        world_text, obs_text, project_text, other_text = (
             text("world"),
             text("observations"),
             text("project"),
+            text("other"),
         )
-        if not (world_text or obs_text or project_text):
+        if not (world_text or obs_text or project_text or other_text):
             abort(400, "choose at least one file")
+        fmt = request.form.get("format")
+        if other_text and not fmt:
+            abort(400, "choose the format of the file from other software")
         with session.lock:
             project = session.project
             if project_text:
@@ -400,6 +394,19 @@ def create_app(session: Session) -> Flask:
                 report["imported"] += imported
                 report["kept"] += kept
                 report["unmatched"] += unmatched
+            if other_text:
+                got = merge_imported(
+                    project,
+                    import_text(other_text, str(fmt)),
+                    session.names,
+                    regex,
+                    overwrite,
+                )
+                report["world"] += got.world
+                report["imported"] += got.imported
+                report["kept"] += got.kept
+                report["unmatched"] += got.unmatched
+                report["warnings"] += got.warnings
             session.save()
         return jsonify(report)
 
@@ -471,37 +478,71 @@ def create_app(session: Session) -> Flask:
             session.save()
             return jsonify(session.point_detail(label))
 
+    def export_request(body: Any) -> tuple[str, str, str, list[str]]:
+        """Format name, file name, text and warnings of an export request."""
+        style = body.get("style")  # old CSV-only parameter
+        fmt = body.get("format") or {
+            "markers": "markers-csv",
+            "world": "world-csv",
+        }.get(style, "markers-csv")
+        with session.lock:
+            out = export_text(session.project, fmt)  # validates the format
+            stem = session.project_path.stem
+        name = next(f.filename for f in formats() if f.name == fmt).format(stem=stem)
+        return fmt, name, out.text, out.warnings
+
+    @app.get("/api/formats")
+    def list_formats() -> Response:
+        return jsonify(
+            [
+                {
+                    "name": f.name,
+                    "description": f.description,
+                    "can_export": f.write is not None,
+                    "can_import": f.read is not None,
+                }
+                for f in formats()
+            ]
+        )
+
+    @app.put("/api/crs")
+    def set_crs() -> Response:
+        """Set (or with an empty value, clear) the CRS of the world coordinates."""
+        crs = str(request.get_json(force=True).get("crs") or "").strip()
+        with session.lock:
+            session.project.crs = crs or None
+            session.save()
+        return jsonify(crs=session.project.crs)
+
     @app.post("/api/export/save")
     def export_save() -> Response:
-        """Ask where to save on the server's desktop, then write the CSV there."""
+        """Ask where to save on the server's desktop, then write the file there."""
         body = request.get_json(force=True)
-        style = body.get("style", "markers")
-        with session.lock:
-            text = export_csv(session.project, style)  # validates the style
-            start = body.get("start") or session.project_path.parent
-        name = f"{session.project_path.stem}_{style}.csv"
+        fmt, name, text, warnings = export_request(body)
+        start = body.get("start") or session.project_path.parent
         try:
-            path = native_dialog.pick_save(start, name, f"Export {style} CSV")
+            path = native_dialog.pick_save(start, name, f"Export {fmt}")
         except RuntimeError as err:
             abort(400, str(err))
         if path is None:
             return jsonify(path=None)
         try:
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
         except OSError as err:
             abort(400, f"cannot write {path}: {err.strerror}")
-        return jsonify(path=str(path), folder=str(path.parent))
+        return jsonify(path=str(path), folder=str(path.parent), warnings=warnings)
 
-    @app.get("/api/export.csv")
+    @app.get("/api/export")
+    @app.get("/api/export.csv")  # old CSV-only route, `?style=markers|world`
     def export() -> Response:
-        style = request.args.get("style", "markers")
-        with session.lock:
-            text = export_csv(session.project, style)
-        filename = f"{session.project_path.stem}_{style}.csv"
+        _fmt, name, text, warnings = export_request(request.args)
         return Response(
             text,
-            mimetype="text/csv",
-            headers={"Content-Disposition": f"attachment; filename={filename}"},
+            mimetype="application/xml" if name.endswith(".xml") else "text/plain",
+            headers={
+                "Content-Disposition": f"attachment; filename={name}",
+                "X-Export-Warnings": " | ".join(warnings),
+            },
         )
 
     return app

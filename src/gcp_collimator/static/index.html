@@ -83,11 +83,14 @@
     <section>
       <h2>Export</h2>
       <div class="buttons">
-        <button type="button" class="export" data-style="markers"
-           title="image_name,marker_name,u,v - one row per measurement (MarkerConstraints.observations)">CSV image coordinates…</button>
-        <button type="button" class="export" data-style="world"
-           title="marker_name,X,Y,Z - one row per point (MarkerConstraints.xyz)">CSV world coordinates…</button>
+        <select id="export-format" title="file format of the software that will read the points"></select>
+        <button type="button" id="btn-export">Export…</button>
       </div>
+      <p id="export-note" class="muted small"></p>
+      <label class="field small">CRS of the world coordinates (optional)
+        <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
+          title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
+      </label>
       <p class="muted small">Autosaved to <span id="project-path"></span></p>
     </section>
     <details>
@@ -181,6 +184,9 @@ D63;6460.146;10872.680;1975.736</pre></dd>
           file stem. Requires the images to be loaded.
           <pre>image_name,marker_name,u,v
 cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
+        <dt>File from other software</dt>
+        <dd>Choose the format first (e.g. a Metashape markers XML, which brings
+          its world and image coordinates). Image names are matched as above.</dd>
         <dt>Project (JSON)</dt>
         <dd>Another gcp-collimator project: its world and image coordinates are
           merged into this one.</dd>
@@ -190,6 +196,10 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
       <label class="field">World coordinates <input type="file" name="world" accept=".csv,.txt,.tsv"></label>
       <label class="field">Image coordinates <input type="file" name="observations" accept=".csv,.txt,.tsv"></label>
       <label class="field">Project <input type="file" name="project" accept=".json"></label>
+      <label class="field">File from other software
+        <span class="row"><select id="import-format" name="format"></select>
+          <input type="file" name="other"></span>
+      </label>
       <label class="field">Match images by regex (optional)
         <input name="match_regex" placeholder="e.g. ^([^_]+)_  to match by camera station across epochs" spellcheck="false">
       </label>
