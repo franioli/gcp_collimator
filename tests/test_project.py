@@ -87,3 +87,26 @@ def test_check_point_flag(tmp_path):
     assert "check" not in data["D63"] and data["K1"]["check"] is True
     loaded = load_project(path)
     assert (loaded.points["D63"].check, loaded.points["K1"].check) == (False, True)
+
+
+def test_import_report_explains_skipped_rows(tmp_path):
+    from gcp_collimator import Project
+    from gcp_collimator.api import merge_imported
+    from gcp_collimator.interop import Imported
+
+    rows = [("a.jpg", "P1", 1.0, 2.0), ("b.jpg", "P1", 3.0, 4.0)] + [
+        (f"other_{i}.jpg", "P1", 5.0, 6.0) for i in range(6)
+    ]
+    project = Project()
+    first = merge_imported(project, Imported(observations=rows), ["a.jpg", "b.jpg"])
+    assert (first.imported, first.kept, first.skipped, first.level) == (2, 0, 6, "note")
+    text = " ".join(first.summary())
+    assert "6 image coordinates skipped" in text and "6 images are not loaded" in text
+    assert "e.g. other_0.jpg" in text and "2 more" in text
+
+    again = merge_imported(project, Imported(observations=rows), ["a.jpg", "b.jpg"])
+    assert (again.imported, again.kept) == (0, 2)
+    assert "already in the project and left unchanged" in " ".join(again.summary())
+
+    none = merge_imported(Project(), Imported(observations=rows), ["zzz.jpg"])
+    assert none.level == "problem" and none.summary()[0].startswith("Nothing imported")

@@ -16,6 +16,8 @@ from werkzeug.exceptions import HTTPException
 from . import native_dialog
 from .api import (
     IMAGE_SUFFIXES,
+    ImportReport,
+    describe_names,
     export_text,
     formats,
     is_colmap_model,
@@ -23,7 +25,7 @@ from .api import (
     merge_imported,
     scan_images,
 )
-from .interop import import_text
+from .interop import Imported, import_text
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
@@ -32,7 +34,7 @@ from .project import (
     load_project,
     merge_observations,
     merge_world,
-    parse_observations_csv,
+    parse_observation_rows,
     parse_world_csv,
     project_from_dict,
     save_project,
@@ -339,13 +341,7 @@ def create_app(session: Session) -> Flask:
     def import_markers() -> Response:
         overwrite = request.form.get("overwrite") == "true"
         regex = request.form.get("match_regex") or None
-        report: dict[str, Any] = {
-            "world": 0,
-            "imported": 0,
-            "kept": 0,
-            "unmatched": [],
-            "warnings": [],
-        }
+        report = ImportReport()
 
         def text(field: str) -> str | None:
             f = request.files.get(field)
@@ -367,7 +363,7 @@ def create_app(session: Session) -> Flask:
             if project_text:
                 other = project_from_dict(json.loads(project_text))
                 world = {p.label: p.world for p in other.points.values() if p.world}
-                report["world"] += merge_world(project, world)
+                report.world += merge_world(project, world)
                 rows = [
                     (name, p.label, x, y)
                     for p in other.points.values()
@@ -377,38 +373,33 @@ def create_app(session: Session) -> Flask:
                     pt = project.point(p.label)
                     pt.check = pt.check or p.check
                 imported, kept = merge_observations(project, rows, overwrite)
-                report["imported"] += imported
-                report["kept"] += kept
-                report["unmatched"] += sorted({r[0] for r in rows} - set(session.names))
-            if world_text:
-                report["world"] += merge_world(project, parse_world_csv(world_text))
-            if obs_text:
-                if not session.names:
-                    abort(
-                        400,
-                        "import the images first: observations are matched "
-                        "to image names",
+                report.imported += imported
+                report.kept += kept
+                missing = sorted({r[0] for r in rows} - set(session.names))
+                if missing:
+                    report.warnings.append(
+                        f"{len(missing)} images of that project are not loaded; "
+                        f"their coordinates were added to the project anyway "
+                        f"({describe_names(missing)})."
                     )
-                rows, unmatched = parse_observations_csv(obs_text, session.names, regex)
-                imported, kept = merge_observations(project, rows, overwrite)
-                report["imported"] += imported
-                report["kept"] += kept
-                report["unmatched"] += unmatched
-            if other_text:
-                got = merge_imported(
-                    project,
-                    import_text(other_text, str(fmt)),
-                    session.names,
-                    regex,
-                    overwrite,
-                )
-                report["world"] += got.world
-                report["imported"] += got.imported
-                report["kept"] += got.kept
-                report["unmatched"] += got.unmatched
-                report["warnings"] += got.warnings
+            # each file goes through the same path as the Python API
+            for imported_file in (
+                Imported(world=parse_world_csv(world_text)) if world_text else None,
+                Imported(observations=parse_observation_rows(obs_text))
+                if obs_text
+                else None,
+                import_text(other_text, str(fmt)) if other_text else None,
+            ):
+                if imported_file is not None:
+                    report.add(
+                        merge_imported(
+                            project, imported_file, session.names, regex, overwrite
+                        )
+                    )
             session.save()
-        return jsonify(report)
+        return jsonify(
+            asdict(report) | {"level": report.level, "summary": report.summary()}
+        )
 
     # -------------------------------------------------------------- images
     @app.get("/api/images/<path:name>")
@@ -450,6 +441,18 @@ def create_app(session: Session) -> Flask:
             session.project.points[label].check = bool(body["check"])
             session.save()
             return jsonify(session.point_detail(label))
+
+    @app.post("/api/points/delete")
+    def delete_points() -> Response:
+        """Delete several points at once: `{"labels": [...]}`."""
+        labels = request.get_json(force=True)["labels"]
+        with session.lock:
+            removed = sum(
+                session.project.points.pop(str(label), None) is not None
+                for label in labels
+            )
+            session.save()
+        return jsonify(removed=removed)
 
     @app.delete("/api/points/<label>")
     def delete_point(label: str) -> Response:

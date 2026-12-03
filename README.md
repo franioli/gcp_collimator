@@ -123,7 +123,11 @@ one instead, use *Markers…*.
 - **Markers…** - upload world coordinates (CSV), image coordinates (CSV),
   another project (JSON) and/or a file from other software (choose its format,
   e.g. a Metashape markers XML) to merge, with the same options as the CLI
-  (match regex, overwrite). Each dialog describes the expected format.
+  (match regex, overwrite). Each dialog describes the expected format. The
+  result lists what was done in plain sentences: coordinates added, coordinates
+  already in the project (left unchanged), and rows **skipped because their
+  image is not loaded** (a file made for a bigger image set is fine: only the
+  loaded images are used). If nothing at all matches, it says so in red.
 
 World and image coordinates are kept in **separate files**: they come from
 different sources (survey vs image measurement) and have different shapes (one
@@ -150,8 +154,25 @@ default `--host 127.0.0.1` unless the network is trusted.
 
 - **Click** places / moves the active point; drag pans, wheel zooms (pixels
   are shown as sharp blocks above 200 %).
-- **PageDown / PageUp** (or **N / P**) next / previous image for the active
-  point, at the same zoom,
+- **Windows**: the buttons above the image show 1 to 4 images at once (**L**
+  cycles the number), each with its own zoom and position; the layout is
+  remembered. The active window (blue frame) takes the clicks and N / P;
+  **Tab / Shift+Tab** or a click change it, and the *‹ ›* buttons of a window
+  header change only that window's image. Choosing a point (J / K) centres
+  every window on it, so with two fixed cameras you measure the point in both
+  and go on to the next. *link zoom* (on by default) has
+  three modes: *around selected point*: the window you zoom follows the mouse,
+  the others get the same scale (with "keep ground scale", scaled by the
+  focal-length ratio) and are centred on the selected point in their own image
+  (its measurement, else its prediction, else its epipolar line); *around the
+  mouse* (**experimental**): the others zoom around the same offset from the
+  selected point as the mouse has in the zoomed window, which is only right
+  close to the point, because the position of the mouse in the other images is
+  not computed; *off*.
+  New windows start
+  with the images where the active point is measured.
+- **PageDown / PageUp** (or **N / P**) next / previous image in the active
+  window for the active point, at the same zoom,
   centred on the measurement or the prediction. With "keep ground scale" the
   zoom is scaled by the focal-length ratio, so the target keeps its size on
   screen across different lenses.
@@ -160,9 +181,15 @@ default `--host 127.0.0.1` unless the network is trusted.
   in purple; the filter above the table shows only control or only check
   points, and the table below it gives reprojection and world errors per group),
   **Space** accept the prediction,
-  **Del** delete the measurement in this image, **Shift+Del** (or the × in the
-  Points table) delete the whole point after a confirmation, **arrows** nudge 0.1 px (Shift 1 px), **F** fit, **1** 1:1,
-  **C** centre on the point.
+  **Del** delete the measurement in this image, **arrows** nudge 0.1 px
+  (Shift 1 px), **F** fit, **1** 1:1, **C** centre on the point.
+- **Selecting and deleting points**: click a point in the table; **Ctrl+click**
+  adds or removes one, **Shift+click** selects a range, **Ctrl+A** selects all
+  the points shown (use the filter first, e.g. only check points), **Esc**
+  clears the selection. The **Delete N selected…** button, **Shift+Del** and,
+  with two or more points selected, **Del** delete the selected points after a
+  confirmation (it names them and counts their measurements; it cannot be
+  undone, the `.json.bak` holds the state at the start of the session).
 
 Markers: green cross = measured (red if its residual exceeds 3 px), orange
 circle = predicted, dashed cyan = epipolar curve, grey = other points.

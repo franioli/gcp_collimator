@@ -30,13 +30,16 @@
         <input id="new-label" placeholder="new point label" autocomplete="off">
         <button type="submit">Add</button>
       </form>
-      <label class="option small">show
-        <select id="point-filter">
-          <option value="all">all points</option>
-          <option value="control">control points only</option>
-          <option value="check">check points only</option>
-        </select>
-      </label>
+      <div id="points-bar">
+        <label class="option small">show
+          <select id="point-filter">
+            <option value="all">all points</option>
+            <option value="control">control points only</option>
+            <option value="check">check points only</option>
+          </select>
+        </label>
+        <button type="button" id="btn-delete-sel" class="danger" hidden></button>
+      </div>
       <div class="tablebox">
         <table id="points" class="grid">
           <thead><tr>
@@ -45,7 +48,6 @@
             <th data-key="n" class="num" title="number of images with a measurement">Img</th>
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
-            <th></th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -101,6 +103,17 @@
           3) Select a point, click it in each image. With a reconstruction, the
           orange circle is the predicted position (Space accepts it) and cyan
           curves are epipolar lines. 4) <i>Export</i>. Everything is autosaved.</p>
+        <p><b>Windows.</b> The buttons above the image show 1 to 4 images at once,
+          each with its own zoom and position. The active window (blue frame) gets
+          the clicks and N / P; <i>‹ ›</i> in a window header change only that
+          window's image. Choosing a point centres every window on it, so with two
+          fixed cameras you can measure the point in both, then press J for the next
+          one. <i>link zoom</i> (on by default) zooms the windows together:
+          <i>around selected point</i> centres the others on the selected point
+          in their image (its measurement, else the prediction);
+          <i>around the mouse</i> is <b>experimental</b>: it follows your mouse as
+          the same offset from the selected point, so it is only right close to
+          the point; <i>off</i> links nothing.</p>
         <p><b>Colours.</b> green: measured; red: measurement more than 3 px from
           the other images; orange: prediction; purple: check point.</p>
         <p><b>Control and check points.</b> Control points constrain an adjustment.
@@ -117,12 +130,16 @@
       <table class="keys small">
         <tr><td>click</td><td>place / move the active point</td></tr>
         <tr><td>drag, wheel</td><td>pan, zoom</td></tr>
-        <tr><td>PgDn / PgUp, N / P</td><td>next / previous image (same zoom, centred on the point)</td></tr>
+        <tr><td>PgDn / PgUp, N / P</td><td>next / previous image in the active window (same zoom, centred on the point)</td></tr>
+        <tr><td>Tab / Shift+Tab</td><td>next / previous window (the active one has the blue frame)</td></tr>
+        <tr><td>L</td><td>cycle the number of windows (1 to 4)</td></tr>
         <tr><td>J / K</td><td>next / previous point (follows the filter)</td></tr>
         <tr><td>T</td><td>toggle the active point between control and check point</td></tr>
         <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
-        <tr><td>Del</td><td>delete the measurement in this image</td></tr>
-        <tr><td>Shift+Del</td><td>delete the whole active point (asks first); also the × in the table</td></tr>
+        <tr><td>Del</td><td>delete the measurement in this image; with 2 or more points selected, delete those points (asks first)</td></tr>
+        <tr><td>Ctrl+click, Shift+click</td><td>select several points in the table (toggle one / a range)</td></tr>
+        <tr><td>Ctrl+A, Esc</td><td>select all the points shown / clear the selection</td></tr>
+        <tr><td>Shift+Del</td><td>delete the selected points, or the active point if only one (asks first); same as the <i>Delete N selected…</i> button</td></tr>
         <tr><td>arrows</td><td>nudge the measurement 0.1 px (Shift: 1 px)</td></tr>
         <tr><td>F / 1</td><td>fit image / zoom 1:1</td></tr>
         <tr><td>C</td><td>centre on the active point</td></tr>
@@ -130,7 +147,21 @@
     </details>
   </aside>
   <main>
-    <canvas id="view"></canvas>
+    <div id="toolbar">
+      <span class="muted small">Windows</span>
+      <button type="button" class="layout" data-n="1" title="one window">1</button>
+      <button type="button" class="layout" data-n="2" title="two windows side by side">2</button>
+      <button type="button" class="layout" data-n="3" title="three windows side by side">3</button>
+      <button type="button" class="layout" data-n="4" title="four windows (2 x 2)">4</button>
+      <label class="option small" title="zoom all windows together">link zoom
+        <select id="link-mode">
+          <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">around selected point</option>
+          <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">around the mouse (experimental)</option>
+          <option value="off">off</option>
+        </select></label>
+      <span id="link-info" class="muted small"></span>
+    </div>
+    <div id="panes" data-layout="1"></div>
     <footer id="status">
       <span id="st-image">no image</span>
       <span id="st-cursor"></span>
@@ -181,7 +212,8 @@ D63;6460.146;10872.680;1975.736</pre></dd>
           <code>marker_label</code>, …) and <code>x</code>, <code>y</code> (or
           <code>u</code>, <code>v</code>) in pixels, COLMAP convention (origin at the
           top-left corner of the top-left pixel). Images are matched by name, then by
-          file stem. Requires the images to be loaded.
+          file stem. Requires the images to be loaded: rows for images that are not
+          loaded are skipped, and the result says how many.
           <pre>image_name,marker_name,u,v
 cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         <dt>File from other software</dt>

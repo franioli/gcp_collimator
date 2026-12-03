@@ -66,13 +66,10 @@ def test_import_from_ui(tmp_path):
         },
         content_type="multipart/form-data",
     )
-    assert r.get_json() == {
-        "world": 1,
-        "imported": 1,
-        "kept": 0,
-        "unmatched": [],
-        "warnings": [],
-    }
+    got = r.get_json()
+    assert (got["world"], got["imported"], got["kept"], got["skipped"]) == (1, 1, 0, 0)
+    assert got["unmatched"] == [] and got["level"] == "ok"
+    assert got["summary"][0] == "1 world coordinates set, 1 image coordinates added."
     saved = load_project(project_path)
     assert saved.points["D63"].observations == {"cam01_x.jpg": (1.0, 2.0)}
     assert saved.sources.image_dir == images.resolve()
@@ -243,3 +240,17 @@ def test_formats_export_and_import_of_other_software(tmp_path):
     assert point["world"] == [1.5, 2.5, 3.5]
     assert point["observations"]["cam01_x.jpg"] == {"x": 5.0, "y": 6.0}
     assert Path(tmp_path / "q.json").exists()
+
+
+def test_delete_several_points_at_once(tmp_path):
+    project_path = tmp_path / "p.json"
+    client = create_app(Session(Project(), project_path)).test_client()
+    for label in ("A", "B", "C", "D"):
+        client.post("/api/points", json={"label": label})
+    r = client.post("/api/points/delete", json={"labels": ["A", "C", "nope"]})
+    assert r.get_json() == {"removed": 2}
+    assert sorted(load_project(project_path).points) == ["B", "D"]
+    assert [p["label"] for p in client.get("/api/state").get_json()["points"]] == [
+        "B",
+        "D",
+    ]

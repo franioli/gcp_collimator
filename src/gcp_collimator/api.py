@@ -52,8 +52,62 @@ class ImportReport:
     world: int = 0  # world coordinates set
     imported: int = 0  # image coordinates added
     kept: int = 0  # image coordinates not replaced (already in the project)
-    unmatched: list[str] = field(default_factory=list)  # image labels with no image
+    skipped: int = 0  # rows of the file whose image is not loaded
+    unmatched: list[str] = field(default_factory=list)  # their image labels
     warnings: list[str] = field(default_factory=list)
+
+    def add(self, other: ImportReport) -> None:
+        """Accumulate the report of another file."""
+        self.world += other.world
+        self.imported += other.imported
+        self.kept += other.kept
+        self.skipped += other.skipped
+        self.unmatched += other.unmatched
+        self.warnings += other.warnings
+
+    @property
+    def level(self) -> str:
+        """`problem`: nothing was usable; `note`: something left out; else `ok`."""
+        if self.skipped and not (self.world or self.imported or self.kept):
+            return "problem"
+        return "note" if self.skipped or self.warnings else "ok"
+
+    def summary(self) -> list[str]:
+        """What happened, in plain sentences, for the user."""
+        if self.level == "problem":
+            e_g = describe_names(self.unmatched)
+            lines = [
+                f"Nothing imported: none of the {self.skipped} image coordinates "
+                f"belongs to a loaded image ({e_g}). Load the images first, and "
+                "check that the names match."
+            ]
+        else:
+            lines = [
+                f"{self.world} world coordinates set, "
+                f"{self.imported} image coordinates added."
+            ]
+            if self.kept:
+                lines.append(
+                    f"{self.kept} image coordinates were already in the project and "
+                    "left unchanged (use replace / --overwrite-observations to "
+                    "overwrite them)."
+                )
+            if self.skipped:
+                lines.append(
+                    f"{self.skipped} image coordinates skipped: their "
+                    f"{len(self.unmatched)} images are not loaded "
+                    f"({describe_names(self.unmatched)})."
+                )
+        return lines + self.warnings
+
+
+def describe_names(names: list[str], n: int = 4) -> str:
+    """`e.g. a, b, c, d and 12 more`: a few names out of a long list."""
+    return (
+        "e.g. "
+        + ", ".join(names[:n])
+        + (f" and {len(names) - n} more" if len(names) > n else "")
+    )
 
 
 def scan_images(image_dir: Path) -> list[str]:
@@ -147,6 +201,7 @@ def merge_imported(
                 "import the images first: observations are matched to image names"
             )
         rows, report.unmatched = match_images(imported.observations, names, match_regex)
+        report.skipped = len(imported.observations) - len(rows)
         report.imported, report.kept = merge_observations(project, rows, overwrite)
     if imported.crs:
         if project.crs is None:

@@ -268,6 +268,12 @@ def parse_observations_csv(
     return match_images(parse_observation_rows(text, source), image_names, match_regex)
 
 
+def read_observation_rows(path: Path | str) -> list[tuple[str, str, float, float]]:
+    """`parse_observation_rows` on a file."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    return parse_observation_rows(text, str(path))
+
+
 def read_observations_csv(
     path: Path | str,
     image_names: Iterable[str],

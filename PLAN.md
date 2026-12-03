@@ -3,16 +3,10 @@
 Phases 1 (plain images: viewer, points, JSON/CSV) and 2 (COLMAP orientation,
 predictions, residuals, epipolar curves, same-zoom navigation) are
 implemented, as are the check points (control vs check, filter, per-group
-statistics) and the Metashape import / export with the Python API. This file
-plans the next steps, in priority order.
+statistics), the side-by-side windows and the Metashape import / export with
+the Python API. This file plans the next steps, in priority order.
 
-## 3.1 Side-by-side view
-
-- Split the main area into 2 (or N) synchronised viewers: left the reference
-  measurement, right the current image centred on the prediction.
-- Optional link of zoom (with the focal-length scaling already used by N/P).
-
-## 3.2 Template-matching refinement (highest value)
+## 3.1 Template-matching refinement (highest value)
 
 Goal: measure a target once by hand, then let the tool locate it in other
 images or epochs - this also fixes fixed-camera drift (e.g. the ~10 px shift of
@@ -37,15 +31,35 @@ camera p2 between 16/10 and 24/10).
 - Adds `opencv-python-headless` as an optional extra (`[refine]`).
 
 
-## 3.3 Display aids
+## 3.2 Display aids
 
 - Brightness / contrast / gamma sliders (CSS filter on the canvas, no server
   work), histogram stretch per chip.
 - Magnifier loupe at the cursor (x4 nearest neighbour), so placing the point
   does not require zooming the whole view.
 - Toggle labels of other points; marker size setting.
+- **Link zoom around the mouse: experimental, to improve.** Today the option
+  "around the mouse" zooms the other windows around the same offset from the
+  selected point as the mouse has in the zoomed window. It is right only near
+  that point: it does **not** move the other windows to the true position of
+  the mouse in their images, which is what is wanted. The default is "around
+  selected point". What was tried, on the 16/10 model (two cameras 10 m apart,
+  scene 12-36 m deep), and why it was dropped:
+  - the ray through the cursor cut at a depth (tie points around the cursor, or
+    the selected point's depth), projected into the other image: wrong by
+    100-3000 px away from the point, and not visible in the other image for
+    ~40% of positions;
+  - a local affine fit through the tie points both images see: good where they
+    are (median 16 px, 90% < 58 px over 769 tie points), but it needs them on
+    all sides of the cursor and declined for all four targets and ~85% of a
+    coarse grid.
+  Next step: find the real position by local image matching (normalised
+  cross-correlation of the patch around the cursor, searched in a window around
+  the affine / offset guess), the same engine as the template-matching
+  refinement (3.1); it then also works where the sparse model has no tie points.
+  Make "around the mouse" the default only once it does.
 
-## 3.4 More orientation sources
+## 3.3 More orientation sources
 
 Each is one class implementing the `Orientation` protocol:
 
@@ -56,14 +70,14 @@ Each is one class implementing the `Orientation` protocol:
   estimate it on the fly from the points measured in >= 2 images with world
   coordinates (Umeyama) once 3 are available.
 
-## 3.5 Large images and formats
+## 3.4 Large images and formats
 
 - TIFF / RAW support: server-side conversion to cached JPEG/PNG with Pillow
   (16-bit -> 8-bit stretch), keeping the original pixel grid.
 - Tiled pyramid (Deep Zoom-style tiles generated on first open) if full-image
   loading becomes slow (> ~50 MP or slow networks).
 
-## 3.6 Quality report and robustness
+## 3.5 Quality report and robustness
 
 - Per-point summary: number of images, residual RMS, max residual, intersection
   angle; flag points with angle < 10 deg.
@@ -73,7 +87,7 @@ Each is one class implementing the `Orientation` protocol:
 - Packaging: publish to PyPI, optional `pycolmap_ba[collimate]` extra pulling
   this package.
 
-## 3.7 Per-point accuracy
+## 3.6 Per-point accuracy
 
 Why: surveyed points rarely share one accuracy (GNSS fix vs total station,
 height vs plan). The bundle adjustment, the check statistics and the exports
@@ -91,20 +105,20 @@ every consumer uses its own default.
   - ASP: the three sigmas of each GCP line (constants until this exists).
   - World CSV: optional `sigma` or `sx,sy,sz` columns.
   - ODM has none.
-- Bundle adjustment (3.9): per-marker `sigma_m`. `MarkerConstraints.sigma_m` is
+- Bundle adjustment (3.8): per-marker `sigma_m`. `MarkerConstraints.sigma_m` is
   one value for all markers today, so this needs a small extension in
   `pycolmap_ba` or one call per group.
 - Not now: accuracy of the image measurements per observation (Metashape keeps
   it global; ASP has it per observation).
 - Test: JSON round trip; files without it load as `None`.
 
-## 3.8 More formats of other software
+## 3.7 More formats of other software
 
 Round 1 (Metashape) is done. Round 2, in `PLAN_FORMATS.md`: OpenDroneMap
 `gcp_list.txt`, Ames Stereo Pipeline `.gcp`, MicMac v2 (MMVII). Not started.
 Each decides what to do with check points when implemented (same file).
 
-## 3.9 Re-run the bundle adjustment with control points (real check statistics)
+## 3.8 Re-run the bundle adjustment with control points (real check statistics)
 
 Why: the control / check summary table of the app only groups the same
 numbers. The check points are triangulated against a reconstruction that was
@@ -142,7 +156,7 @@ Design:
   the adjusted model (to `<project>_adjusted/`) is an explicit option.
 - **Inputs from the project:** control = points with world coordinates and
   `check == False`; check = points with `check == True` (and world
-  coordinates); sigmas from the points (3.7), else from options (defaults of
+  coordinates); sigmas from the points (3.6), else from options (defaults of
   `MarkerConstraints`, the measurement sigma in px being the one that matters
   for hand-placed targets).
   Refuse with a clear message with fewer than 3 control points (datum) or no

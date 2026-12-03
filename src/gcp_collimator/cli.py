@@ -15,17 +15,16 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__
-from .api import export_file, import_file, scan_images
-from .interop import FORMATS
+from .api import export_file, import_file, merge_imported, scan_images
+from .interop import FORMATS, Imported
 from .project import (
     CSV_STYLES,
     Project,
     backup_project,
     export_csv,
     load_project,
-    merge_observations,
     merge_world,
-    read_observations_csv,
+    read_observation_rows,
     read_world_csv,
 )
 from .server import Session, create_app
@@ -157,18 +156,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.observations is not None:
         if src.image_dir is None:
             sys.exit("--observations needs the images: pass IMAGE_DIR")
-        obs, unmatched = read_observations_csv(
-            args.observations, scan_images(src.image_dir), args.match_regex
+        report = merge_imported(
+            project,
+            Imported(observations=read_observation_rows(args.observations)),
+            scan_images(src.image_dir),
+            args.match_regex,
+            args.overwrite_observations,
         )
-        imported, kept = merge_observations(project, obs, args.overwrite_observations)
-        print(f"imported {imported} observations")
-        if kept:
-            print(
-                f"kept {kept} observations already in the project "
-                "(use --overwrite-observations to replace them)"
-            )
-        if unmatched:
-            print(f"no image found for: {', '.join(unmatched)}")
+        print("\n".join(report.summary()))
 
     if args.import_file and args.import_format is None:
         sys.exit(f"--import needs --import-format ({', '.join(sorted(FORMATS))})")
@@ -189,14 +184,7 @@ def main(argv: list[str] | None = None) -> None:
             )
         except (ValueError, KeyError, OSError) as err:
             sys.exit(f"cannot import {args.import_file}: {err}")
-        print(
-            f"imported {report.world} world coordinates, "
-            f"{report.imported} observations ({report.kept} kept)"
-        )
-        if report.unmatched:
-            print(f"no image found for: {', '.join(report.unmatched)}")
-        for w in report.warnings:
-            print(f"warning: {w}")
+        print("\n".join(report.summary()))
     if args.export_file is not None:
         try:
             warnings = export_file(project, args.export_file, args.export_format)
