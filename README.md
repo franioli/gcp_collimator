@@ -16,7 +16,7 @@ end is plain HTML/JS, with no build step and no third-party scripts.
 Try it in the browser, no install needed: **<https://franioli.github.io/gcp_collimator/>**
 
 It runs entirely in the browser with a sample ENRICH subset: nothing is saved, and
-reloading resets it. Build it locally with `uv run --with pillow python demo/build_site.py`
+reloading resets it. Exports (CSV, Metashape XML and text) are downloaded to your computer. Build it locally with `uv run --with pillow python demo/build_site.py`
 (output in `demo/_site/`). Details and sources: [`demo/README.md`](demo/README.md).
 
 ## Install

@@ -4,6 +4,12 @@ The images in `demo/images/` (used by the online demo) are **not** the work of
 this project. They come from the **ENRICH** dataset, and they are not covered
 by this repository's MIT license.
 
+## Export in the demo
+
+Export works in the demo: the CSV, Metashape XML and Metashape text files are
+built in your browser and downloaded to your computer. Nothing is stored on the
+site. Opening a project file is not available in the demo (use a local run).
+
 ## Source and modifications
 
 - **Original dataset:** ENRICH-Aerial, nadir-2 block, from the ENRICH
