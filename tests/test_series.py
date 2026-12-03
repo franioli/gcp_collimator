@@ -334,6 +334,38 @@ def test_series_matching_logs_progress_and_details(scene, caplog):
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+def test_series_rematch_after_rejecting_all(scene):
+    from gcp_collimator.project import set_match_status
+
+    policy = AcceptPolicy(mode="manual")
+    first = match_points(scene, mode="series", labels=["P0"], policy=policy)
+    assert first.count("pending") == 2
+    for image in list(scene.points["P0"].matches):
+        set_match_status(scene.points["P0"], image, "rejected")
+    same = match_points(scene, mode="series", labels=["P0"], policy=policy)
+    assert same.count("pending") == 0
+    assert [r for _, _, r in same.skipped].count("rejected before") == 2
+    again = match_points(
+        scene, mode="series", labels=["P0"], policy=policy, retry_rejected=True
+    )
+    assert again.count("pending") == 2
+    assert {m.status for m in scene.points["P0"].matches.values()} == {"pending"}
+
+
+def test_removed_images_leave_the_project_and_survive_saving(scene, tmp_path):
+    from gcp_collimator.api import list_images
+    from gcp_collimator.project import exclude_images
+
+    measured = sum("camA/epoch0.png" in p.observations for p in scene.points.values())
+    assert exclude_images(scene, ["camA/epoch0.png"]) == measured > 0
+    names = [im.name for im in list_images(scene)]
+    assert "camA/epoch0.png" not in names and "camA/epoch1.png" in names
+    assert "camA/epoch0.png" not in scene.points["P0"].observations
+    path = tmp_path / "p.json"
+    save_project(scene, path)
+    assert load_project(path).excluded_images == {"camA/epoch0.png"}
+
+
 def test_points_not_found_give_a_single_warning(scene, caplog):
     caplog.set_level(logging.INFO, logger="gcp_collimator")
     scene.points["EDGE"] = Point("EDGE", observations={"camA/epoch0.png": (10.5, 10.5)})

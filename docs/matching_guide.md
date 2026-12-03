@@ -311,7 +311,7 @@ Lines after the drift list the matches that were not accepted, with the reason.
 |---|---|
 | `skipped: N no measurement` (block) / `no measurement in series X` | The point is not measured in any image (of that series): measure it by hand first. |
 | `skipped: N no prediction` | Block mode: the point is not predicted in that image (outside the frame, or no orientation loaded). Load the reconstruction; for one measurement set *georeferenced* if the world coordinates fit. |
-| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--retry-rejected`; matching again from the app (R, or *Match…*) does it always. |
+| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--retry-rejected`. In the app, R always does; *Match series…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
 | `not found` (`border`, `outside`, `flat`) | The best place is at the edge of the search window, the window leaves the image, or the template has no texture. Increase the search radius or measure that point by hand. |
 | Matches pending but nothing drawn | Rings are drawn for the **active** point only; select it. The *Pend.* column shows where matches wait. |
 | **R** says *select a point first* / *not in a series folder* | Select a point; in a series project the image must be inside a camera folder. |

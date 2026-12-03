@@ -14,6 +14,7 @@ const S = {
   label: null, detail: null, sources: {}, series: {},
   sel: new Set(), anchor: null, // points selected in the table (several at once) / start of a Shift range
   imgSel: new Set(), imgAnchor: null, // images selected in the Images table: they fill the windows in order
+  focus: null, // table last clicked ("points" / "images"): Canc acts on its selection
 };
 
 // ---------------------------------------------------------------- server API
@@ -541,14 +542,49 @@ function hasAnyInfo() {
     (s) => s.measured || s.predicted || (s.epipolar && s.epipolar.length));
 }
 
-// Images listed for the active point (also the N/P navigation order).
+const IMG_SORT = { key: "name", dir: 1 };
+
+// Rank of an image's state, in the order of the State column (0 first).
+function stateRank(name) {
+  const st = statusOf(name);
+  const pending = pendingOf()[name];
+  if (st.measured) return 0;
+  if (pending && pending.status === "pending") return 1;
+  if (st.predicted) return 2;
+  if (st.epipolar && st.epipolar.length) return 3;
+  return 4;
+}
+
+// Number of points measured in this image (control and check).
+function markersIn(name) {
+  return S.points.filter((p) => p.observations && name in p.observations).length;
+}
+
+function imageSortValue(name, key) {
+  switch (key) {
+    case "state": return stateRank(name);
+    case "markers": return markersIn(name);
+    case "resid": return statusOf(name).residual_px ?? null;
+    default: return name;
+  }
+}
+
+// Images listed for the active point, in table order (also the N/P navigation order).
 function navList() {
   const filter = S.oriented && $("only-visible").checked && hasAnyInfo();
-  return S.images.filter((im) => {
+  const names = S.images.filter((im) => {
     if (!filter || !im.oriented) return true;
     const st = statusOf(im.name);
     return st.measured || st.predicted || (st.epipolar && st.epipolar.length);
   }).map((im) => im.name);
+  const { key, dir } = IMG_SORT;
+  return names.sort((a, b) => {
+    const va = imageSortValue(a, key), vb = imageSortValue(b, key);
+    // no residual sorts last, whatever the direction
+    if (va == null || vb == null) return (va == null) - (vb == null) || byLabel(a, b);
+    const c = typeof va === "string" ? byLabel(va, vb) : va - vb;
+    return (c || byLabel(a, b)) * dir;
+  });
 }
 
 const fmt = (v, digits) => (v == null || Number.isNaN(v) ? "" : v.toFixed(digits));
@@ -608,11 +644,27 @@ function renderSummary() {
 
 $("point-filter").onchange = () => renderPoints();
 
-function renderPoints() {
-  for (const th of $("points").querySelectorAll("th[data-key]")) {
+// Sort arrow on the active column header of a table.
+function markSortHeader(table, sort) {
+  for (const th of table.querySelectorAll("th[data-key]")) {
     th.textContent = th.textContent.replace(/ [▲▼]$/, "");
-    if (th.dataset.key === S_SORT.key) th.textContent += S_SORT.dir > 0 ? " ▲" : " ▼";
+    if (th.dataset.key === sort.key) th.textContent += sort.dir > 0 ? " ▲" : " ▼";
   }
+}
+
+// Click on a column header: sort by it, click again to reverse.
+function onSortClick(table, sort, redraw) {
+  for (const th of table.querySelectorAll("th[data-key]")) {
+    th.onclick = () => {
+      sort.dir = sort.key === th.dataset.key ? -sort.dir : 1;
+      sort.key = th.dataset.key;
+      redraw();
+    };
+  }
+}
+
+function renderPoints() {
+  markSortHeader($("points"), S_SORT);
   const nCheck = S.points.filter((p) => p.check).length;
   for (const label of [...S.sel]) if (!S.points.some((p) => p.label === label)) S.sel.delete(label);
   $("point-counts").textContent = S.points.length
@@ -650,18 +702,15 @@ function renderPoints() {
   renderWorkflowHints();
 }
 
-for (const th of $("points").querySelectorAll("th[data-key]")) {
-  th.onclick = () => {
-    const key = th.dataset.key;
-    S_SORT.dir = S_SORT.key === key ? -S_SORT.dir : 1;
-    S_SORT.key = key;
-    renderPoints();
-  };
-}
+onSortClick($("points"), S_SORT, renderPoints);
 
 function renderImages() {
   $("active-label").textContent = S.label ? `for ${S.label}` : "";
+  const rm = $("btn-remove-images");
+  rm.hidden = !S.imgSel.size;
+  rm.textContent = `Remove ${S.imgSel.size} from project…`;
   updateMasterButton();
+  markSortHeader($("images"), IMG_SORT);
   const body = $("images").tBodies[0];
   body.replaceChildren();
   const shown = new Set(visiblePanes().map((p) => p.name));
@@ -685,6 +734,8 @@ function renderImages() {
     // the table shows the bare image name; the full path (folder included) is the tooltip
     cell(tr, name.split("/").pop().replace(/\.[^.]+$/, ""), "name").title = name;
     cell(tr, state, cls);
+    const markers = markersIn(name);
+    cell(tr, markers, "num " + (markers ? "" : "muted"));
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(st.residual_px, 2), "num " + (bad ? "bad" : ""));
     tr.onclick = (e) => clickImage(e, name).catch((err) => msgError(err));
@@ -692,6 +743,8 @@ function renderImages() {
   }
   renderWorkflowHints();
 }
+
+onSortClick($("images"), IMG_SORT, renderImages);
 
 // ------------------------------------------------------------------ actions
 // Where the active point is (or is expected) in an image.
@@ -746,9 +799,17 @@ async function openImage(name, keepZoom = true, pane = activePane(), fromSelecti
 // order (the layout grows to fit, up to 4). The image shown in the active window
 // counts as selected when a Ctrl/Shift selection starts.
 async function clickImage(e, name) {
+  S.focus = "images";
   const order = navList();
   const multi = e.shiftKey || e.ctrlKey || e.metaKey;
-  if (!multi) { S.imgAnchor = name; await openImage(name); return; }
+  if (!multi) {
+    // a plain click opens the image and selects it, as a point row is selected
+    S.imgAnchor = name;
+    await openImage(name);
+    S.imgSel = new Set([name]);
+    renderImages();
+    return;
+  }
   const current = activePane().name;
   if (!S.imgSel.size && current) S.imgSel.add(current);
   if (e.shiftKey) {
@@ -812,6 +873,7 @@ async function setCheck(label, check) {
 // Click in the Points table: select one point; Ctrl/Cmd+click adds or removes
 // one from the selection; Shift+click selects the range from the last click.
 async function clickPoint(e, label) {
+  S.focus = "points";
   const order = sortedPoints().map((p) => p.label);
   if (e.shiftKey && S.anchor && order.includes(S.anchor)) {
     const a = order.indexOf(S.anchor), b = order.indexOf(label);
@@ -827,7 +889,15 @@ async function clickPoint(e, label) {
   }
 }
 
+// Ctrl+A in the Images table: select every image in table order (as Ctrl+click does).
+async function selectAllImages() {
+  S.imgSel = new Set(navList());
+  S.imgAnchor = navList()[0] || null;
+  await showSelectedImages();
+}
+
 function selectAllShown() {
+  S.focus = "points";
   S.sel = new Set(sortedPoints().map((p) => p.label));
   S.anchor = S.label;
   renderPoints();
@@ -838,6 +908,34 @@ function clearSelection() {
   S.sel = new Set(S.label ? [S.label] : []);
   renderPoints();
 }
+
+// Canc in the Images table: take the selected images out of the project (the files stay).
+async function removeSelectedImages() {
+  const names = navList().filter((n) => S.imgSel.has(n));
+  if (!names.length) return;
+  const measured = S.points.reduce((n, p) => n + names.filter((m) => m in p.observations).length, 0);
+  const shown = names.map((n) => n.split("/").pop());
+  const list = shown.length > 6 ? shown.slice(0, 6).join(", ") + `, … (${shown.length - 6} more)` : shown.join(", ");
+  if (!confirm(`Remove ${names.length} image${names.length === 1 ? "" : "s"} from the project?\n\n${list}\n\n` +
+    `The files stay on disk. Their ${measured} measurement${measured === 1 ? "" : "s"} and matches are removed too. ` +
+    "It cannot be undone (the .json.bak holds the state at the start of the session).")) return;
+  let r;
+  try {
+    r = await api("POST", "/api/images/remove", { names });
+  } catch (err) {
+    msgError(err);
+    alert(`The images were NOT removed.\n\n${err.message}`);
+    return;
+  }
+  S.imgSel = new Set(); S.imgAnchor = null; S.focus = null;
+  await reloadState();
+  msg(`${r.removed} image${r.removed === 1 ? "" : "s"} removed from the project`, { level: "ok" });
+}
+
+// A click outside the two tables gives Canc back to the viewer (delete the measurement).
+window.addEventListener("mousedown", (e) => {
+  if (!e.target.closest?.("#images, #points")) S.focus = null;
+});
 
 async function deleteSelected() {
   const labels = [...S.sel].filter((l) => S.points.some((p) => p.label === l));
@@ -1008,11 +1106,16 @@ window.addEventListener("keydown", (e) => {
     }
     case " ": if (st.predicted) run(setObservation(pane.name, ...st.predicted)); break;
     case "Delete": case "Backspace":
+      if (e.key === "Delete" && S.focus === "images" && S.imgSel.size) { run(removeSelectedImages()); break; }
+      if (e.key === "Delete" && S.focus === "points" && S.sel.size) { run(deleteSelected()); break; }
       if (e.shiftKey || (e.key === "Delete" && S.sel.size > 1)) {
         if (S.sel.size) run(deleteSelected()); else if (S.label) run(deletePoint(S.label));
       } else run(deleteObservation());
       break;
-    case "a": case "A": if (!(e.ctrlKey || e.metaKey)) return; selectAllShown(); break;
+    case "a": case "A":
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (S.focus === "images") run(selectAllImages()); else selectAllShown();
+      break;
     case "Escape":
       if (document.querySelector("dialog[open]")) return;
       if (PANES.some((p) => p.drag && p.drag.marker)) { // cancel a drag in progress
@@ -1040,6 +1143,8 @@ window.addEventListener("keydown", (e) => {
     }
     case "c": case "C": { const t = pane.name && targetIn(pane.name); if (t) pane.centerOn(t[0], t[1]); break; }
     case "r": case "R": run(matchActive()); break;
+    case "]": run(jumpPending(+1)); break;
+    case "[": run(jumpPending(-1)); break;
     case "y": case "Y": run(reviewActive("accepted")); break;
     case "x": case "X": run(reviewActive("rejected")); break;
     case "ArrowLeft": case "ArrowRight": case "ArrowUp": case "ArrowDown": {
@@ -1056,6 +1161,7 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
+$("btn-remove-images").onclick = (e) => { e.currentTarget.blur(); removeSelectedImages().catch((err) => msgError(err)); };
 $("btn-delete-sel").onclick = (e) => { e.currentTarget.blur(); deleteSelected().catch((err) => msgError(err)); };
 $("btn-prev-image").onclick = (e) => { e.currentTarget.blur(); navigateActiveImage(-1); };
 $("btn-next-image").onclick = (e) => { e.currentTarget.blur(); navigateActiveImage(+1); };
@@ -1571,11 +1677,13 @@ async function matchSeries() {
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
     `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
-      " Images where a point is already measured are skipped. This can take a while on a long series.",
+      " Images where a point is already measured are skipped" +
+      ($("match-rejected").value === "skip" ? ", and so are those where you rejected a match before." : ".") +
+      " This can take a while on a long series.",
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, retry_rejected: true },
+    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, retry_rejected: $("match-rejected").value === "again" },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }
@@ -1585,6 +1693,29 @@ async function reviewMatch(label, name, status) {
   await reloadState();
 }
 
+// Next image (after `pane`'s, wrapping round) where the active point has a pending match.
+function pendingNeighbour(name, delta) {
+  const list = navList();
+  const i = list.indexOf(name);
+  for (let k = 1; k < list.length; k++) {
+    const n = list[(((i + delta * k) % list.length) + list.length) % list.length];
+    const m = pendingOf()[n];
+    if (m && m.status === "pending") return n;
+  }
+  return null;
+}
+
+// ] and [: go to the next / previous image with a pending match, without deciding.
+function jumpPending(delta) {
+  const pane = activePane();
+  if (!S.label || !pane) return Promise.resolve();
+  const next = pendingNeighbour(pane.name, delta);
+  if (!next) { msg(`No other pending match of ${S.label}`, { level: "warn" }); return Promise.resolve(); }
+  return openImage(next, true, pane);
+}
+
+// Y / X: decide the match of the active point in this image, then (option "go to the
+// next one") show the next image still waiting for review.
 function reviewActive(status) {
   const pane = activePane();
   const m = pendingOf()[pane.name];
@@ -1592,7 +1723,13 @@ function reviewActive(status) {
     msg("No pending match of the active point in this image", { level: "warn" });
     return Promise.resolve();
   }
-  return reviewMatch(S.label, pane.name, status).then(() => msg(`${S.label} in ${shortPath(pane.name)}: ${status}`, { level: "ok" }));
+  const done = `${S.label} in ${shortPath(pane.name)}: ${status}`;
+  return reviewMatch(S.label, pane.name, status).then(async () => {
+    const left = Object.values(pendingOf()).filter((x) => x.status === "pending").length;
+    const next = $("review-advance").checked ? pendingNeighbour(pane.name, +1) : null;
+    if (next) await openImage(next, true, pane);
+    msg(`${done}${left ? ` · ${left} left to review` : " · review of this point finished"}`, { level: "ok" });
+  });
 }
 
 async function reviewAll(status) {
@@ -1683,6 +1820,42 @@ $("resizer").addEventListener("pointerdown", (e) => {
 $("resizer").addEventListener("dblclick", () => {
   document.documentElement.style.removeProperty("--sidebar-w");
   try { localStorage.removeItem(SIDEBAR_KEY); } catch (err) { /* ignore */ }
+});
+
+// ------------------------------------------------------------- log panel height
+// Drag the bar above the open log panel; the height is kept per browser.
+const LOG_KEY = "gcp-collimator.log-height";
+function setLogHeight(px) {
+  const h = Math.min(Math.max(px, 60), Math.floor(window.innerHeight * 0.7));
+  document.documentElement.style.setProperty("--log-h", `${h}px`);
+  return h;
+}
+try {
+  const saved = Number(localStorage.getItem(LOG_KEY));
+  if (saved) setLogHeight(saved);
+} catch (e) { /* storage unavailable: keep the default */ }
+$("log-panel").addEventListener("toggle", () => { $("log-resizer").hidden = !$("log-panel").open; });
+$("log-resizer").hidden = !$("log-panel").open;
+$("log-resizer").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const bar = $("log-resizer");
+  const startY = e.clientY;
+  const startH = $("log-lines").getBoundingClientRect().height;
+  bar.setPointerCapture(e.pointerId);
+  bar.classList.add("dragging");
+  const move = (ev) => setLogHeight(startH + startY - ev.clientY);
+  const up = () => {
+    bar.removeEventListener("pointermove", move);
+    bar.removeEventListener("pointerup", up);
+    bar.classList.remove("dragging");
+    try { localStorage.setItem(LOG_KEY, String(Math.round($("log-lines").getBoundingClientRect().height))); } catch (err) { /* ignore */ }
+  };
+  bar.addEventListener("pointermove", move);
+  bar.addEventListener("pointerup", up);
+});
+$("log-resizer").addEventListener("dblclick", () => {
+  document.documentElement.style.removeProperty("--log-h");
+  try { localStorage.removeItem(LOG_KEY); } catch (err) { /* ignore */ }
 });
 
 $("project-type").onchange = () => {

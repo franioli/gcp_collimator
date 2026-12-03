@@ -87,12 +87,16 @@
       <div class="tablebox">
         <table id="images" class="grid">
           <thead><tr>
-            <th>Image</th>
-            <th title="measured / predicted position / epipolar line">State</th>
-            <th class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
+            <th data-key="name" title="image name (click a heading to sort; again to reverse)">Image</th>
+            <th data-key="state" title="measured / pending match / predicted position / epipolar line">State</th>
+            <th data-key="markers" class="num" title="number of points measured in this image (control and check)">Markers</th>
+            <th data-key="resid" class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
           </tr></thead>
           <tbody></tbody>
         </table>
+      </div>
+      <div class="buttons">
+        <button id="btn-remove-images" type="button" class="danger" hidden></button>
       </div>
       <p id="images-hint" class="muted small hint"></p>
     </section>
@@ -105,10 +109,18 @@
       <div class="series-controls">
         <label class="series-setting small">Match policy
           <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted">
-            <option value="manual">manual: review every match</option>
-            <option value="auto">auto: accept the ones that pass</option>
+            <option value="manual">manual: review all</option>
+            <option value="auto">auto: accept passing</option>
           </select>
         </label>
+        <label class="series-setting small">Rejected before
+          <select id="match-rejected" title="what to do in the images where you rejected a match of the point in a previous run">
+            <option value="skip">skip those images</option>
+            <option value="again">match again</option>
+          </select>
+        </label>
+      </div>
+      <div class="series-controls">
         <div class="series-action">
           <span class="series-action-title small">Master image</span>
           <button id="btn-master" type="button" title="Set the active image as the series master (press again to clear)">Master = this image</button>
@@ -134,7 +146,10 @@
       <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>
       <p class="muted small">Matches wait here until accepted (<b>Y</b>, or the ✓ button)
         or rejected (<b>X</b>, or ✗). Accepted ones become measurements; <b>R</b> finds
-        the active point in the current image.</p>
+        the active point in the current image. <b>]</b> / <b>[</b> go to the next /
+        previous image waiting for review.</p>
+      <label class="small"><input type="checkbox" id="review-advance" checked>
+        after Y / X show the next image to review</label>
       <div class="buttons">
         <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
         <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
@@ -219,8 +234,9 @@
         <tr><td>T</td><td>toggle the active point between control and check point</td></tr>
         <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
         <tr><td>R</td><td>find the active point in the current image by template matching (in its series if it has one)</td></tr>
-        <tr><td>Y / X</td><td>accept / reject the pending match of the active point in this image</td></tr>
-        <tr><td>Del</td><td>delete the measurement in this image; with 2 or more points selected, delete those points (asks first)</td></tr>
+        <tr><td>Y / X</td><td>accept / reject the pending match of the active point in this image, then show the next image to review</td></tr>
+        <tr><td>] / [</td><td>next / previous image with a pending match (no decision)</td></tr>
+        <tr><td>Del</td><td>in the Points table: delete the selected points; in the Images table: remove the selected images from the project (the files stay); elsewhere: delete the measurement in this image. Both table actions ask first</td></tr>
         <tr><td>Ctrl+click, Shift+click</td><td>select several points in the Points table (toggle one / a range); in the Images table, open the selected images in the windows, in table order</td></tr>
         <tr><td>Ctrl+A, Esc</td><td>select all the points shown / clear the selection</td></tr>
         <tr><td>Shift+Del</td><td>delete the selected points, or the active point if only one (asks first); same as the <i>Delete N selected…</i> button</td></tr>
@@ -268,6 +284,7 @@
       <span id="st-zoom"></span>
       <span id="st-msg" aria-live="polite"></span>
     </footer>
+    <div id="log-resizer" data-block="log-resizer" title="drag to resize the log panel (double-click to reset)" hidden></div>
     <details id="log-panel" class="log-panel" data-block="log-panel" aria-label="Log panel">
       <summary>Log <span id="log-badge" class="muted small"></span></summary>
       <div class="log-tools">

@@ -140,6 +140,8 @@ def list_images(project: Project) -> list[ImageInfo]:
         return []
     out = []
     for name in scan_images(folder):
+        if name in project.excluded_images:
+            continue
         with Image.open(folder / name) as im:  # reads the header only
             out.append(ImageInfo(name, *im.size))
     return out
