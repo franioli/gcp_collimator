@@ -103,6 +103,14 @@
           3) Select a point, click it in each image. With a reconstruction, the
           orange circle is the predicted position (Space accepts it) and cyan
           curves are epipolar lines. 4) <i>Export</i>. Everything is autosaved.</p>
+        <p><b>Placing and moving.</b> A point is placed with one click. Once it is
+          measured in an image, clicking elsewhere does nothing (the marker flashes),
+          so a stray click cannot move it: click <i>on its marker</i> (or press M) to
+          pick it (dashed ring), then <b>drag</b> the marker to move it. It stays picked,
+          so you can drag it again to fine-tune; click anywhere else (or press Esc,
+          or right-click) to release it. Clicking another point's marker makes that
+          point the active one. Arrow keys nudge a
+          measured marker directly.</p>
         <p><b>Windows.</b> The buttons above the image show 1 to 4 images at once,
           each with its own zoom and position. The active window (blue frame) gets
           the clicks and N / P; <i>‹ ›</i> in a window header change only that
@@ -128,7 +136,9 @@
           those points.</p>
       </div>
       <table class="keys small">
-        <tr><td>click</td><td>place / move the active point</td></tr>
+        <tr><td>click</td><td>place the active point (when not yet measured in this image); on a measured point's marker: pick it. When picked, click elsewhere to release it</td></tr>
+        <tr><td>drag</td><td>pan; with a picked marker, drag the marker to move it (drop to save)</td></tr>
+        <tr><td>M, Esc, right-click</td><td>pick the active point's marker in this window (M again: release it) / release it, or cancel a drag in progress</td></tr>
         <tr><td>drag, wheel</td><td>pan, zoom</td></tr>
         <tr><td>PgDn / PgUp, N / P</td><td>next / previous image in the active window (same zoom, centred on the point)</td></tr>
         <tr><td>Tab / Shift+Tab</td><td>next / previous window (the active one has the blue frame)</td></tr>

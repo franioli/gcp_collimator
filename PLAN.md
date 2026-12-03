@@ -3,8 +3,9 @@
 Phases 1 (plain images: viewer, points, JSON/CSV) and 2 (COLMAP orientation,
 predictions, residuals, epipolar curves, same-zoom navigation) are
 implemented, as are the check points (control vs check, filter, per-group
-statistics), the side-by-side windows and the Metashape import / export with
-the Python API. This file plans the next steps, in priority order.
+statistics), the side-by-side windows, the pick-before-move rule for placed
+markers and the Metashape import / export with the Python API. This file plans
+the next steps, in priority order.
 
 ## 3.1 Template-matching refinement (highest value)
 

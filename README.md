@@ -152,8 +152,18 @@ default `--host 127.0.0.1` unless the network is trusted.
 
 ## Use
 
-- **Click** places / moves the active point; drag pans, wheel zooms (pixels
-  are shown as sharp blocks above 200 %).
+- **Click** places the active point where it is not measured yet; drag pans,
+  wheel zooms (pixels are shown as sharp blocks above 200 %). **A measured
+  marker cannot be moved by a stray click**: click *on its marker* (or press
+  **M**) to pick it (dashed ring), then **drag** it to move it (it is saved when
+  you drop it). It stays picked, so you can drag it again to fine-tune, until
+  you click anywhere else, press **Esc**, right-click or press **M** again
+  (changing point, image or window also releases it); **Esc** during a drag
+  cancels it. A click elsewhere without a pick does nothing but flash the
+  marker, and dragging without a pick pans. Clicking another point's marker
+  makes it the active point. Arrow
+  keys nudge a measured marker directly, **Space** accepts a prediction and
+  **Del** deletes the measurement, as before.
 - **Windows**: the buttons above the image show 1 to 4 images at once (**L**
   cycles the number), each with its own zoom and position; the layout is
   remembered. The active window (blue frame) takes the clicks and N / P;

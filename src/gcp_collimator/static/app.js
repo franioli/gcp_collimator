@@ -66,6 +66,10 @@ function loadImage(name) {
 const MAX_PANES = 4;
 const PANES = [];
 const W = { layout: 1, active: 0, link: "point", hover: null }; // link: point | mouse (experimental) | off
+// A measured marker moves only after being picked (click on it, or key M), then
+// a click places it. `W.pick` = { pane, label, name } of the marker being moved.
+W.pick = null;
+const HIT_PX = 12; // a click this close (screen px) to a marker is "on" it
 const activePane = () => PANES[W.active];
 const visiblePanes = () => PANES.slice(0, W.layout);
 
@@ -119,9 +123,20 @@ class Pane {
     this.canvas.addEventListener("mousedown", (e) => {
       if (e.button !== 0 && e.button !== 1) return;
       setActive(this.index);
-      this.drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, moved: e.button === 1 };
+      let marker = null; // grabbed the picked marker: dragging moves it instead of panning
+      const pk = W.pick;
+      if (e.button === 0 && pk && pk.pane === this && pk.name === this.name && pk.label === S.label) {
+        const measured = statusOf(this.name).measured;
+        if (measured) {
+          const r = this.canvas.getBoundingClientRect();
+          const [mx, my] = this.toScreen(...measured);
+          const sx = e.clientX - r.left, sy = e.clientY - r.top;
+          if (Math.hypot(mx - sx, my - sy) <= HIT_PX) marker = { dx: mx - sx, dy: my - sy };
+        }
+      }
+      this.drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, moved: e.button === 1, marker };
     });
-    this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.canvas.addEventListener("contextmenu", (e) => { e.preventDefault(); clearPick(); });
     new ResizeObserver(() => this.resize()).observe(this.canvas);
   }
 
@@ -276,6 +291,70 @@ function linkZoom(from, sx = null, sy = null) {
   $("link-info").textContent = how ? "anchor: " + how : "";
 }
 
+// Label of the marker of `pane`'s image nearest to the screen point, within
+// HIT_PX; the active point wins when it is in range. Null if none.
+function markerAt(pane, sx, sy) {
+  let best = null;
+  for (const p of S.points) {
+    const o = p.observations[pane.name];
+    if (!o) continue;
+    const [mx, my] = pane.toScreen(o.x, o.y);
+    const d = Math.hypot(mx - sx, my - sy);
+    if (d > HIT_PX) continue;
+    const rank = p.label === S.label ? d - 1000 : d;
+    if (!best || rank < best.rank) best = { label: p.label, rank };
+  }
+  return best && best.label;
+}
+
+function startPick(pane) {
+  W.pick = { pane, label: S.label, name: pane.name };
+  pane.render();
+  msg(`${S.label} picked: drag the marker to move it, click elsewhere to release it`);
+}
+
+function clearPick(silent = false) {
+  if (!W.pick) return;
+  const pane = W.pick.pane;
+  W.pick = null;
+  pane.render();
+  if (!silent) msg("");
+}
+
+// A stray click on a measured point's image: flash its marker, do not move it.
+function flashMarker(pane) {
+  pane.flash = true;
+  pane.render();
+  setTimeout(() => { pane.flash = false; pane.render(); }, 500);
+}
+
+// A click (not a drag) at screen (sx, sy) = image (x, y) of `pane`:
+//  - on another point's marker: that point becomes the active one;
+//  - the active point is not measured here: place it;
+//  - measured here: a click on its marker picks it (then drag it to move it, click
+//    elsewhere to release it); any other click does nothing, so a stray click
+//    cannot move a marker.
+function handleClick(pane, sx, sy, x, y) {
+  const name = pane.name;
+  const measured = S.label ? !!statusOf(name).measured : false;
+  if (W.pick && (W.pick.pane !== pane || W.pick.label !== S.label || W.pick.name !== name || !measured)) clearPick(true);
+  const hit = markerAt(pane, sx, sy);
+  if (W.pick) {
+    if (hit === W.pick.label) return null; // on the picked marker: stays picked
+    clearPick(true);                       // anywhere else: release it, nothing moves
+    if (hit && hit !== S.label) return selectPoint(hit);
+    msg(`${S.label} released`);
+    return null;
+  }
+  if (hit && hit !== S.label) return selectPoint(hit);
+  if (!S.label) { msg("select or add a point first"); return null; }
+  if (!measured) return setObservation(name, x, y);
+  if (hit === S.label) { startPick(pane); return null; }
+  flashMarker(pane);
+  msg(`${S.label} is already measured here: click its marker (or press M) to pick it, then drag it`);
+  return null;
+}
+
 function setActive(i) {
   W.active = i;
   PANES.forEach((p) => p.root.classList.toggle("active", p.index === i && W.layout > 1));
@@ -305,6 +384,7 @@ function setLayout(n) {
     b.classList.toggle("on", Number(b.dataset.n) === W.layout);
   }
   if (W.active >= W.layout) W.active = 0;
+  if (W.pick && W.pick.pane.index >= W.layout) clearPick(true);
   setActive(W.active);
   fillPanes().catch((e) => msg(e.message));
 }
@@ -380,13 +460,18 @@ function drawOverlay(pane, ctx) {
     label(ctx, `${S.label} ? (${st.source})`, sx, sy, "#f0a030");
   }
   if (st.measured) {
-    const [sx, sy] = pane.toScreen(...st.measured);
+    const [sx, sy] = pane.toScreen(...(pane.dragPos || st.measured));
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     const check = S.detail.check;
     const color = bad ? "#ff5a5a" : check ? CHECK_COLOR : "#4ec94e";
     cross(ctx, sx, sy, 16, 4, color, 1.5);
     const res = st.residual_px != null ? ` (${st.residual_px.toFixed(2)} px)` : "";
     label(ctx, S.label + (check ? " [check]" : "") + res, sx, sy, color);
+    const picked = W.pick && W.pick.pane === pane && W.pick.name === name && W.pick.label === S.label;
+    if (picked) {
+      stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([5, 4]); ctx.arc(sx, sy, 26, 0, 2 * Math.PI); }, "#ffd84d", 2);
+    }
+    if (pane.flash) stroke(ctx, () => { ctx.beginPath(); ctx.arc(sx, sy, 22, 0, 2 * Math.PI); }, "#f0a030", 3);
   }
 }
 
@@ -571,6 +656,7 @@ function targetIn(name) {
 async function openImage(name, keepZoom = true, pane = activePane()) {
   if (!name) return;
   const token = ++pane.token;
+  if (W.pick && W.pick.pane === pane) clearPick(true);
   const prev = pane.name ? S.byName[pane.name] : null;
   const prevScale = pane.scale, hadImage = !!pane.img;
   const [vw, vh] = pane.size();
@@ -601,6 +687,7 @@ async function openImage(name, keepZoom = true, pane = activePane()) {
 }
 
 async function selectPoint(label, keepSelection = false) {
+  clearPick(true);
   S.label = label;
   if (!keepSelection) { S.sel = new Set([label]); S.anchor = label; }
   S.detail = await api("GET", pointUrl(label));
@@ -731,11 +818,23 @@ window.addEventListener("mousemove", (e) => {
     const r = pane.canvas.getBoundingClientRect();
     pane.cursor = [e.clientX - r.left, e.clientY - r.top];
     W.hover = pane;
+    if (!dragging) {
+      const over = markerAt(pane, ...pane.cursor);
+      const picked = W.pick && W.pick.pane === pane && over === W.pick.label;
+      pane.canvas.style.cursor = picked ? "move" : over ? "pointer" : "";
+    }
   }
   if (dragging) {
     const d = dragging.drag;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (Math.hypot(dx, dy) > 3) { d.moved = true; dragging.canvas.classList.add("panning"); }
+    if (Math.hypot(dx, dy) > 3) { d.moved = true; if (!d.marker) dragging.canvas.classList.add("panning"); }
+    if (d.moved && d.marker) {
+      const r = dragging.canvas.getBoundingClientRect();
+      dragging.dragPos = dragging.toImage(e.clientX - r.left + d.marker.dx, e.clientY - r.top + d.marker.dy);
+      dragging.canvas.style.cursor = "grabbing";
+      dragging.render();
+      return;
+    }
     if (d.moved) { dragging.fitted = false; dragging.tx = d.tx + dx; dragging.ty = d.ty + dy; dragging.render(); return; }
   }
   updateStatus();
@@ -747,11 +846,23 @@ window.addEventListener("mouseup", (e) => {
   const drag = pane.drag;
   pane.drag = null;
   pane.canvas.classList.remove("panning");
+  if (drag.marker && drag.moved) { // drop the picked marker where it was dragged to
+    const [x, y] = pane.dragPos || [-1, -1];
+    pane.dragPos = null;
+    pane.canvas.style.cursor = "";
+    const inside = x >= 0 && y >= 0 && pane.img && x < pane.img.naturalWidth && y < pane.img.naturalHeight;
+    if (!inside) { pane.render(); msg("dropped outside the image: not moved"); return; }
+    setObservation(pane.name, x, y).then(() => {
+      if (W.pick) msg(`${S.label} moved, still picked: drag it again, or click elsewhere to release it`);
+    }).catch((err) => msg(err.message));
+    return;
+  }
   if (drag.moved || e.target !== pane.canvas || !pane.img) return;
   const r = pane.canvas.getBoundingClientRect();
-  const [x, y] = pane.toImage(e.clientX - r.left, e.clientY - r.top);
+  const sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const [x, y] = pane.toImage(sx, sy);
   if (x < 0 || y < 0 || x >= pane.img.naturalWidth || y >= pane.img.naturalHeight) return;
-  setObservation(pane.name, x, y).catch((err) => msg(err.message));
+  Promise.resolve(handleClick(pane, sx, sy, x, y)).catch((err) => msg(err.message));
 });
 
 window.addEventListener("keydown", (e) => {
@@ -777,7 +888,19 @@ window.addEventListener("keydown", (e) => {
       } else run(deleteObservation());
       break;
     case "a": case "A": if (!(e.ctrlKey || e.metaKey)) return; selectAllShown(); break;
-    case "Escape": if (document.querySelector("dialog[open]")) return; clearSelection(); break;
+    case "Escape":
+      if (document.querySelector("dialog[open]")) return;
+      if (PANES.some((p) => p.drag && p.drag.marker)) { // cancel a drag in progress
+        for (const p of PANES) if (p.drag && p.drag.marker) { p.drag = null; p.dragPos = null; p.canvas.style.cursor = ""; p.render(); }
+        msg("move cancelled");
+      } else if (W.pick) clearPick(); else clearSelection();
+      break;
+    case "m": case "M":
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (W.pick && W.pick.pane === pane) { clearPick(); break; }
+      if (!S.label || !st.measured) { msg("M picks the marker of the active point in this window: it is not measured here"); break; }
+      startPick(pane);
+      break;
     case "Tab": setActive((W.active + (e.shiftKey ? -1 : 1) + W.layout) % W.layout); break;
     case "l": case "L": setLayout(W.layout % MAX_PANES + 1); break;
     case "f": case "F": pane.fit(); break;
@@ -1052,6 +1175,7 @@ function resetView() {
   cache.clear();
   S.label = null;
   S.detail = null;
+  W.pick = null;
   for (const pane of PANES) { pane.name = null; pane.img = null; }
 }
 
