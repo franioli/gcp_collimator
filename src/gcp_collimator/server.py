@@ -18,6 +18,7 @@ from . import native_dialog
 from .api import (
     IMAGE_SUFFIXES,
     ImportReport,
+    copy_images,
     describe_names,
     export_text,
     formats,
@@ -41,6 +42,7 @@ from .project import (
     parse_observation_rows,
     parse_world_csv,
     project_from_dict,
+    project_subset,
     save_project,
     set_match_status,
 )
@@ -540,6 +542,46 @@ def create_app(session: Session) -> Flask:
             )
             session.save()
         return jsonify(removed=len(names), measurements=dropped)
+
+    @app.post("/api/images/export")
+    def export_images() -> Response:
+        """Copy the project's images to a folder: `{"path", "project": bool}`.
+
+        With `project`, also writes a project file there (named like this one) with
+        the markers of the copied images.
+        """
+        body = request.get_json(force=True)
+        target = Path(str(body["path"])).expanduser().resolve()
+        with session.lock:
+            source = session.image_dir
+            if source is None:
+                abort(400, "no image folder in this project")
+            if target == source.resolve():
+                abort(400, "the target is the image folder itself")
+            names = list(session.names)
+            project_file = (
+                target / session.project_path.name if body.get("project") else None
+            )
+            if project_file is not None and project_file.exists():
+                abort(400, f"{project_file.name} is already in the target folder")
+            copied, skipped = copy_images(source, names, target)
+            if project_file is not None:
+                save_project(
+                    project_subset(session.project, names, target), project_file
+                )
+        extra = f", project {project_file.name}" if project_file else ""
+        logger.info(
+            "images copied to %s: %d copied, %d already there%s",
+            target,
+            copied,
+            skipped,
+            extra,
+        )
+        return jsonify(
+            copied=copied,
+            skipped=skipped,
+            project=str(project_file) if project_file else None,
+        )
 
     @app.delete("/api/points/<label>")
     def delete_point(label: str) -> Response:

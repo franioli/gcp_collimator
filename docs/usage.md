@@ -103,7 +103,7 @@ the tables have a grip at the bottom edge to make them taller) holds, from the t
 | **Series** | Only in series projects: the series found, the match policy and **Rejected before** (*skip those images*, the default, or *match again*, where you rejected a match in an earlier run), then *Master = this image* and *Match series…*. See the [matching guide](matching_guide.md). |
 | **Review** | Pending matches of the active point, with accept / reject. Correcting a proposed match by hand (clicking the right place) turns it into a measurement and removes it from this list.  Click an entry, Ctrl+click or Shift+click to select several, then *Accept selected* / *Reject selected* (or Y / X). |
 | **Images** | The images for the active point: state (measured, predicted, epipolar line, pending), **Markers** (number of points measured in the image, control and check) and **Resid px**. Select images (click, Ctrl+click, Shift+click) and press Del, or use the *Remove … from project* button, to take them out of the project: the files stay on disk, but their measurements, matches and series master are dropped (asks first, and it cannot be undone). Click a column heading to sort by it (again to reverse); N / P and Ctrl+click follow this order. *Project type* (auto / series / block). |
-| **Export** | Export formats, CRS, and the path of the project file. |
+| **Export** | *Points and measurements*: the format and *Export…*. *Images*: *Copy images…* copies the images still in the project to another folder (sub-folders kept, originals untouched), optionally with a project file holding the markers of those images: a new project without the removed images. |
 | **Help** | *Guide and keys*: the same keys as section 6, in the app. |
 
 The **viewer** shows 1 to 4 images at once (buttons above, or **L**). Each window has
@@ -186,6 +186,8 @@ project still opens with a warning; re-point it with the import buttons.
 | Ctrl+click, Shift+click | select several points (Points table) or images (Images table) |
 | Ctrl+A, Esc | select all the points shown (or all the images, when the Images table was clicked last) / clear the selection |
 | arrows | nudge the measurement 0.1 px (Shift: 1 px) |
+| A | stretch each image to its histogram (display only; the *Auto* button) |
+| , / . | turn the active window 90° counterclockwise / clockwise (display only) |
 | F / 1 | fit the image / zoom 1:1 |
 | C | centre on the active point |
 | **R** | find the active point in the current image by template matching |

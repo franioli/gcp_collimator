@@ -12,6 +12,7 @@ The CLI and the server are thin callers of these functions.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,6 +146,23 @@ def list_images(project: Project) -> list[ImageInfo]:
         with Image.open(folder / name) as im:  # reads the header only
             out.append(ImageInfo(name, *im.size))
     return out
+
+
+def copy_images(source: Path, names: Iterable[str], target: Path) -> tuple[int, int]:
+    """Copy the images `names` of `source` into `target`, keeping their sub-folders.
+
+    Files already in `target` are left alone. Returns (copied, already there).
+    """
+    copied = skipped = 0
+    for name in names:
+        dest = target / name
+        if dest.exists():
+            skipped += 1
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / name, dest)
+        copied += 1
+    return copied, skipped
 
 
 def load_orientation(project: Project) -> tuple[Orientation, list[str]]:
