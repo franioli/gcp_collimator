@@ -75,6 +75,23 @@ project remembers.
 
 ## 4. The GUI
 
+The window is made of named blocks. The names are used in this guide, in the
+tooltips and in the page (`data-block` attribute of each region):
+
+```text
++-----------------------+---------------------------------------------+
+| SIDE PANEL            | VIEWER                                      |
+|  Project              |  Viewer toolbar  (Image | Zoom | Enhance |  |
+|  Import               |                   Viewer settings | Windows)|
+|  Points               |  Image windows   (1 to 4, one is active)    |
+|  Images               |  Status bar      (x, y | zoom | messages)   |
+|  Series (series only) |  Log panel       (collapsible)              |
+|  Review               |                                             |
+|  Export               |                                             |
+|  Help                 |                                             |
++-----------------------+---------------------------------------------+
+```
+
 The **side panel** (drag the bar next to it to resize it, double-click to reset;
 the tables have a grip at the bottom edge to make them taller) holds, from the top:
 
@@ -87,12 +104,22 @@ the tables have a grip at the bottom edge to make them taller) holds, from the t
 | **Review** | Pending matches of the active point, with accept / reject. |
 | **Images** | The images for the active point: state (measured, predicted, epipolar line, pending) and **Resid px**. *Project type* (auto / series / block). |
 | **Export** | Export formats, CRS, and the path of the project file. |
-| **Guide and keys** | The same keys as section 6, in the app. |
+| **Help** | *Guide and keys*: the same keys as section 6, in the app. |
 
 The **viewer** shows 1 to 4 images at once (buttons above, or **L**). Each window has
 its own zoom and position; the active window (blue frame) takes clicks and N / P.
 *Link zoom* zooms the windows together: *around selected point* (default), *around
 the mouse* (experimental) or *off*.
+
+The **status bar** under the windows shows the image coordinates of the cursor, the
+zoom of the active window and the last message. Under it the **log panel** (click its
+title to open it) lists what the program does: imports, matching runs (start, end,
+counts, problems), exports and errors, one line each, newest at the bottom.
+*show* chooses the lowest level displayed (DEBUG, INFO, WARNING, ERROR; this does not
+change the terminal), *follow* keeps the last line in view, *Clear* empties the panel
+(not the terminal). The title shows the number of warnings and errors. The terminal
+shows the same lines on its error stream at the level given with `--log-level`
+(default INFO); drag the bottom edge of the list to make it taller.
 
 **Marker colours:** green cross = measured (red if its residual exceeds 3 px);
 orange circle = predicted; dashed cyan = epipolar curve; yellow dashed ring = a match
@@ -211,6 +238,8 @@ gcp-collimator match PROJECT [options]     template matching without the browser
 | `--export-csv FILE --csv-style markers|world` | write a CSV and exit |
 | `--crs STRING` | CRS of the world coordinates (WKT, `EPSG:xxxx`, PROJ) |
 | `--host`, `--port`, `--no-browser` | server options (default `127.0.0.1:8765`) |
+| `--log-level LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`; also `GCP_COLLIMATOR_LOG_LEVEL`. The log goes to stderr, results to stdout |
+| `--log-file FILE` | also write the log, with the date, to this file |
 
 Examples:
 
@@ -263,6 +292,7 @@ Paths are relative to the project file when the data is within two folders up.
 | Images in a linked (symlinked) folder are not listed | The folder scan does not follow symbolic links: copy or hard-link the images. |
 | The Series panel does not appear | The project type is *block*, or the folder has no sub-folders with two or more images: see *project type* in the Images panel. |
 | Edits seem to vanish | Do not change the same project from the command line while the app is open: the app saves its own copy on every edit. |
+| Nothing happens after a command | Open the log panel: warnings and errors are listed there (and in the terminal). `--log-level DEBUG` adds the detail of every match. |
 | A browser shows an old page after an update | Hard-reload (Ctrl+Shift+R). |
 
 Limits: only browser-decodable images (JPEG, PNG, WebP); images with an EXIF rotation

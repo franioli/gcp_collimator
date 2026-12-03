@@ -465,6 +465,7 @@ def create_app(session: Session) -> Flask:
                         )
                     )
             session.save()
+        logger.info("import: %s", "; ".join(report.summary()))
         return jsonify(
             asdict(report) | {"level": report.level, "summary": report.summary()}
         )
@@ -717,17 +718,25 @@ def create_app(session: Session) -> Flask:
         except RuntimeError as err:
             abort(400, str(err))
         if path is None:
+            logger.info("export %s cancelled", fmt)
             return jsonify(path=None)
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as err:
+            logger.error("cannot write %s: %s", path, err.strerror)
             abort(400, f"cannot write {path}: {err.strerror}")
+        logger.info("exported %s to %s", fmt, path)
+        for w in warnings:
+            logger.warning("export %s: %s", fmt, w)
         return jsonify(path=str(path), folder=str(path.parent), warnings=warnings)
 
     @app.get("/api/export")
     @app.get("/api/export.csv")  # old CSV-only route, `?style=markers|world`
     def export() -> Response:
         _fmt, name, text, warnings = export_request(request.args)
+        logger.info("export %s (%s, %d bytes)", _fmt, name, len(text))
+        for w in warnings:
+            logger.warning("export %s: %s", _fmt, w)
         return Response(
             text,
             mimetype="application/xml" if name.endswith(".xml") else "text/plain",

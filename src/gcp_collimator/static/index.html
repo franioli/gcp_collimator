@@ -7,9 +7,9 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <aside id="sidebar">
-    <section>
-      <h2>Project</h2>
+  <aside id="sidebar" data-block="side-panel" aria-label="Side panel">
+    <section data-block="project" aria-labelledby="h-project">
+      <h2 id="h-project">Project</h2>
       <div class="buttons">
         <button id="btn-open" type="button" title="Open a collimation project (.json) and restore images, reconstruction, and markers">Open project…</button>
       </div>
@@ -31,8 +31,8 @@
       <p class="muted small">Project CRS is optional: use it only for georeferenced projects, mostly when exporting to other software.</p>
       <p class="muted small">Autosaved to <span id="project-path"></span></p>
     </section>
-    <section>
-      <h2>Import</h2>
+    <section data-block="import" aria-labelledby="h-import">
+      <h2 id="h-import">Import</h2>
       <div class="buttons">
         <button id="btn-images" type="button" title="Import the image folder">Images…</button>
         <button id="btn-reconstruction" type="button" title="Import a COLMAP sparse model folder">Reconstruction…</button>
@@ -41,8 +41,8 @@
       <p id="sources" class="muted small"></p>
       <p id="import-hint" class="muted small hint"></p>
     </section>
-    <section>
-      <h2>Points <span id="point-counts" class="muted small"></span></h2>
+    <section data-block="points" aria-labelledby="h-points">
+      <h2 id="h-points">Points <span id="point-counts" class="muted small"></span></h2>
       <form id="add-point">
         <input id="new-label" placeholder="new point label" autocomplete="off">
         <button type="submit">Add</button>
@@ -82,8 +82,8 @@
       </table>
       <p id="points-hint" class="muted small hint"></p>
     </section>
-    <section id="images-section">
-      <h2>Images <span id="active-label" class="muted"></span></h2>
+    <section id="images-section" data-block="images" aria-labelledby="h-images">
+      <h2 id="h-images">Images <span id="active-label" class="muted"></span></h2>
       <div class="tablebox">
         <table id="images" class="grid">
           <thead><tr>
@@ -96,8 +96,8 @@
       </div>
       <p id="images-hint" class="muted small hint"></p>
     </section>
-    <section id="series-section" hidden>
-      <h2>Series <span id="series-note" class="muted small"></span></h2>
+    <section id="series-section" hidden data-block="series" aria-labelledby="h-series">
+      <h2 id="h-series">Series <span id="series-note" class="muted small"></span></h2>
       <p class="muted small">Folders of the images are series of one camera at
         different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
         points are measured: templates are cut there and searched in the other
@@ -130,8 +130,8 @@
       </div>
       <p id="series-hint" class="muted small hint"></p>
     </section>
-    <section id="review-section">
-      <h2>Review <span id="review-count" class="muted small"></span></h2>
+    <section id="review-section" data-block="review" aria-labelledby="h-review">
+      <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>
       <p class="muted small">Matches wait here until accepted (<b>Y</b>, or the ✓ button)
         or rejected (<b>X</b>, or ✗). Accepted ones become measurements; <b>R</b> finds
         the active point in the current image.</p>
@@ -142,8 +142,8 @@
       <ul id="review-list" class="list"></ul>
       <p id="review-hint" class="muted small hint"></p>
     </section>
-    <section>
-      <h2>Export</h2>
+    <section data-block="export" aria-labelledby="h-export">
+      <h2 id="h-export">Export</h2>
       <div class="buttons">
         <select id="export-format" title="file format of the software that will read the points"></select>
         <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
@@ -151,7 +151,7 @@
       <p id="export-note" class="muted small"></p>
       <p id="export-hint" class="muted small hint"></p>
     </section>
-    <details>
+    <details data-block="help">
       <summary>Guide and keys</summary>
       <div class="guide small">
         <p><b>Workflow.</b> 1) <i>Images…</i> (and <i>Reconstruction…</i> for predictions).
@@ -231,30 +231,30 @@
     </details>
   </aside>
   <div id="resizer" title="drag to resize the side panel (double-click to reset)"></div>
-  <main>
-    <div id="toolbar">
-      <div class="toolbar-group" title="Image navigation in the active window">
+  <main data-block="viewer" aria-label="Viewer">
+    <div id="toolbar" data-block="viewer-toolbar" role="toolbar" aria-label="Viewer toolbar">
+      <div class="toolbar-group" data-block="image-navigation" title="Image navigation in the active window">
         <span class="muted small">Image</span>
         <button id="btn-prev-image" type="button" class="secondary" title="Previous image in the active window (P / PgUp)">‹</button>
         <button id="btn-next-image" type="button" class="secondary" title="Next image in the active window (N / PgDn)">›</button>
       </div>
-      <div class="toolbar-group" title="Zoom tools (placeholders)">
+      <div class="toolbar-group" data-block="zoom-tools" title="Zoom tools (placeholders)">
         <span class="muted small">Zoom</span>
         <button id="btn-zoom-in" type="button" class="secondary" title="Zoom in the active image window">+</button>
         <button id="btn-zoom-out" type="button" class="secondary" title="Zoom out the active image window">−</button>
         <button id="btn-zoom-100" type="button" class="secondary" title="Set the active image window to 100% (1:1 pixels)">100%</button>
         <button id="btn-zoom-fit" type="button" class="secondary" title="Fit the active image in the window (same as F)">Fit</button>
       </div>
-      <div class="toolbar-group" title="Image enhancement tools (placeholders)">
+      <div class="toolbar-group" data-block="enhance-tools" title="Image enhancement tools (placeholders)">
         <span class="muted small">Enhance</span>
         <button type="button" class="secondary" disabled title="Coming soon: automatic contrast enhancement">Auto</button>
         <button type="button" class="secondary" disabled title="Coming soon: manual brightness / contrast controls">Tone</button>
       </div>
-      <div class="toolbar-group" title="Global viewer and layout settings">
+      <div class="toolbar-group" data-block="viewer-settings" title="Global viewer and layout settings">
         <button id="btn-viewer-settings" type="button" class="secondary" title="Open shared viewer settings (link zoom, image filtering, scale matching, layout)">Viewer settings…</button>
       </div>
       <div class="toolbar-spacer" aria-hidden="true"></div>
-      <div class="toolbar-group toolbar-group-end" title="Number of image windows to display">
+      <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows to display">
         <span class="muted small">Windows</span>
         <button type="button" class="layout" data-n="1" title="Show one image window">1</button>
         <button type="button" class="layout" data-n="2" title="Show two windows side by side">2</button>
@@ -262,12 +262,29 @@
         <button type="button" class="layout" data-n="4" title="Show four windows (2 × 2)">4</button>
       </div>
     </div>
-    <div id="panes" data-layout="1"></div>
-    <footer id="status">
+    <div id="panes" data-block="image-windows" aria-label="Image windows" data-layout="1"></div>
+    <footer id="status" data-block="status-bar" aria-label="Status bar">
       <span id="st-cursor"></span>
       <span id="st-zoom"></span>
       <span id="st-msg" aria-live="polite"></span>
     </footer>
+    <details id="log-panel" class="log-panel" data-block="log-panel" aria-label="Log panel">
+      <summary>Log <span id="log-badge" class="muted small"></span></summary>
+      <div class="log-tools">
+        <label class="small">show
+          <select id="log-level" title="lowest level shown here; the terminal shows the level set when the program starts">
+            <option value="DEBUG">DEBUG</option>
+            <option value="INFO" selected>INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+        </label>
+        <label class="small"><input type="checkbox" id="log-follow" checked> follow</label>
+        <span id="log-terminal" class="muted small"></span>
+        <button type="button" id="log-clear" class="secondary" title="empty this panel (the terminal keeps its output)">Clear</button>
+      </div>
+      <div id="log-lines" class="log-lines" role="log" aria-live="polite"></div>
+    </details>
   </main>
   <!-- Folder picker on the machine running the server (images, reconstruction) -->
   <dialog id="dlg-folder">

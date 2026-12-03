@@ -1557,7 +1557,8 @@ async function matchActive() {
   // series only in a series project; a block project with sub-folders stays block
   const mode = S.seriesMode && key && S.series[key].n > 1 ? "series" : "block";
   await runMatch(
-    { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" } },
+    // an explicit request: rejected matches are proposed again
+    { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" }, retry_rejected: true },
     `matching ${S.label} in ${shortPath(pane.name)}`,
   );
 }
@@ -1574,7 +1575,7 @@ async function matchSeries() {
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: { mode: $("match-policy").value } },
+    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, retry_rejected: true },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }
@@ -1688,3 +1689,91 @@ $("project-type").onchange = () => {
   const value = { auto: null, series: true, block: false }[$("project-type").value];
   api("POST", "/api/project/series", { enabled: value }).then(() => reloadState()).catch((err) => msgError(err));
 };
+
+// ------------------------------------------------------------------------ log
+// The server keeps the log of every process (matching, import, export, ...);
+// this panel polls it. The terminal shows the level chosen at start-up; the panel
+// filters what it shows (DEBUG to ERROR) without changing the terminal.
+const LOG_RANK = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40 };
+const LOG_KEEP = 5000; // records kept in the page
+const LOG = { after: 0, records: [], counts: { WARNING: 0, ERROR: 0 } };
+
+function logTime(seconds) {
+  const d = new Date(seconds * 1000);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function logLine(r) {
+  const line = document.createElement("div");
+  line.className = `lvl-${r.level}`;
+  const name = r.name.replace(/^gcp_collimator\.?/, "") || "app";
+  line.textContent = `${logTime(r.time)} ${r.level.padEnd(7)} ${name}: ${r.message}`;
+  return line;
+}
+
+function renderLog() {
+  const box = $("log-lines");
+  const floor = LOG_RANK[$("log-level").value];
+  box.replaceChildren(...LOG.records.filter((r) => LOG_RANK[r.level] >= floor).map(logLine));
+  if ($("log-follow").checked) box.scrollTop = box.scrollHeight;
+  updateLogBadge();
+}
+
+function updateLogBadge() {
+  const { WARNING, ERROR } = LOG.counts;
+  const badge = $("log-badge");
+  badge.className = ERROR ? "log-badge-error" : WARNING ? "log-badge-warn" : "muted small";
+  badge.textContent = ERROR || WARNING ? `${WARNING} warning(s), ${ERROR} error(s)` : "";
+}
+
+function addLogRecords(records) {
+  const box = $("log-lines");
+  const floor = LOG_RANK[$("log-level").value];
+  for (const r of records) {
+    LOG.records.push(r);
+    if (r.level in LOG.counts) LOG.counts[r.level] += 1;
+    if (LOG_RANK[r.level] >= floor) box.append(logLine(r));
+  }
+  if (LOG.records.length > LOG_KEEP) {
+    LOG.records.splice(0, LOG.records.length - LOG_KEEP);
+    renderLog();
+    return;
+  }
+  while (box.childElementCount > LOG_KEEP) box.firstElementChild.remove();
+  if ($("log-follow").checked) box.scrollTop = box.scrollHeight;
+  updateLogBadge();
+}
+
+async function pollLog() {
+  try {
+    const r = await api("GET", `/api/log?after=${LOG.after}&limit=1000`);
+    if (r.last < LOG.after) { // the server was restarted: its ids start again
+      LOG.after = 0;
+      LOG.records = [];
+      renderLog();
+      return setTimeout(pollLog, 1500);
+    }
+    LOG.after = r.last;
+    $("log-terminal").textContent = `terminal: ${r.level}`;
+    if (r.records.length) addLogRecords(r.records);
+  } catch (err) {
+    // the server is busy or gone: try again shortly
+  }
+  setTimeout(pollLog, 1500);
+}
+
+$("log-level").onchange = renderLog;
+$("log-follow").onchange = renderLog;
+$("log-clear").onclick = async () => {
+  try {
+    await api("POST", "/api/log/clear");
+    const r = await api("GET", `/api/log?after=${LOG.after}`);
+    LOG.after = r.last;
+    LOG.records = [];
+    LOG.counts = { WARNING: 0, ERROR: 0 };
+    renderLog();
+  } catch (err) {
+    msgError(err, "clear log");
+  }
+};
+pollLog();
