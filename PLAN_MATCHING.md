@@ -99,23 +99,27 @@ Methods:
 - Preprocessing before ZNCC: none, CLAHE, Wallis.
 - Optional mask (sky, snow, the moving glacier).
 
-Sub-pixel (measured on synthetic band-limited textures with gain, offset and
-noise, 60 random shifts per case; 31 px template):
+Sub-pixel methods are compared by two scripts: `scripts/synth_matching.py`
+generates a deterministic synthetic dataset (4 scenes x 10 conditions with
+displacements up to 50 px, guess errors up to 25 px, rotations up to 60 degrees,
+noise, low contrast, haze, blur, shadows, affine / perspective warps; degradations
+after the augmentations of Blanch et al., AI_GCP) and `scripts/eval_matching.py`
+evaluates any dataset of the same format (real pairs with manual measurements
+too). Errors above 1 px are *inaccurate*, above 5 px (option) or no match are
+*outliers*; robust statistics (median, NMAD, inlier RMSE, ...) and box plots are
+in the report. Details and results: `docs/matching_methods.md`, section 7.
+Summary:
 
-| method | rms error | with a shadow edge across the template |
-|---|---|---|
-| none (integer peak) | 0.40 px | - |
-| parabola 3x3 per axis | 0.04-0.09 px | median 0.09-0.16 px, no outliers at factor 0.7 |
-| cubic oversampling of the surface (/20) | 0.09-0.15 px | not tested: **dropped** (worse than parabola; the pylamma approach does not pay off here) |
-| ECC, translation | 0.04 px | median 0.17 px, 2/60 > 1 px at factor 0.5 |
-| ECC, affine | 0.03 px | 7/60 > 1 px at factor 0.7 with a score of ~0.8 |
-
-So `parabola` is the default (robust, 0.2 ms); `ecc` is opt-in for clean images
-(0.4 ms) and its affine model should be used only with the warped template of
-sec. 4 (where the shape change is real). A shadow lowers the ZNCC score
-(0.98 -> 0.8 -> 0.4 for factors 1.0 / 0.7 / 0.3), so the policy threshold
-catches most bad cases, but the series use needs orientation correlation
-(phase 3) to be reliable under changing light.
+- `parabola` is the default: robust, about 0.2 ms. Cubic oversampling (pylamma)
+  was measured on an earlier dataset and **dropped** (worse than the parabola).
+- Whether the point is found (outliers) is decided by the integer ZNCC peak and is
+  the same for all three sub-pixel methods; they differ only in the precision of
+  the successful matches: ECC translation slightly better on clean images
+  (inlier NMAD 0.016 vs 0.024 px), worse under shadows; ECC **affine** 7x more
+  precise when the target is rotated / scaled (0.029 vs 0.216 px).
+- Outliers: 8-18 % under extreme noise / low contrast / haze, 37 % under shadows,
+  44 % under large geometric change, 44 % (`hard`) and 84 % (`extreme`) in the
+  combined conditions: the benchmark for the more robust methods to come.
 
 Quality: peak score; peak ratio (first / second peak outside the main lobe);
 SNR (ImGRAFT); peak on the window border = failure.
@@ -211,8 +215,14 @@ class AcceptPolicy:
   call. Defaults: `manual` in the app; the Python API takes the policy as an
   argument with `auto` as default, for headless use.
 
-The thresholds above are initial values, to be calibrated on Belvedere and
-enrich.
+The thresholds above are initial values and **too strict on their own**: on the
+synthetic dataset they flag every outlier but reject 24-100 % of the good matches
+(24 % `easy`, 92 % `noisy`), and under shadows the score is inverted (AUC 0.22).
+The peak ratio discriminates best (AUC 0.93-0.98 for noise, low contrast, haze,
+perspective, shadow) but not for large geometric change (0.79). The policy needs
+the consistency criteria (drift consensus, epipolar / re-triangulation residual,
+forward-backward) as primary rules, with thresholds calibrated on data like this
+and on Belvedere / enrich (`docs/matching_methods.md`, section 7).
 
 ## 6. API, UI, CLI
 
