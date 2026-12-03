@@ -1,157 +1,217 @@
-# gcp-collimator: phase 3 plan
+# gcp-collimator: plan
 
-Phases 1 (plain images: viewer, points, JSON/CSV) and 2 (COLMAP orientation,
-predictions, residuals, epipolar curves, same-zoom navigation) are
-implemented, as are the check points (control vs check, filter, per-group
-statistics), the side-by-side windows, the pick-before-move rule for placed
-markers and the Metashape import / export with the Python API. This file plans
-the next steps, in priority order.
+Last revised 2026-12-04. Two parts: **A. Product plan** (what to build, in priority
+order) and **B. UI plan**. Two features keep a detailed plan of their own:
+[PLAN_MATCHING.md](PLAN_MATCHING.md) (template matching) and
+[PLAN_FORMATS.md](PLAN_FORMATS.md) (interoperability with other software).
+[TODO.md](TODO.md) is the short list of what to do next; it follows the priorities below.
 
-## 3.1 Template-matching refinement (highest value)
+---
 
-Goal: measure a target once by hand, then let the tool locate it in other
-images or epochs - this also fixes fixed-camera drift (e.g. the ~10 px shift of
-camera p2 between 16/10 and 24/10). An independent feature with its own plan
-and branch: see `PLAN_MATCHING.md`.
+# Part A. Product plan
 
-## 3.3 Display aids
+## A.1 Where we are
 
-- Brightness / contrast / gamma sliders (CSS filter on the canvas, no server
-  work), histogram stretch per chip.
-- Magnifier loupe at the cursor (x4 nearest neighbour), so placing the point
-  does not require zooming the whole view.
-- Toggle labels of other points; marker size setting.
-- **Link zoom around the mouse: experimental, to improve.** Today the option
-  "around the mouse" zooms the other windows around the same offset from the
-  selected point as the mouse has in the zoomed window. It is right only near
-  that point: it does **not** move the other windows to the true position of
-  the mouse in their images, which is what is wanted. The default is "around
-  selected point". What was tried, on the 16/10 model (two cameras 10 m apart,
-  scene 12-36 m deep), and why it was dropped:
-  - the ray through the cursor cut at a depth (tie points around the cursor, or
-    the selected point's depth), projected into the other image: wrong by
-    100-3000 px away from the point, and not visible in the other image for
-    ~40% of positions;
-  - a local affine fit through the tie points both images see: good where they
-    are (median 16 px, 90% < 58 px over 769 tie points), but it needs them on
-    all sides of the cursor and declined for all four targets and ~85% of a
-    coarse grid.
-  Next step: find the real position by local image matching (normalised
-  cross-correlation of the patch around the cursor, searched in a window around
-  the affine / offset guess), the same engine as the template-matching
-  refinement (3.1); it then also works where the sparse model has no tie points.
-  Make "around the mouse" the default only once it does.
+Implemented and documented (`docs/usage.md`, `docs/matching_guide.md`,
+`docs/matching_methods.md`, README):
 
-## 3.4 More orientation sources
+- **Viewer and points:** 1 to 4 windows, plain images or COLMAP-oriented blocks;
+  predictions, residuals, epipolar curves, same-zoom navigation; control and check
+  points with per-group statistics; JSON project, CSV.
+- **Template matching:** block and series modes (fixed camera over time, drift fit),
+  ZNCC / orientation correlation / Wallis / CLAHE, sub-pixel, acceptance policy,
+  review (single and multi-select), `match` command, Python API.
+- **Interoperability:** Metashape (XML and reference text), import and export.
+- **Quality:** per-point residuals (mean, RMS, largest), intersection angle with
+  flags, CSV report with the control / check summary.
+- **Project tools:** remove images from a project; copy a project's images, with a
+  project file, to a new folder.
+- **Display aids (display only):** brightness, contrast, gamma, histogram stretch,
+  90° rotation.
+- **Logging:** standard `logging`, level configurable, log panel in the app.
 
-Each is one class implementing the `Orientation` protocol:
+## A.2 Priorities
 
-- Metashape camera XML (frame model, Brown distortion).
-- OpenCV calibration (K, dist) + poses CSV (omega/phi/kappa or quaternion).
-- Optional Sim3 from the reconstruction to the world frame (`--sim3 file`),
-  so world-coordinate predictions work on non-georeferenced models; or
-  estimate it on the fly from the points measured in >= 2 images with world
-  coordinates (Umeyama) once 3 are available.
+In order. The first four are in `TODO.md`.
 
-## 3.5 Large images and formats
+### 1. Template matching: finish and validate (see PLAN_MATCHING.md)
 
-- TIFF / RAW support: server-side conversion to cached JPEG/PNG with Pillow
-  (16-bit -> 8-bit stretch), keeping the original pixel grid.
-- Tiled pyramid (Deep Zoom-style tiles generated on first open) if full-image
-  loading becomes slow (> ~50 MP or slow networks).
+It saves the most manual work, and only the fixed-camera series case is validated on
+real data. Open:
 
-## 3.6 Quality report and robustness
+1. **Oriented block with one measurement: search along the epipolar band (not
+   implemented).** Today the point is searched only in a window around the `depth_hint`
+   guess, and the epipolar curve is used afterwards, to check the result
+   (`max_epipolar_px`). It must become the search area: sample the curve over the
+   depth range (the prediction already builds it), match along a band of a few pixels
+   around it, take the best peak and refine; then the template warp by the plane
+   homography and the re-triangulation check (PLAN_MATCHING phase 4). The real-data
+   check (Belvedere stereo pair, 10 m baseline) never found the point because the guess
+   was 20 to 2600 px off; this is what it needs.
+2. **Masks and template bank** (what is left of phase 3).
+3. **Real-data validation:** manual measurements at a second epoch as ground truth for
+   the sub-pixel accuracy; more datasets. The synthetic evaluation
+   (`docs/matching_methods.md`) stays as the regression check.
+4. **"not found (border)":** 9 to 14 images of 248 in the Belvedere p2 series runs
+   give no match; find out whether the search window or the data is at fault.
+5. **Long runs:** progress and cancel in the app (a series over 248 images blocks the
+   request for ~30 s); a job model shared with the bundle adjustment (A.3).
+6. **Review aid (idea):** show the template and the match crops side by side in the
+   review list.
 
-- Per-point summary: number of images, residual RMS, max residual, intersection
-  angle; flag points with angle < 10 deg.
-- Export the report as CSV, including the control / check summary table
-  (`predict.summarize`); colour-code points in the list.
-- Undo (last N edits) and a read-only mode.
-- Packaging: publish to PyPI, optional `pycolmap_ba[collimate]` extra pulling
-  this package.
+### 2. Interoperability with other software (see PLAN_FORMATS.md)
 
-## 3.7 Per-point accuracy
+Round 2: OpenDroneMap `gcp_list.txt`, Ames Stereo Pipeline `.gcp`, MicMac v2 (MMVII).
+For each, start from a real file or the official format description, as was done for
+Metashape, and decide how check points are written (PLAN_FORMATS section 4; the CSV
+`check` column is still to do).
 
-Why: surveyed points rarely share one accuracy (GNSS fix vs total station,
-height vs plan). The bundle adjustment, the check statistics and the exports
-should be able to weight each point; today the accuracy is stored nowhere and
-every consumer uses its own default.
+### 3. More orientation sources
 
-- Model: `Point.sigma: float | list[float] | None`, the 1-sigma accuracy of the
-  world coordinates in metres, a scalar or `(sx, sy, sz)`; `None` = unknown,
-  the consumer's default applies. Optional `"sigma"` key in the project JSON,
-  written only when set (as for `check`), so old files load unchanged.
-- UI: an editable column in the Points table (one value or `sx, sy, sz`).
-- Import / export where the format has it:
-  - Metashape XML: `sxyz` (or `sx`, `sy`, `sz`) on `<reference>`; verified to set
-    the marker's world accuracy. Write it when set, read it back.
-  - ASP: the three sigmas of each GCP line (constants until this exists).
-  - World CSV: optional `sigma` or `sx,sy,sz` columns.
-  - ODM has none.
-- Bundle adjustment (3.8): per-marker `sigma_m`. `MarkerConstraints.sigma_m` is
-  one value for all markers today, so this needs a small extension in
-  `pycolmap_ba` or one call per group.
-- Not now: accuracy of the image measurements per observation (Metashape keeps
-  it global; ASP has it per observation).
-- Test: JSON round trip; files without it load as `None`.
+Today only COLMAP gives predictions. Each source is one class implementing the
+`Orientation` protocol:
 
-## 3.8 More formats of other software
+- **Metashape camera XML** (frame model, Brown distortion): start a project from a
+  Metashape orientation.
+- **OpenCV calibration (K, distortion) + poses CSV** (omega / phi / kappa or
+  quaternion).
+- **Sim3 to the world frame** (`--sim3 file`), or estimated on the fly from the points
+  measured in 2 or more images with world coordinates (Umeyama), so that predictions
+  from world coordinates work on non-georeferenced models.
 
-Round 1 (Metashape) is done. Round 2, in `PLAN_FORMATS.md`: OpenDroneMap
-`gcp_list.txt`, Ames Stereo Pipeline `.gcp`, MicMac v2 (MMVII). Not started.
-Each decides what to do with check points when implemented (same file).
+### 4. Packaging and publishing
 
-## 3.9 Re-run the bundle adjustment with control points (real check statistics)
+PyPI package (name, version, classifiers, licence), extras (`[match]`; optional
+`pycolmap_ba[collimate]` pulling this package), CI (tests, ruff, mypy on the supported
+Python versions), changelog, README quickstart, a clean-install smoke test.
 
-Why: the control / check summary table of the app only groups the same
-numbers. The check points are triangulated against a reconstruction that was
-adjusted without them *or* with them, and the app cannot tell which. A real
-accuracy estimate needs the adjustment to be run with the control points as
-constraints and without the check points, then the check points compared with
-their surveyed coordinates. Until then the guide says: "check statistics are
-independent only if the reconstruction was adjusted without these points".
+## A.3 Possible future (not in TODO.md)
 
-Feasible with little new code: the sibling project `pycolmap_ba` already
-provides it.
-- `run_bundle_adjustment(reconstruction, markers=MarkerConstraints(...))`
-  (`pycolmap_ba/core/bundle.py`, `core/gcp.py`).
-- `MarkerConstraints`: `observations` (`image_name, marker_name, u, v`), `xyz`
-  (world coordinates), `control_names` (markers **not** listed become check
-  points: triangulated by the bundle, never constrained), `sigma_px`, `sigma_m`.
-  These are exactly what the collimator's two CSV exports contain (same pixel
-  convention), so no conversion is needed.
-- Result: `BundleResult.marker_xyz` = adjusted coordinates of every marker.
-  Check error = `marker_xyz[p] - p.world`; control residual likewise.
+Each of these is useful but not needed for a first release.
+
+### Re-run the bundle adjustment with control points (real check statistics)
+
+Why: the control / check summary only groups numbers. The check points are
+triangulated against a reconstruction adjusted without them *or* with them, and the app
+cannot tell which. A real accuracy estimate needs the adjustment run with the control
+points as constraints and without the check points, then the check points compared with
+their surveyed coordinates.
+
+Feasible with little new code: the sibling project `pycolmap_ba` provides
+`run_bundle_adjustment(reconstruction, markers=MarkerConstraints(...))`
+(`core/bundle.py`, `core/gcp.py`). `MarkerConstraints` takes observations
+(`image_name, marker_name, u, v`), world coordinates, `control_names` (the markers
+**not** listed become check points), `sigma_px`, `sigma_m`; these are what the
+collimator's CSV exports hold. The result `BundleResult.marker_xyz` gives the adjusted
+coordinates of every marker; check error = `marker_xyz[p] - p.world`.
 
 Design:
-- **Optional extra** `[ba]` pulling `pycolmap-ba` (not on PyPI, so a git/path
-  source in `pyproject`; only resolvable for Python >= 3.12 and < 3.15 and with
-  numpy >= 2, pandas, pyceres, pycolmap >= 4.2, opencv). The core install and
-  the Python 3.10 support stay unchanged: import it lazily, and say so when
-  missing, as is done for pycolmap.
-- **Run in a subprocess** (`python -m gcp_collimator.adjust`), not in the Flask
-  process: it takes seconds to minutes, can crash in native code, and must be
-  cancellable. Input: project JSON + reconstruction folder + options as a JSON
-  file; output: a JSON file with the per-point results. The server starts it
-  from `POST /api/adjust`, the UI polls `GET /api/adjust` (idle / running /
-  done / failed, with the log tail), `DELETE` cancels.
-- **Never touch the user's reconstruction.** Work on an in-memory copy; saving
-  the adjusted model (to `<project>_adjusted/`) is an explicit option.
-- **Inputs from the project:** control = points with world coordinates and
-  `check == False`; check = points with `check == True` (and world
-  coordinates); sigmas from the points (3.6), else from options (defaults of
-  `MarkerConstraints`, the measurement sigma in px being the one that matters
-  for hand-placed targets).
-  Refuse with a clear message with fewer than 3 control points (datum) or no
-  check point.
-- **Results:** per point: 3D, horizontal and vertical error [m] and reprojection
-  error; per group: RMS and max (extends `GroupStats`). Shown in the existing
-  summary table with a switch "current model / adjusted", marked stale when
-  points change after the run. The adjusted values are cached in the session,
-  not in the project JSON.
-- **Tests:** `adjust` with a tiny synthetic reconstruction (the existing test
-  helpers) and a stub for the solver, so the suite does not need pyceres.
+- Optional extra `[ba]` (git/path source, Python 3.12 to 3.14, numpy 2, pyceres, pycolmap
+  4.2 or newer). Imported lazily; the core install and Python 3.10 support stay unchanged.
+- Run in a **subprocess** (`python -m gcp_collimator.adjust`), not in Flask: it takes
+  seconds to minutes, can crash in native code, and must be cancellable. Start with
+  `POST /api/adjust`, poll `GET /api/adjust` (idle / running / done / failed, log tail),
+  `DELETE` cancels.
+- **Never touch the user's reconstruction:** work on an in-memory copy; saving the
+  adjusted model is an explicit option.
+- Control = points with world coordinates and `check == False`; check = `check == True`.
+  Refuse with fewer than 3 control points or no check point.
+- Results per point (3D, horizontal, vertical, reprojection) and per group (RMS, max);
+  shown in the summary table with a switch "current model / adjusted", marked stale when
+  points change. Cached in the session, not in the project file.
+- Tests with a tiny synthetic reconstruction and a stub solver (no pyceres needed).
+- Risks: pyceres wheels on the target machines; run time on large reconstructions; the
+  result depends on the sigmas, so they are shown next to the numbers.
 
-Risks to check first: pyceres wheels on the target machines; run time on large
-reconstructions (needs progress and cancel); the result depends on the chosen
-sigmas, so they are shown next to the numbers.
+### Project storage: from JSON to SQLite
+
+Not urgent: the project is one JSON file, rewritten atomically on every edit, with a
+`.json.bak` from the start of the session. It is readable, diffs well, and has a
+`version` field. A scratch project with 6 points, 482 matches and 218 drift entries is
+~300 KB (~0.4 KB per match or drift entry).
+
+What would hurt (estimates, to be measured on a real project): matches and drift
+dominate the size and every edit rewrites all of it. 50 points over 250 images is ~12,500
+matches, ~5 MB per save (fine); 500 points over 1,000 images is hundreds of MB (laggy).
+No incremental writes, no partial reads, one writer.
+
+**Start when** a project file passes ~20 MB, saving is slow, or several people need one
+project. Two steps; the first may be enough:
+1. **Still JSON:** matches and drift can be regenerated, so move them to a sidecar file
+   (`<project>.matches.json`) or write them compactly. A project without the sidecar
+   still loads.
+2. **SQLite** (standard library, one file, atomic, incremental writes): tables `meta`,
+   `sources`, `points`, `observations`, `matches`, `drift`, `masters`,
+   `excluded_images`; an edit is one `INSERT` / `UPDATE`. JSON stays as the interchange
+   format (`--export` / `--import`); the software exports do not change. Migration is an
+   explicit `gcp-collimator convert PROJECT.json`, the JSON left untouched. Not HDF5 or
+   Parquet: they suit arrays, not records edited one at a time. Tests: JSON → SQLite →
+   JSON round trip, a failed write keeps the previous state, autosave on both backends.
+   Risks: two backends to maintain; `.bak` becomes a copy of the `.db`; no hand editing,
+   hence the JSON export.
+
+### Per-point accuracy
+
+Surveyed points rarely share one accuracy (GNSS fix vs total station, height vs plan).
+- Model: `Point.sigma: float | list[float] | None`, the 1-sigma of the world
+  coordinates in metres (scalar or `(sx, sy, sz)`); optional `"sigma"` key in the project
+  JSON, written only when set. UI: an editable column in the Points table.
+- Formats: Metashape XML `sxyz` on `<reference>` (verified), ASP three sigmas per line,
+  world CSV optional columns; ODM has none.
+- Bundle adjustment: per-marker `sigma_m` (today one value for all markers).
+- Not now: accuracy of the image measurements per observation.
+
+### Large images and formats
+
+TIFF / RAW: server-side conversion to cached JPEG / PNG with Pillow (16-bit → 8-bit
+stretch) keeping the pixel grid. A tiled pyramid (Deep Zoom style, generated on first
+open) if loading gets slow (above ~50 MP or on slow networks).
+
+### Undo and read-only mode
+
+Undo of the last N edits; a read-only mode for looking at a project without risk.
+
+### More display aids
+
+Magnifier loupe at the cursor (x4 nearest neighbour); toggle the labels of the other
+points; marker size.
+
+### Link zoom around the mouse (experimental)
+
+The option "around the mouse" zooms the other windows around the same offset from the
+selected point as the mouse has in the zoomed window. It is right only near that point:
+it does not move the other windows to the true position of the mouse in their images.
+Tried on the 16/10 model and dropped: the ray through the cursor cut at a depth was
+wrong by 100 to 3000 px and invisible in ~40 % of positions; a local affine fit through
+the tie points was good where they are (median 16 px) but declined for all four targets
+and ~85 % of a coarse grid. Next step: find the real position by local matching (ZNCC of
+the patch around the cursor, searched around the affine / offset guess), with the same
+engine as the template matching. Make it the default only once it works.
+
+### Matching extras (see PLAN_MATCHING.md section 9)
+
+GPU backend and learned matchers (`[match-gpu]`, torch + kornia); sub-pixel refinement
+of a single click against a target model (checkerboard, circle, cross).
+
+---
+
+# Part B. UI plan
+
+Done since the first plan, besides the phases below: the left panel in named blocks
+(Project, Import, Points, Images, Series, Review, Export, Help) and a viewer in named
+blocks (toolbar, image windows, status bar, log panel); sortable and resizable table
+columns; resizable side panel and log panel; review with multi-select and quick
+accept / reject (Y / X, next image); Canc removes the selected images or points (asks
+first); Ctrl+A in the active table; export cards (points, quality report, images).
+
+| Phase | Status | Content |
+|---|---|---|
+| 1. Consistency and visual cleanup | **done** | Section spacing, labels, control heights; one pattern for settings rows and action buttons; compact helper texts. |
+| 2. Workflow clarity | partly | Done: panel order follows the flow (Project, Import, Points / Images, Series / Review, Export); "next step" hints in empty states. Open: move rarely used options into collapsible advanced settings. |
+| 3. Feedback and interaction quality | **done** | Loading / disabled states for long actions; status and error messages; log panel; button copy and tooltips. |
+| 4. Accessibility and keyboard UX | started | Done: accessible names for the blocks, toolbar role. Open: focus order and visible focus states; screen-reader friendly labels everywhere; discoverability of the keys for review, series matching and image navigation. |
+| 5. Responsiveness and density | started | Done: resizable side panel, log panel and columns; table heights. Open: narrow widths (wrapping of settings and action rows); readability of dense areas. |
+| 6. Viewer toolbar and settings | **done** | Toolbar for quick per-image actions (previous / next, zoom group, enhance, rotate); global options in the **Viewer settings** dialog; shortcuts (N / P, PgUp / PgDn, F, 1, C) stay the fast path. |
+
+Deferred: collapsible or minimizable viewer windows (per-window collapse with quick
+restore); a custom number of windows (more than 4) with a dynamic grid.

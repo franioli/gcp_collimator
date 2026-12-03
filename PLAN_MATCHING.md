@@ -1,6 +1,6 @@
 # gcp-collimator: template matching (independent feature plan)
 
-Developed on its own branch; `PLAN.md` 3.1 only points here.
+Developed on its own branch; `PLAN.md` (priority 1) only points here.
 
 Goal: one matching engine for
 
@@ -254,7 +254,7 @@ parameter panel) is not.
   working on the project in place.
 - `POST /api/match` `{labels, mode, image?, params?, policy?}`: one image (key
   `R` on the current image) or all (button "Propagate" on the selected
-  points). Synchronous: ms per point-image; a job with progress (as 3.9) only
+  points). Synchronous: ms per point-image; a job with progress (as the bundle adjustment in `PLAN.md`) only
   if large blocks need it.
 - `POST /api/match/review` `{label, image, status}` for accept / reject.
 - Parameter panel: preset, method, sizes, policy.
@@ -307,6 +307,12 @@ parameter panel) is not.
    37.5 -> 2.5 %, mean outlier rate over the conditions 27.0 -> 21.1 %. Masks and
    the template bank are still to do.
 4. Block: warping, epipolar band, re-triangulation check; evaluated on enrich.
+   **Not implemented.** With one measurement the point is searched in a window
+   around the `depth_hint` guess; the epipolar curve (`ImageStatus.epipolar`, sampled
+   over the depth range) is only used after the match, to send a result that is more
+   than `max_epipolar_px` from it to review. The search itself has to run along the
+   curve: a band of a few pixels around the sampled curve, the best peak over the
+   band, then the sub-pixel refinement, and the template warp of this section.
 
 ## 9. Future (not implemented now)
 
@@ -331,7 +337,7 @@ matchers. Notes from the survey:
 reference, so it matches a model of the target: synthetic template
 (checkerboard, circle, cross) with ECC / LSM (Gruen 1985, S. Afr. J.
 Photogramm. 14(3):175-187; LSM also gives a precision `sigma0^2 (A^T A)^-1`
-for the per-point accuracy of 3.7), saddle point (`cornerSubPix`, Forstner &
+for the per-point accuracy in `PLAN.md`), saddle point (`cornerSubPix`, Forstner &
 Gulch 1987) for checkerboards, ellipse fit for circles. It reuses `core` and
 `subpixel`; new: `targets.py`, a target type per project or point, and a front
 end (key + preview of the fitted model).
