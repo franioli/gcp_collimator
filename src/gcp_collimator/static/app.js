@@ -136,6 +136,79 @@ const HIT_PX = 12; // a click this close (screen px) to a marker is "on" it
 const activePane = () => PANES[W.active];
 const visiblePanes = () => PANES.slice(0, W.layout);
 
+// ------------------------------------------------ viewing: tone and rotation
+// Both change only how the images are drawn. Measurements, predictions and exports
+// stay in the original image frame: the mapping between image and screen is the only
+// place that knows about the rotation.
+const TONE = { brightness: 0, contrast: 0, gamma: 1, stretch: false }; // -0.5..0.5, -1..1, 0.5..2.5
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+// Hidden SVG holding one tone filter per window (canvas filters can reference them).
+function toneDefs() {
+  let svg = document.getElementById("tone-defs");
+  if (!svg) {
+    svg = svgEl("svg", { id: "tone-defs", width: 0, height: 0, style: "position:absolute" });
+    document.body.append(svg);
+  }
+  return svg;
+}
+
+// A linear map (stretch, contrast, brightness) then a gamma, computed in sRGB values.
+function makeToneFilter(index) {
+  const filter = svgEl("filter", { id: `tone-${index}`, "color-interpolation-filters": "sRGB" });
+  const lin = svgEl("feComponentTransfer");
+  const gam = svgEl("feComponentTransfer");
+  for (const ch of ["R", "G", "B"]) {
+    lin.append(svgEl(`feFunc${ch}`, { type: "linear", slope: 1, intercept: 0 }));
+    gam.append(svgEl(`feFunc${ch}`, { type: "gamma", amplitude: 1, exponent: 1, offset: 0 }));
+  }
+  filter.append(lin, gam);
+  toneDefs().append(filter);
+  return { lin, gam };
+}
+
+function toneOn() {
+  return TONE.stretch || TONE.brightness !== 0 || TONE.contrast !== 0 || TONE.gamma !== 1;
+}
+
+// Black and white points of an image: the 0.5 % and 99.5 % percentiles of its
+// luminance, from a small copy. Cached per image element.
+const STRETCH = new WeakMap();
+function stretchOf(img) {
+  if (STRETCH.has(img)) return STRETCH.get(img);
+  const k = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.naturalWidth * k));
+  c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  const px = ctx.getImageData(0, 0, c.width, c.height).data;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < px.length; i += 4) hist[(px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000 | 0]++;
+  const n = c.width * c.height;
+  const pct = (p) => {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= p * n) return v / 255; }
+    return 1;
+  };
+  const lo = pct(0.005), hi = pct(0.995);
+  const range = hi - lo < 0.02 ? { lo: 0, hi: 1 } : { lo, hi };
+  STRETCH.set(img, range);
+  return range;
+}
+
+// Quarter turns clockwise: image point (x, y) -> display point a*x + c*y + ox, b*x + d*y + oy,
+// for an image of W x H. Returned as [a, b, c, d, ox, oy].
+function turnMatrix(rot, W, H) {
+  return [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, H, 0], [-1, 0, 0, -1, W, H], [0, -1, 1, 0, 0, W]][rot];
+}
+
 class Pane {
   constructor(index) {
     this.index = index;
@@ -144,6 +217,9 @@ class Pane {
     this.drag = null; this.cursor = null; this.token = 0;
     this.fitted = true; // still showing the whole image: follows the window size
     this.lastSize = null;
+    this.rot = 0; // quarter turns clockwise (display only)
+    const tone = makeToneFilter(index);
+    this.toneLin = tone.lin; this.toneGam = tone.gam; this.toneKey = "";
     this.root = document.createElement("div");
     this.root.className = "pane";
     this.head = document.createElement("div");
@@ -187,8 +263,32 @@ class Pane {
   }
 
   size() { const r = this.canvas.getBoundingClientRect(); return [r.width, r.height]; }
-  toImage(sx, sy) { return [(sx - this.tx) / this.scale, (sy - this.ty) / this.scale]; }
-  toScreen(ix, iy) { return [ix * this.scale + this.tx, iy * this.scale + this.ty]; }
+  // Image size as shown: quarter turns swap width and height.
+  shown() {
+    const W = this.img ? this.img.naturalWidth : 0, H = this.img ? this.img.naturalHeight : 0;
+    return this.rot % 2 ? [H, W] : [W, H];
+  }
+  turn() {
+    const W = this.img ? this.img.naturalWidth : 0, H = this.img ? this.img.naturalHeight : 0;
+    return turnMatrix(this.rot, W, H);
+  }
+  // Image point -> unscaled display point (the image as shown, turned).
+  toDisplay(ix, iy) {
+    if (!this.rot) return [ix, iy];
+    const [a, b, c, d, ox, oy] = this.turn();
+    return [a * ix + c * iy + ox, b * ix + d * iy + oy];
+  }
+  fromDisplay(rx, ry) {
+    if (!this.rot) return [rx, ry];
+    const [a, b, c, d, ox, oy] = this.turn();
+    const vx = rx - ox, vy = ry - oy;
+    return [a * vx + b * vy, c * vx + d * vy]; // the transpose: the turn is orthogonal
+  }
+  toImage(sx, sy) { return this.fromDisplay((sx - this.tx) / this.scale, (sy - this.ty) / this.scale); }
+  toScreen(ix, iy) {
+    const [rx, ry] = this.toDisplay(ix, iy);
+    return [rx * this.scale + this.tx, ry * this.scale + this.ty];
+  }
 
   resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -209,10 +309,10 @@ class Pane {
     if (!this.img) return;
     const [w, h] = this.size();
     this.fitted = true;
-    const iw = this.img.naturalWidth, ih = this.img.naturalHeight;
-    this.scale = Math.min(w / iw, h / ih);
-    this.tx = (w - iw * this.scale) / 2;
-    this.ty = (h - ih * this.scale) / 2;
+    const [dw, dh] = this.shown();
+    this.scale = Math.min(w / dw, h / dh);
+    this.tx = (w - dw * this.scale) / 2;
+    this.ty = (h - dh * this.scale) / 2;
     this.render();
   }
 
@@ -220,25 +320,71 @@ class Pane {
     const [w, h] = this.size();
     this.fitted = false;
     this.scale = scale;
-    this.tx = w / 2 - x * scale;
-    this.ty = h / 2 - y * scale;
+    const [rx, ry] = this.toDisplay(x, y);
+    this.tx = w / 2 - rx * scale;
+    this.ty = h / 2 - ry * scale;
     this.render();
   }
 
   zoomAt(sx, sy, factor) {
     this.fitted = false;
     const s = Math.min(Math.max(this.scale * factor, 0.01), 64);
-    const [ix, iy] = this.toImage(sx, sy);
+    const rx = (sx - this.tx) / this.scale, ry = (sy - this.ty) / this.scale;
     this.scale = s;
-    this.tx = sx - ix * s;
-    this.ty = sy - iy * s;
+    this.tx = sx - rx * s;
+    this.ty = sy - ry * s;
     this.render();
+  }
+
+  // Turn the window by `delta` quarter turns, keeping the centre of the view on the same point.
+  rotate(delta) {
+    const [w, h] = this.size();
+    const [cx, cy] = this.toImage(w / 2, h / 2);
+    this.rot = (this.rot + delta + 4) % 4;
+    if (this.fitted) this.fit(); else this.centerOn(cx, cy);
+  }
+
+  // Tone of this window: the filter is the same for all the images, the stretch is per image.
+  updateTone() {
+    const s = TONE.stretch && this.img ? stretchOf(this.img) : { lo: 0, hi: 1 };
+    const k = 1 / (s.hi - s.lo), t = -s.lo * k;
+    const c = 1 + TONE.contrast;
+    const slope = c * k, intercept = c * t + 0.5 - 0.5 * c + TONE.brightness;
+    const key = [slope, intercept, TONE.gamma].join();
+    if (key === this.toneKey) return;
+    this.toneKey = key;
+    for (const f of this.toneLin.children) { f.setAttribute("slope", slope); f.setAttribute("intercept", intercept); }
+    for (const f of this.toneGam.children) f.setAttribute("exponent", 1 / TONE.gamma);
   }
 
   updateHead() {
     const label = imagePathLabel(this.name);
     if (this.nameTag.textContent !== label.short) this.nameTag.textContent = label.short;
     this.nameTag.title = label.full;
+  }
+
+  // The visible part of the image, through the view transform (turns included).
+  // Only this layer gets the tone filter: the overlays keep their colours.
+  drawPicture(ctx, dpr, w, h) {
+    const iw = this.img.naturalWidth, ih = this.img.naturalHeight;
+    const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([sx, sy]) => this.toImage(sx, sy));
+    const x0 = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[0]))));
+    const y0 = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[1]))));
+    const x1 = Math.min(iw, Math.ceil(Math.max(...corners.map((p) => p[0]))));
+    const y1 = Math.min(ih, Math.ceil(Math.max(...corners.map((p) => p[1]))));
+    if (x1 <= x0 || y1 <= y0) return;
+    const [a, b, c, d, ox, oy] = this.turn();
+    const s = this.scale;
+    ctx.setTransform(dpr * s * a, dpr * s * b, dpr * s * c, dpr * s * d,
+      dpr * (s * ox + this.tx), dpr * (s * oy + this.ty));
+    ctx.imageSmoothingEnabled = s < 2;
+    if (toneOn()) {
+      this.updateTone();
+      ctx.filter = `url(#tone-${this.index})`;
+    }
+    ctx.drawImage(this.img, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    ctx.filter = "none";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   render() {
@@ -249,18 +395,7 @@ class Pane {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (this.img) {
-      // Draw only the visible whole-pixel source rectangle: fast at high zoom
-      // and keeps pixel edges aligned with the image coordinate grid.
-      const iw = this.img.naturalWidth, ih = this.img.naturalHeight;
-      const x0 = Math.max(0, Math.floor(-this.tx / this.scale));
-      const y0 = Math.max(0, Math.floor(-this.ty / this.scale));
-      const x1 = Math.min(iw, Math.ceil((w - this.tx) / this.scale));
-      const y1 = Math.min(ih, Math.ceil((h - this.ty) / this.scale));
-      if (x1 > x0 && y1 > y0) {
-        ctx.imageSmoothingEnabled = this.scale < 2;
-        const [dx, dy] = this.toScreen(x0, y0);
-        ctx.drawImage(this.img, x0, y0, x1 - x0, y1 - y0, dx, dy, (x1 - x0) * this.scale, (y1 - y0) * this.scale);
-      }
+      this.drawPicture(ctx, dpr, w, h);
       drawOverlay(this, ctx);
     } else {
       ctx.fillStyle = "#777";
@@ -1194,9 +1329,11 @@ window.addEventListener("keydown", (e) => {
       } else run(deleteObservation());
       break;
     case "a": case "A":
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey)) { toggleAutoTone(); break; }
       if (S.focus === "images") run(selectAllImages()); else selectAllShown();
       break;
+    case ",": rotateActive(-1); break;
+    case ".": rotateActive(+1); break;
     case "Escape":
       if (document.querySelector("dialog[open]")) return;
       if (PANES.some((p) => p.drag && p.drag.marker)) { // cancel a drag in progress
@@ -1250,6 +1387,49 @@ $("btn-zoom-in").onclick = (e) => { e.currentTarget.blur(); zoomActive(1.25); };
 $("btn-zoom-out").onclick = (e) => { e.currentTarget.blur(); zoomActive(1 / 1.25); };
 $("btn-zoom-100").onclick = (e) => { e.currentTarget.blur(); zoom100Active(); };
 $("btn-zoom-fit").onclick = (e) => { e.currentTarget.blur(); fitActive(); };
+// ------------------------------------------------------------ tone and turns (UI)
+function syncToneUi() {
+  $("tone-brightness").value = Math.round(TONE.brightness * 200);
+  $("tone-contrast").value = Math.round(TONE.contrast * 100);
+  $("tone-gamma").value = Math.round(TONE.gamma * 100);
+  $("tone-stretch").checked = TONE.stretch;
+  $("tone-brightness-v").textContent = `${Math.round(TONE.brightness * 200)}`;
+  $("tone-contrast-v").textContent = `${Math.round(TONE.contrast * 100)}`;
+  $("tone-gamma-v").textContent = TONE.gamma.toFixed(2);
+  $("btn-auto-tone").setAttribute("aria-pressed", String(TONE.stretch));
+  $("btn-auto-tone").classList.toggle("on", TONE.stretch);
+}
+
+function changeTone(change) {
+  Object.assign(TONE, change);
+  syncToneUi();
+  draw();
+}
+
+function toggleAutoTone() {
+  changeTone({ stretch: !TONE.stretch });
+  msg(`histogram stretch ${TONE.stretch ? "on" : "off"} (display only)`);
+}
+
+function rotateActive(delta) {
+  const pane = activePane();
+  if (!pane || !pane.img) return;
+  pane.rotate(delta);
+  updateStatus();
+}
+
+$("btn-auto-tone").onclick = (e) => { e.currentTarget.blur(); toggleAutoTone(); };
+$("btn-tone").onclick = (e) => { e.currentTarget.blur(); syncToneUi(); $("dlg-tone").showModal(); };
+$("btn-rot-ccw").onclick = (e) => { e.currentTarget.blur(); rotateActive(-1); };
+$("btn-rot-cw").onclick = (e) => { e.currentTarget.blur(); rotateActive(+1); };
+$("tone-brightness").oninput = (e) => changeTone({ brightness: Number(e.target.value) / 200 });
+$("tone-contrast").oninput = (e) => changeTone({ contrast: Number(e.target.value) / 100 });
+$("tone-gamma").oninput = (e) => changeTone({ gamma: Number(e.target.value) / 100 });
+$("tone-stretch").onchange = (e) => changeTone({ stretch: e.target.checked });
+$("tone-reset").onclick = () => changeTone({ brightness: 0, contrast: 0, gamma: 1, stretch: false });
+$("tone-close").onclick = () => $("dlg-tone").close();
+syncToneUi();
+
 $("btn-viewer-settings").onclick = (e) => { e.currentTarget.blur(); $("dlg-viewer-settings").showModal(); };
 $("vs-close").onclick = () => $("dlg-viewer-settings").close();
 

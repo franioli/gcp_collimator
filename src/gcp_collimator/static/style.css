@@ -18,6 +18,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .toolbar-spacer { flex: 1; min-width: 24px; }
 button.layout { background: #3c3c3c; padding: 1px 9px; }
 button.layout.on { background: #0e639c; }
+#btn-auto-tone.on { background: #0e639c; }
 #panes { flex: 1; min-height: 0; display: grid; gap: 2px; background: #000; grid-template: 1fr / 1fr; }
 #panes[data-layout="2"] { grid-template: 1fr / 1fr 1fr; }
 #panes[data-layout="3"] { grid-template: 1fr / 1fr 1fr 1fr; }
