@@ -9,8 +9,15 @@ prediction, and shows the reprojection residual of every measurement.
 Dependencies: Flask, NumPy, Pillow (+ pycolmap for oriented mode). The front
 end is plain HTML/JS, with no build step and no third-party scripts.
 
-**Development**: this app was developed with strong support from Claude (Anthropic).
-It is tested manually.
+**Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually.
+
+## Online demo
+
+Try it in the browser, no install needed: **<https://franioli.github.io/gcp_collimator/>**
+
+It runs entirely in the browser with a sample ENRICH subset: nothing is saved, and
+reloading resets it. Build it locally with `uv run --with pillow python demo/build_site.py`
+(output in `demo/_site/`). Details and sources: [`demo/README.md`](demo/README.md).
 
 ## Install
 
@@ -139,27 +146,6 @@ file.
 
 The folder browser lists directory names of the server machine: keep the
 default `--host 127.0.0.1` unless the network is trusted.
-
-## Online demo
-
-`demo/build_site.py` builds the static demo of the same front end (for GitHub
-Pages, see `.github/workflows/demo.yml`) from the files in `demo/`. In the demo:
-
-- the page says **DEMO** at the top and in the tab title;
-- everything runs in the browser: nothing is sent to a server, nothing is saved,
-  and reloading the page resets everything (preferences are not stored either);
-- the open / export buttons are disabled, and CSV files can be imported from
-  *Markers…* for the current tab only;
-- the images are a downscaled subset with metadata removed (see `demo/README.md`
-  for the source, the license and the warnings).
-
-```bash
-uv run --with pillow python demo/build_site.py _site
-```
-
-The demo uses the poses of the `sparse_georef` reconstruction, stored in
-`demo/reconstruction.json`, so predictions and world errors are shown. The epipolar curves and
-the depth guesses for single measurements are not part of the demo.
 
 ## Tables
 
