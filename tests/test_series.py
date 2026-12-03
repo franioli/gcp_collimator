@@ -375,6 +375,31 @@ def test_removed_images_leave_the_project_and_survive_saving(scene, tmp_path):
     assert load_project(path).excluded_images == {"camA/epoch0.png"}
 
 
+def test_export_copies_the_project_images_and_their_markers(scene, tmp_path):
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    client.post("/api/images/remove", json={"names": ["camA/epoch2.png"]})
+    target = tmp_path / "new"
+    r = client.post("/api/images/export", json={"path": str(target), "project": True})
+    assert r.status_code == 200 and r.get_json()["copied"] == 6
+    assert (target / "camA" / "epoch0.png").is_file()
+    assert not (target / "camA" / "epoch2.png").exists()  # removed from the project
+    assert (target / "top.png").is_file()
+    new = load_project(target / "p.json")
+    assert new.sources.image_dir == target
+    assert "camA/epoch2.png" not in new.excluded_images
+    assert all(
+        set(p.observations) <= set(new.points[p.label].observations)
+        for p in new.points.values()
+    )
+    assert new.points["P0"].observations == {"camA/epoch0.png": POINTS["P0"]}
+    again = client.post(
+        "/api/images/export", json={"path": str(target), "project": True}
+    )
+    assert (
+        again.status_code == 400
+    )  # the project file is already there: nothing copied twice
+
+
 def test_points_not_found_give_a_single_warning(scene, caplog):
     caplog.set_level(logging.INFO, logger="gcp_collimator")
     scene.points["EDGE"] = Point("EDGE", observations={"camA/epoch0.png": (10.5, 10.5)})

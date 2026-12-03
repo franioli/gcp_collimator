@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +207,36 @@ def exclude_images(project: Project, names: Iterable[str]) -> int:
     }
     project.excluded_images |= names
     return dropped
+
+
+def project_subset(project: Project, names: Iterable[str], image_dir: Path) -> Project:
+    """A copy of `project` for the images `names` (in `image_dir`), with their markers.
+
+    Points stay, with their world coordinates; the measurements, matches, drift
+    samples and series masters of the other images are left out.
+    """
+    keep = set(names)
+    points = {
+        label: replace(
+            p,
+            observations={n: uv for n, uv in p.observations.items() if n in keep},
+            matches={n: m for n, m in p.matches.items() if n in keep},
+        )
+        for label, p in project.points.items()
+    }
+    drift = {
+        target: {ref: d for ref, d in refs.items() if ref in keep}
+        for target, refs in project.drift.items()
+        if target in keep
+    }
+    return replace(
+        project,
+        points=points,
+        sources=replace(project.sources, image_dir=image_dir),
+        drift={t: r for t, r in drift.items() if r},
+        series_masters={k: v for k, v in project.series_masters.items() if v in keep},
+        excluded_images=set(),
+    )
 
 
 def set_match_status(point: Point, image: str, status: str) -> None:

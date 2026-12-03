@@ -301,3 +301,10 @@ button.danger:hover { background: #c4301a; }
 .log-lines .lvl-ERROR { color: #ff6b6b; font-weight: 600; }
 .log-badge-warn { color: #e5c07b; }
 .log-badge-error { color: #ff6b6b; }
+
+.export-card { margin: 0 0 8px; padding: 8px; background: #1e1e1e; border: 1px solid #3a3a3d; border-radius: 6px; }
+.export-card p { margin: 0 0 6px; }
+.export-title { font-weight: 600; color: #ddd; }
+.export-field { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 6px; }
+.export-field select { width: 100%; }
+.export-card .buttons { margin-top: 4px; }

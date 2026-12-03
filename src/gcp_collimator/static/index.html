@@ -165,11 +165,25 @@
     </section>
     <section data-block="export" aria-labelledby="h-export">
       <h2 id="h-export">Export</h2>
-      <div class="buttons">
-        <select id="export-format" title="file format of the software that will read the points"></select>
-        <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
+      <div class="export-card">
+        <p class="export-title">Points and measurements</p>
+        <p class="muted small">Write the markers in the format of the software that will use them.</p>
+        <label class="export-field small">Format
+          <select id="export-format" title="file format of the software that will read the points"></select>
+        </label>
+        <p id="export-note" class="muted small"></p>
+        <div class="buttons">
+          <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
+        </div>
       </div>
-      <p id="export-note" class="muted small"></p>
+      <div class="export-card">
+        <p class="export-title">Images</p>
+        <p class="muted small">Copy the images that are still in the project to another folder,
+          e.g. to start a new project without the removed ones. The originals are not changed.</p>
+        <div class="buttons">
+          <button type="button" id="btn-copy-images" class="secondary" title="Copy the images of the project to another folder, e.g. to make a new project without the removed images">Copy images…</button>
+        </div>
+      </div>
       <p id="export-hint" class="muted small hint"></p>
     </section>
     <details data-block="help">

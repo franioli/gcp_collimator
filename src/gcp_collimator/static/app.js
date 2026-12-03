@@ -1544,6 +1544,10 @@ async function reloadState() {
 }
 
 const FOLDER_HELP = {
+  export: `<p>Copy the images of this project (the ones not removed from it) to a folder,
+    keeping their sub-folders. The originals are not changed. With the option below, a
+    project file with the markers of these images is written there too: a new project
+    without the removed images.</p>`,
   project: `<p>Open a collimation project (<code>.json</code>) on the machine running
     the server. It restores everything at once: image folder, reconstruction,
     georeferenced flag, points with world and image coordinates.</p>
@@ -1675,17 +1679,20 @@ async function nativeBrowse() {
 
 function openFolderDialog(kind) {
   F.kind = kind;
-  $("fd-title").textContent = { images: "Import images", reconstruction: "Import reconstruction", project: "Open project" }[kind];
-  $("fd-ok").textContent = kind === "project" ? "Open" : "Use this folder";
+  $("fd-title").textContent = { images: "Import images", reconstruction: "Import reconstruction", project: "Open project", export: "Copy images to" }[kind];
+  $("fd-ok").textContent = { project: "Open", export: "Copy here" }[kind] || "Use this folder";
   $("fd-help").innerHTML = FOLDER_HELP[kind];
   $("fd-clear").hidden = !(kind === "reconstruction" && S.sources.reconstruction);
   $("fd-options").innerHTML = kind === "reconstruction"
     ? `<label class="option"><input type="checkbox" id="fd-georef" ${S.sources.georeferenced ? "checked" : ""}>
-       georeferenced: world coordinates are in the model frame</label>` : "";
+       georeferenced: world coordinates are in the model frame</label>`
+    : kind === "export"
+      ? `<label class="option"><input type="checkbox" id="fd-export-project" checked>
+       also write a project file with the markers of these images</label>` : "";
   $("dlg-folder").showModal();
   renderPlaces().catch((e) => { $("fd-error").textContent = e.message; });
   const projectDir = S.projectPath ? S.projectPath.replace(/\/[^/]*$/, "") : "";
-  const current = { images: S.sources.image_dir, reconstruction: S.sources.reconstruction, project: projectDir }[kind];
+  const current = { images: S.sources.image_dir, reconstruction: S.sources.reconstruction, project: projectDir, export: "" }[kind];
   browse(current || S.sources.image_dir || "");
 }
 
@@ -1708,6 +1715,14 @@ async function applyFolder(path) {
       const r = await api("POST", "/api/sources/images", { path });
       resetView();
       text = `${r.n_images} images loaded`;
+    } else if (F.kind === "export") {
+      const withProject = $("fd-export-project").checked;
+      if (!confirm(`Copy ${S.images.length} images to ${path}?` +
+        (withProject ? "\n\nA project file with the markers of these images is written there too." : "") +
+        "\n\nThe originals are not changed. Images already in the folder are left alone.")) return;
+      const r = await api("POST", "/api/images/export", { path, project: withProject });
+      text = `${r.copied} image${r.copied === 1 ? "" : "s"} copied` + (r.skipped ? `, ${r.skipped} already there` : "") +
+        (r.project ? `; project written: ${r.project}` : "");
     } else {
       const georeferenced = $("fd-georef") ? $("fd-georef").checked : false;
       const r = await api("POST", "/api/sources/reconstruction", { path, georeferenced });
@@ -1735,6 +1750,7 @@ function resetView() {
 
 $("btn-open").onclick = () => openFolderDialog("project");
 $("btn-images").onclick = () => openFolderDialog("images");
+$("btn-copy-images").onclick = () => openFolderDialog("export");
 $("btn-reconstruction").onclick = () => openFolderDialog("reconstruction");
 $("fd-go").onsubmit = (e) => {
   e.preventDefault();
