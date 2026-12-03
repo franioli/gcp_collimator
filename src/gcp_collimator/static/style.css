@@ -153,6 +153,11 @@ select { background: var(--control-bg); color: #ddd; border: 1px solid var(--con
 .grid .chk input { margin: 0; cursor: pointer; }
 .grid .num { text-align: right; font-variant-numeric: tabular-nums; }
 .grid td.name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.grid.cols th { box-sizing: border-box; }
+.grid.cols td { overflow: hidden; text-overflow: ellipsis; }
+.grid .th-label { display: block; overflow: hidden; text-overflow: ellipsis; }
+.col-grip { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
+.col-grip:hover, .col-grip.dragging { background: rgba(14, 99, 156, .7); }
 .grid tbody tr { cursor: pointer; }
 .grid tbody tr:hover { background: #2a2d2e; }
 .grid tbody tr.active { background: #094771; }
@@ -167,6 +172,7 @@ button.danger:hover { background: #c4301a; }
 .grid tbody tr.dim { color: #777; }
 .pending { color: #ffd84d; }
 #review-list li { flex-wrap: wrap; }
+#review-list li.sel { background: #1d3f5c; }
 #review-list li .name { flex: 1; min-width: 120px; }
 #review-list li button { padding: 0 6px; line-height: 16px; }
 #series-table tbody tr.active td:first-child { box-shadow: inset 3px 0 #0e639c; }

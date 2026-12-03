@@ -92,7 +92,7 @@ tooltips and in the page (`data-block` attribute of each region):
 +-----------------------+---------------------------------------------+
 ```
 
-The **side panel** (drag the bar next to it to resize it, double-click to reset;
+The **side panel** (drag the bar next to it to resize it, double-click to reset; the Points and Images tables: drag the right edge of a column heading to resize the column, double-click it to reset the table's columns;
 the tables have a grip at the bottom edge to make them taller) holds, from the top:
 
 | Panel | What it does |
@@ -101,7 +101,7 @@ the tables have a grip at the bottom edge to make them taller) holds, from the t
 | **Import** | *Images…* (folder on the machine running the server; nothing is copied), *Reconstruction…* (COLMAP sparse folder, with the *georeferenced* option, or remove it), *Markers…* (world CSV, image-coordinates CSV, another project, or a file from other software; options: match regex, replace existing). |
 | **Points** | Add a point by label; table with the number of images, **Pend.** (pending matches), **Reproj px** and **World m** (need a reconstruction); filter control / check points; summary per group. |
 | **Series** | Only in series projects: the series found, the match policy and **Rejected before** (*skip those images*, the default, or *match again*, where you rejected a match in an earlier run), then *Master = this image* and *Match series…*. See the [matching guide](matching_guide.md). |
-| **Review** | Pending matches of the active point, with accept / reject. |
+| **Review** | Pending matches of the active point, with accept / reject. Correcting a proposed match by hand (clicking the right place) turns it into a measurement and removes it from this list.  Click an entry, Ctrl+click or Shift+click to select several, then *Accept selected* / *Reject selected* (or Y / X). |
 | **Images** | The images for the active point: state (measured, predicted, epipolar line, pending), **Markers** (number of points measured in the image, control and check) and **Resid px**. Select images (click, Ctrl+click, Shift+click) and press Del, or use the *Remove … from project* button, to take them out of the project: the files stay on disk, but their measurements, matches and series master are dropped (asks first, and it cannot be undone). Click a column heading to sort by it (again to reverse); N / P and Ctrl+click follow this order. *Project type* (auto / series / block). |
 | **Export** | Export formats, CRS, and the path of the project file. |
 | **Help** | *Guide and keys*: the same keys as section 6, in the app. |
@@ -189,7 +189,7 @@ project still opens with a warning; re-point it with the import buttons.
 | F / 1 | fit the image / zoom 1:1 |
 | C | centre on the active point |
 | **R** | find the active point in the current image by template matching |
-| **Y / X** | accept / reject the pending match of the active point in this image, then show the next image waiting for review (the checkbox in the *Review* panel, on by default) |
+| **Y / X** | accept / reject the pending match of the active point in this image, then show the next image waiting for review (the checkbox in the *Review* panel, on by default). With several entries selected in the Review list, they all |
 | **]** / **[** | go to the next / previous image with a pending match of the active point, without deciding |
 
 A measured marker is moved only after being **picked**: click on it (or press M), then

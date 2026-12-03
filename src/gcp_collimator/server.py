@@ -676,16 +676,23 @@ def create_app(session: Session) -> Flask:
 
     @app.post("/api/match/review")
     def review_match() -> Response:
-        """Accept, reject or reset a match: `{"label", "image", "status"}`."""
+        """Accept, reject or reset matches of a point.
+
+        Body: `label`, `status`, and `image` (one name) or `images` (several).
+        """
         body = request.get_json(force=True)
+        names = [str(n) for n in body.get("images") or [body["image"]]]
         with session.lock:
             label = str(body["label"])
             if label not in session.project.points:
                 abort(404)
-            set_match_status(
-                session.project.points[label], str(body["image"]), str(body["status"])
-            )
-            logger.info("review: %s in %s %s", label, body["image"], body["status"])
+            point = session.project.points[label]
+            if any(n not in point.matches for n in names):
+                abort(404, "no match of this point in some of the images")
+            for name in names:
+                set_match_status(point, name, str(body["status"]))
+            what = names[0] if len(names) == 1 else f"{len(names)} images"
+            logger.info("review: %s in %s %s", label, what, body["status"])
             session.save()
             return jsonify(session.point_detail(label))
 
