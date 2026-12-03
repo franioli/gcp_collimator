@@ -9,6 +9,8 @@ prediction, and shows the reprojection residual of every measurement.
 Dependencies: Flask, NumPy, Pillow (+ pycolmap for oriented mode). The front
 end is plain HTML/JS, with no build step and no third-party scripts.
 
+**Guides**: [usage](docs/usage.md) (GUI, command line) and [template matching](docs/matching_guide.md) (block and series projects).
+
 **Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually.
 
 ## Online demo
@@ -328,6 +330,10 @@ at several epochs. In the app, the *Series* panel lists them:
 
 1. **Images…**: choose the folder that contains the camera folders (e.g.
    `belvedere/`, so the names are `p2/images/…`). A series needs at least two images.
+   The *Series* panel is shown only for **series projects**: in *Images* the
+   *project type* is *auto* (a project with series folders is a series project),
+   *series project* or *block project*. The choice is saved in the project file
+   (`series_mode`). Block projects, e.g. oriented image blocks, keep the panel hidden.
 2. **Set the master**: open the epoch where the points are measured in the active
    window and press *Master = this image*. The master is saved in the project.
 3. **Find the points**: select the points and press *Match series…* (all the images
