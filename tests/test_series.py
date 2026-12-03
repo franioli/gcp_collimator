@@ -326,7 +326,7 @@ def test_series_matching_logs_progress_and_details(scene, caplog):
     info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
     debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
     assert any(m.startswith("matching, series mode: 2 point(s)") for m in info)
-    assert any("series camA: 2 image(s) to search" in m for m in info)
+    assert any("series camA: 3 image(s), 3 selected" in m for m in info)
     assert any(m.startswith("done in") for m in info)
     assert any("4 matches: 4 accepted" in m for m in info)
     assert any("drift camA/epoch0.png -> camA/epoch1.png" in m for m in debug)

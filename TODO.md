@@ -45,5 +45,5 @@
     - collapsible side panel section dedicated to viewer settings.
   - keep shortcuts (N/P, PgUp/PgDn, F, 1, C) as primary fast path; toolbar/settings should complement, not replace, keyboard flow.
   - ensure toolbar remains compact and stable when future image-processing commands are added.
-  - planned: add collapsible / minimizable viewer panes (per-window collapse with quick restore).
-  - planned: support custom window count (including >4) with dynamic grid and keyboard-friendly numeric input.
+  - deferred (future): add collapsible / minimizable viewer panes (per-window collapse with quick restore).
+  - deferred (future): support custom window count (including >4) with dynamic grid and keyboard-friendly numeric input.

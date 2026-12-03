@@ -521,7 +521,7 @@ def _match_series(
     for key, members in group_series(names).items():
         targets = [m for m in members if m in wanted_set]
         logger.info(
-            "series %s: %d image(s) to search (%d in the series)",
+            "series %s: %d image(s), %d selected",
             key,
             len(targets),
             len(members),
