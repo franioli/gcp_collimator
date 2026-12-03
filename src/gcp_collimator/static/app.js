@@ -13,6 +13,7 @@ const S = {
   images: [], byName: {}, points: [], summary: { control: {}, check: {} }, oriented: false,
   label: null, detail: null, sources: {},
   sel: new Set(), anchor: null, // points selected in the table (several at once) / start of a Shift range
+  imgSel: new Set(), imgAnchor: null, // images selected in the Images table: they fill the windows in order
 };
 
 // ---------------------------------------------------------------- server API
@@ -375,7 +376,7 @@ async function fillPanes() {
   }
 }
 
-function setLayout(n) {
+function setLayout(n, fill = true) {
   W.layout = Math.min(Math.max(n, 1), MAX_PANES);
   localStorage.setItem("layout", W.layout);
   $("panes").dataset.layout = W.layout;
@@ -386,7 +387,7 @@ function setLayout(n) {
   if (W.active >= W.layout) W.active = 0;
   if (W.pick && W.pick.pane.index >= W.layout) clearPick(true);
   setActive(W.active);
-  fillPanes().catch((e) => msg(e.message));
+  if (fill) fillPanes().catch((e) => msg(e.message));
 }
 
 for (let i = 0; i < MAX_PANES; i++) PANES.push(new Pane(i));
@@ -620,7 +621,7 @@ function renderImages() {
   for (const name of navList()) {
     const st = statusOf(name);
     const tr = document.createElement("tr");
-    tr.className = name === activePane().name ? "active" : shown.has(name) ? "shown" : "";
+    tr.className = (name === activePane().name ? "active" : shown.has(name) ? "shown" : "") + (S.imgSel.has(name) ? " sel" : "");
     let state = "", cls = "";
     if (st.measured) {
       state = "✔ measured"; cls = "measured";
@@ -635,7 +636,7 @@ function renderImages() {
     cell(tr, state, cls);
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(st.residual_px, 2), "num " + (bad ? "bad" : ""));
-    tr.onclick = () => openImage(name);
+    tr.onclick = (e) => clickImage(e, name).catch((err) => msg(err.message));
     body.append(tr);
   }
 }
@@ -653,8 +654,9 @@ function targetIn(name) {
   return null;
 }
 
-async function openImage(name, keepZoom = true, pane = activePane()) {
+async function openImage(name, keepZoom = true, pane = activePane(), fromSelection = false) {
   if (!name) return;
+  if (!fromSelection) S.imgSel = new Set(); // N / P, the ‹ › buttons...: the selection no longer describes the windows
   const token = ++pane.token;
   if (W.pick && W.pick.pane === pane) clearPick(true);
   const prev = pane.name ? S.byName[pane.name] : null;
@@ -684,6 +686,41 @@ async function openImage(name, keepZoom = true, pane = activePane()) {
   renderImages();
   const list = navList(), i = list.indexOf(name);
   if (i >= 0 && list.length > 1) loadImage(list[(i + 1) % list.length]); // preload next
+}
+
+// Click in the Images table: a plain click opens the image in the active
+// window; Ctrl/Cmd+click adds or removes an image, Shift+click selects the range
+// from the last click. Two or more selected images fill the windows in table
+// order (the layout grows to fit, up to 4). The image shown in the active window
+// counts as selected when a Ctrl/Shift selection starts.
+async function clickImage(e, name) {
+  const order = navList();
+  const multi = e.shiftKey || e.ctrlKey || e.metaKey;
+  if (!multi) { S.imgAnchor = name; await openImage(name); return; }
+  const current = activePane().name;
+  if (!S.imgSel.size && current) S.imgSel.add(current);
+  if (e.shiftKey) {
+    if (!S.imgAnchor || !order.includes(S.imgAnchor)) S.imgAnchor = current && order.includes(current) ? current : name;
+    const a = order.indexOf(S.imgAnchor), b = order.indexOf(name);
+    S.imgSel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+  } else {
+    if (S.imgSel.has(name)) S.imgSel.delete(name); else S.imgSel.add(name);
+    S.imgAnchor = name;
+  }
+  await showSelectedImages();
+}
+
+async function showSelectedImages() {
+  const names = navList().filter((n) => S.imgSel.has(n)); // table order
+  if (!names.length) { renderImages(); return; }
+  if (names.length > W.layout) setLayout(Math.min(names.length, MAX_PANES), false);
+  const shownNames = names.slice(0, W.layout);
+  for (let i = 0; i < shownNames.length; i++) {
+    if (PANES[i].name !== shownNames[i]) await openImage(shownNames[i], false, PANES[i], true); // fit: a clean overview
+  }
+  if (names.length > W.layout) msg(`${names.length} images selected, ${W.layout} windows: the first ${W.layout} are shown`);
+  else msg(`${names.length} image${names.length > 1 ? "s" : ""} shown in the windows, in table order`);
+  renderImages();
 }
 
 async function selectPoint(label, keepSelection = false) {
@@ -1176,6 +1213,7 @@ function resetView() {
   S.label = null;
   S.detail = null;
   W.pick = null;
+  S.imgSel = new Set(); S.imgAnchor = null;
   for (const pane of PANES) { pane.name = null; pane.img = null; }
 }
 

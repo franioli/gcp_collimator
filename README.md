@@ -9,6 +9,9 @@ prediction, and shows the reprojection residual of every measurement.
 Dependencies: Flask, NumPy, Pillow (+ pycolmap for oriented mode). The front
 end is plain HTML/JS, with no build step and no third-party scripts.
 
+**Development**: this app was developed with strong support from Claude (Anthropic).
+It is tested manually.
+
 ## Install
 
 Requires Python >= 3.10. The `colmap` extra adds `pycolmap`, needed only for
@@ -137,6 +140,23 @@ file.
 The folder browser lists directory names of the server machine: keep the
 default `--host 127.0.0.1` unless the network is trusted.
 
+## Releasing a new version
+
+Maintainers only. The version lives in `pyproject.toml` (`uv version`). Publishing
+a GitHub release runs `.github/workflows/publish.yml`, which checks the tag against
+the version, tests, builds and uploads to PyPI (Trusted Publishing: publisher
+`franioli/gcp_collimator`, workflow `publish.yml`, environment `pypi`):
+
+```bash
+uv run pytest
+uv version --bump patch            # or minor / major
+git commit -am "Release $(uv version --short)" && git push
+gh release create "v$(uv version --short)" --generate-notes
+```
+
+PyPI never accepts the same version twice. Manual upload, if needed:
+`rm -rf dist && uv build && UV_PUBLISH_TOKEN=<project token> uv publish`.
+
 ## Tables
 
 - **Points**: label, number of images with a measurement, **Reproj px** (mean
@@ -181,6 +201,13 @@ default `--host 127.0.0.1` unless the network is trusted.
   not computed; *off*.
   New windows start
   with the images where the active point is measured.
+- **Several images at once**: in the *Images* table, a plain click opens the
+  image in the active window; **Ctrl+click** adds or removes an image and
+  **Shift+click** selects a range (the image of the active window counts as
+  selected when you start). The selected images fill the windows **in table
+  order** (first selected image in window 1, second in window 2, ...); the
+  number of windows grows to fit, up to 4. N / P, the *‹ ›* buttons or a plain
+  click end the selection.
 - **PageDown / PageUp** (or **N / P**) next / previous image in the active
   window for the active point, at the same zoom,
   centred on the measurement or the prediction. With "keep ground scale" the

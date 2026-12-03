@@ -32,7 +32,15 @@ camera p2 between 16/10 and 24/10).
 - Adds `opencv-python-headless` as an optional extra (`[refine]`).
 
 
-## 3.2 Display aids
+## 3.2 Small fixes (todo)
+
+- **Ctrl+A in the Images table**: today it only selects all points in the
+  Points table (`selectAllShown`). It should select all the images shown by the
+  list (respecting the "only images that may see the point" filter) and open
+  them in the windows, like Ctrl+click does, so the Images table behaves like the
+  Points table.
+
+## 3.3 Display aids
 
 - Brightness / contrast / gamma sliders (CSS filter on the canvas, no server
   work), histogram stretch per chip.
@@ -60,7 +68,7 @@ camera p2 between 16/10 and 24/10).
   refinement (3.1); it then also works where the sparse model has no tie points.
   Make "around the mouse" the default only once it does.
 
-## 3.3 More orientation sources
+## 3.4 More orientation sources
 
 Each is one class implementing the `Orientation` protocol:
 
@@ -71,14 +79,14 @@ Each is one class implementing the `Orientation` protocol:
   estimate it on the fly from the points measured in >= 2 images with world
   coordinates (Umeyama) once 3 are available.
 
-## 3.4 Large images and formats
+## 3.5 Large images and formats
 
 - TIFF / RAW support: server-side conversion to cached JPEG/PNG with Pillow
   (16-bit -> 8-bit stretch), keeping the original pixel grid.
 - Tiled pyramid (Deep Zoom-style tiles generated on first open) if full-image
   loading becomes slow (> ~50 MP or slow networks).
 
-## 3.5 Quality report and robustness
+## 3.6 Quality report and robustness
 
 - Per-point summary: number of images, residual RMS, max residual, intersection
   angle; flag points with angle < 10 deg.
@@ -88,7 +96,7 @@ Each is one class implementing the `Orientation` protocol:
 - Packaging: publish to PyPI, optional `pycolmap_ba[collimate]` extra pulling
   this package.
 
-## 3.6 Per-point accuracy
+## 3.7 Per-point accuracy
 
 Why: surveyed points rarely share one accuracy (GNSS fix vs total station,
 height vs plan). The bundle adjustment, the check statistics and the exports
@@ -113,13 +121,13 @@ every consumer uses its own default.
   it global; ASP has it per observation).
 - Test: JSON round trip; files without it load as `None`.
 
-## 3.7 More formats of other software
+## 3.8 More formats of other software
 
 Round 1 (Metashape) is done. Round 2, in `PLAN_FORMATS.md`: OpenDroneMap
 `gcp_list.txt`, Ames Stereo Pipeline `.gcp`, MicMac v2 (MMVII). Not started.
 Each decides what to do with check points when implemented (same file).
 
-## 3.8 Re-run the bundle adjustment with control points (real check statistics)
+## 3.9 Re-run the bundle adjustment with control points (real check statistics)
 
 Why: the control / check summary table of the app only groups the same
 numbers. The check points are triangulated against a reconstruction that was
