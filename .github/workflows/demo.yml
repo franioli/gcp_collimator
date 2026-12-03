@@ -1,0 +1,40 @@
+# Build the static demo of the collimator and publish it to GitHub Pages.
+# One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
+name: Demo (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/gcp_collimator/static/**", "demo/**", ".github/workflows/demo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build the demo
+        run: uv run --with pillow python demo/build_site.py demo/_site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: demo/_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

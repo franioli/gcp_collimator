@@ -25,5 +25,12 @@ htmlcov/
 
 # Local sessions of the app (collimation projects and their backups)
 collimation.json
+!demo/collimation.json
 *.json.bak
 *.json.tmp
+
+# Demo dataset preparation (source data and tools, not part of the repository)
+demo/dataset/
+
+# Built static demo site (output of demo/build_site.py, built by the workflow)
+demo/_site/

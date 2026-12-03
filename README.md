@@ -140,22 +140,26 @@ file.
 The folder browser lists directory names of the server machine: keep the
 default `--host 127.0.0.1` unless the network is trusted.
 
-## Releasing a new version
+## Online demo
 
-Maintainers only. The version lives in `pyproject.toml` (`uv version`). Publishing
-a GitHub release runs `.github/workflows/publish.yml`, which checks the tag against
-the version, tests, builds and uploads to PyPI (Trusted Publishing: publisher
-`franioli/gcp_collimator`, workflow `publish.yml`, environment `pypi`):
+`demo/build_site.py` builds the static demo of the same front end (for GitHub
+Pages, see `.github/workflows/demo.yml`) from the files in `demo/`. In the demo:
+
+- the page says **DEMO** at the top and in the tab title;
+- everything runs in the browser: nothing is sent to a server, nothing is saved,
+  and reloading the page resets everything (preferences are not stored either);
+- the open / export buttons are disabled, and CSV files can be imported from
+  *Markers…* for the current tab only;
+- the images are a downscaled subset with metadata removed (see `demo/README.md`
+  for the source, the license and the warnings).
 
 ```bash
-uv run pytest
-uv version --bump patch            # or minor / major
-git commit -am "Release $(uv version --short)" && git push
-gh release create "v$(uv version --short)" --generate-notes
+uv run --with pillow python demo/build_site.py _site
 ```
 
-PyPI never accepts the same version twice. Manual upload, if needed:
-`rm -rf dist && uv build && UV_PUBLISH_TOKEN=<project token> uv publish`.
+The demo uses the poses of the `sparse_georef` reconstruction, stored in
+`demo/reconstruction.json`, so predictions and world errors are shown. The epipolar curves and
+the depth guesses for single measurements are not part of the demo.
 
 ## Tables
 
@@ -337,3 +341,20 @@ statuses = gc.predict(project, "D63")  # per-image prediction and residual
   rotation tag are flagged, since browsers rotate them and COLMAP does not.
 - Single user, local server: no authentication, keep it on localhost or a
   trusted network.
+
+## Releasing a new version
+
+Maintainers only. The version lives in `pyproject.toml` (`uv version`). Publishing
+a GitHub release runs `.github/workflows/publish.yml`, which checks the tag against
+the version, tests, builds and uploads to PyPI (Trusted Publishing: publisher
+`franioli/gcp_collimator`, workflow `publish.yml`, environment `pypi`):
+
+```bash
+uv run pytest
+uv version --bump patch            # or minor / major
+git commit -am "Release $(uv version --short)" && git push
+gh release create "v$(uv version --short)" --generate-notes
+```
+
+PyPI never accepts the same version twice. Manual upload, if needed:
+`rm -rf dist && uv build && UV_PUBLISH_TOKEN=<project token> uv publish`.
