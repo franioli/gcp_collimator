@@ -40,6 +40,7 @@ import html
 import itertools
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -49,11 +50,9 @@ from gcp_collimator.matching import MatchParams, match_point
 from gcp_collimator.matching.core import _crop, extract_template
 from gcp_collimator.matching.methods import zncc_surface
 
-PLOTTED = ["parabola", "ecc-translation", "ecc-affine"]  # categorical slots 1-3
-LIGHT = {"parabola": "#257de0", "ecc-translation": "#f47230", "ecc-affine": "#00b894"}
-MARKER_RGB = {
-    k: tuple(int(v[i : i + 2], 16) for i in (1, 3, 5)) for k, v in LIGHT.items()
-}
+PLOTTED: list[str] = []  # methods drawn in the figures (<= 4), set from --methods
+SLOT_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # categorical slots 1-4
+SLOT_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05"]
 SEQUENTIAL = [
     "#cce3fd",
     "#9dc8f7",
@@ -78,17 +77,113 @@ Row = dict[str, object]
 Case = dict[str, str]
 
 
-def make_methods(half: int, radius: int) -> dict[str, MatchParams]:
-    """The methods compared."""
-    common = {"half_template": half, "search_radius": radius}
-    return {
-        "none": MatchParams(subpixel="none", **common),
-        "parabola": MatchParams(subpixel="parabola", **common),
-        "ecc-translation": MatchParams(
-            subpixel="ecc", ecc_motion="translation", **common
-        ),
-        "ecc-affine": MatchParams(subpixel="ecc", ecc_motion="affine", **common),
-    }
+SIMILARITIES = ("zncc", "oc", "auto")
+PREPROCESSING = ("none", "wallis", "clahe")
+SUBPIXELS = ("none", "parabola", "ecc_translation", "ecc_affine")
+SECOND_STAGES = {  # second stage (`refine`) parameters by name
+    "wallis3": {"preprocess": "wallis", "search_radius": 3},
+    "zncc3": {"search_radius": 3},
+}
+PRESETS = {  # alias -> spec "similarity/preprocessing/sub-pixel[/second stage]"
+    "none": "zncc/none/none",
+    "parabola": "zncc/none/parabola",
+    "ecc_translation": "zncc/none/ecc_translation",
+    "ecc_affine": "zncc/none/ecc_affine",
+    "oc": "oc/none/parabola",
+    "wallis": "zncc/wallis/parabola",
+    "clahe": "zncc/clahe/parabola",
+    "oc-wallis": "oc/none/parabola/wallis3",
+    "auto": "auto/none/parabola",
+    "robust": "auto/none/parabola/wallis3",
+}
+LABELS = {
+    "zncc": "ZNCC",
+    "oc": "orientation correlation",
+    "auto": "auto (ZNCC / OC)",
+    "none": "none",
+    "wallis": "Wallis",
+    "clahe": "CLAHE",
+    "parabola": "parabola",
+    "ecc_translation": "ECC translation",
+    "ecc_affine": "ECC affine",
+    "wallis3": "ZNCC on Wallis chips, +-3 px",
+    "zncc3": "ZNCC, +-3 px",
+}
+
+
+@dataclass(frozen=True)
+class Method:
+    """One compared method: its name, the choices it makes and the parameters."""
+
+    name: str
+    similarity: str
+    preprocess: str
+    subpixel: str
+    second_stage: str  # "-" or a key of `SECOND_STAGES`
+    params: MatchParams
+
+    @property
+    def spec(self) -> str:
+        """`similarity/preprocessing/sub-pixel[/second stage]`."""
+        parts = [self.similarity, self.preprocess, self.subpixel]
+        return "/".join(
+            parts + ([self.second_stage] if self.second_stage != "-" else [])
+        )
+
+    @property
+    def final_step(self) -> str:
+        """What gives the final position: the second stage if any, else the sub-pixel step."""
+        return self.second_stage if self.second_stage != "-" else self.subpixel
+
+
+def parse_method(name: str, half: int, radius: int) -> Method:
+    """A `Method` from a preset alias or a spec `similarity/preprocessing/sub-pixel[/second]`."""
+    parts = PRESETS.get(name, name).split("/")
+    if len(parts) not in (3, 4):
+        raise SystemExit(
+            f"bad method {name!r}: use a preset {list(PRESETS)} or a spec like zncc/wallis/parabola[/wallis3]"
+        )
+    similarity, preprocess, subpixel = parts[:3]
+    stage = parts[3] if len(parts) == 4 else "-"
+    if stage != "-" and stage not in SECOND_STAGES:
+        raise SystemExit(
+            f"unknown second stage {stage!r}; choose from {list(SECOND_STAGES)}"
+        )
+    second = (
+        MatchParams(half_template=half, **SECOND_STAGES[stage])
+        if stage != "-"
+        else None
+    )
+    try:
+        params = MatchParams(
+            half_template=half,
+            search_radius=radius,
+            similarity=similarity,
+            preprocess=preprocess,
+            subpixel=subpixel,
+            refine=second,
+        )
+    except ValueError as err:
+        raise SystemExit(f"bad method {name!r}: {err}") from err
+    return Method(name, similarity, preprocess, subpixel, stage, params)
+
+
+def grid_specs() -> list[str]:
+    """Full grid: similarity x preprocessing x final step, plus the integer-peak baseline."""
+    finals = ("parabola", "ecc_translation", "parabola/wallis3")
+    grid = [f"{s}/{p}/{f}" for s in SIMILARITIES for p in PREPROCESSING for f in finals]
+    return ["zncc/none/none", *grid]
+
+
+def css(method: str) -> str:
+    """CSS class (colour slot) of a plotted method."""
+    return f"c{PLOTTED.index(method)}"
+
+
+def marker_rgb(method: str) -> tuple[int, ...]:
+    """RGB colour of a plotted method, for the example images."""
+    h = SLOT_LIGHT[PLOTTED.index(method)]
+    return tuple(int(h[i : i + 2], 16) for i in (1, 3, 5))
 
 
 def num(row: dict[str, str], key: str) -> float:
@@ -219,20 +314,24 @@ def stats(rows: list[Row]) -> dict[str, float]:
     return out
 
 
-def summarise(rows: list[Row], cases: list[Case], methods: list[str]) -> list[Row]:
-    """Per case and method statistics."""
+def summarise(
+    rows: list[Row], cases: list[Case], methods: dict[str, Method]
+) -> list[Row]:
+    """Per case and method statistics, with the choices of each method."""
     out: list[Row] = []
     for case in cases:
-        for method in methods:
-            sel = [
-                r for r in rows if r["case"] == case["name"] and r["method"] == method
-            ]
+        for name, m in methods.items():
+            sel = [r for r in rows if r["case"] == case["name"] and r["method"] == name]
             if sel:
                 head: Row = {
                     "case": case["name"],
                     "scene": case["scene"],
                     "condition": case["condition"],
-                    "method": method,
+                    "method": name,
+                    "similarity": m.similarity,
+                    "preprocess": m.preprocess,
+                    "subpixel": m.subpixel,
+                    "second_stage": m.second_stage,
                 }
                 out.append({**head, **stats(sel)})
     return out
@@ -363,7 +462,7 @@ def example_image(
     d = ImageDraw.Draw(tgt_panel)
     for name, uv in estimates.items():
         px, py = (uv[0] - x0) * z, (uv[1] - y0) * z
-        d.ellipse([px - 5, py - 5, px + 5, py + 5], outline=MARKER_RGB[name], width=3)
+        d.ellipse([px - 5, py - 5, px + 5, py + 5], outline=marker_rgb(name), width=3)
     _cross(d, ((truth[0] - x0) * z, (truth[1] - y0) * z), 7)
 
     surf_panel = Image.new("RGB", (size, size), (255, 255, 255))
@@ -431,7 +530,7 @@ def ecdf_svg(
             )
         pts.append(f"{sx(ECDF_MAX):.1f},{sy(len(e) / total):.1f}")
         parts.append(
-            f'<polyline class="line s-{method}" points="{" ".join(pts)}"><title>{method}: {len(e)} of {total} matched</title></polyline>'
+            f'<polyline class="line {css(method)}" points="{" ".join(pts)}"><title>{method}: {len(e)} of {total} matched</title></polyline>'
         )
     parts.append("</svg>")
     return "".join(parts)
@@ -475,7 +574,7 @@ def scatter_svg(
         out = abs(ex) > lim or abs(ey) > lim
         outside += out
         parts.append(
-            f'<circle class="dot s-{method}{" out" if out else ""}" cx="{px(ex):.1f}" cy="{py(ey):.1f}" r="3"><title>{html.escape(tip)}</title></circle>'
+            f'<circle class="dot {css(method)}{" out" if out else ""}" cx="{px(ex):.1f}" cy="{py(ey):.1f}" r="3"><title>{html.escape(tip)}</title></circle>'
         )
     if points:
         mx = float(np.mean([p[0] for p in points]))
@@ -558,10 +657,10 @@ def offset_svg(
         ]
         if len(pts) > 1:
             path = " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in pts)
-            parts.append(f'<polyline class="line s-{method}" points="{path}"/>')
+            parts.append(f'<polyline class="line {css(method)}" points="{path}"/>')
         for x, y, r, c in pts:
             parts.append(
-                f'<circle class="dot s-{method}" cx="{x:.1f}" cy="{y:.1f}" r="3"><title>{method}: {r:.0f} % of {c} pairs</title></circle>'
+                f'<circle class="dot {css(method)}" cx="{x:.1f}" cy="{y:.1f}" r="3"><title>{method}: {r:.0f} % of {c} pairs</title></circle>'
             )
     parts.append("</svg>")
     return "".join(parts)
@@ -641,14 +740,14 @@ def boxplot_svg(
             )
             parts.append(
                 f"<g><title>{html.escape(title)}</title>"
-                f'<line class="whisk s-{method}" x1="{cx:.1f}" x2="{cx:.1f}" y1="{sy(b["hi"]):.1f}" y2="{yq3:.1f}"/>'  # type: ignore[arg-type]
-                f'<line class="whisk s-{method}" x1="{cx:.1f}" x2="{cx:.1f}" y1="{yq1:.1f}" y2="{sy(b["lo"]):.1f}"/>'  # type: ignore[arg-type]
-                f'<rect class="boxr s-{method}" x="{cx - bx / 2:.1f}" y="{min(yq3, yq1):.1f}" width="{bx:.1f}" height="{max(abs(yq1 - yq3), 1):.1f}"/>'
+                f'<line class="whisk {css(method)}" x1="{cx:.1f}" x2="{cx:.1f}" y1="{sy(b["hi"]):.1f}" y2="{yq3:.1f}"/>'  # type: ignore[arg-type]
+                f'<line class="whisk {css(method)}" x1="{cx:.1f}" x2="{cx:.1f}" y1="{yq1:.1f}" y2="{sy(b["lo"]):.1f}"/>'  # type: ignore[arg-type]
+                f'<rect class="boxr {css(method)}" x="{cx - bx / 2:.1f}" y="{min(yq3, yq1):.1f}" width="{bx:.1f}" height="{max(abs(yq1 - yq3), 1):.1f}"/>'
                 f'<line class="med" x1="{cx - bx / 2:.1f}" x2="{cx + bx / 2:.1f}" y1="{ym:.1f}" y2="{ym:.1f}"/></g>'
             )
             for fl in np.unique(np.round(b["fliers"], 2)):  # type: ignore[call-overload]
                 parts.append(
-                    f'<circle class="fl s-{method}" cx="{cx:.1f}" cy="{sy(float(fl)):.1f}" r="1.6"/>'
+                    f'<circle class="fl {css(method)}" cx="{cx:.1f}" cy="{sy(float(fl)):.1f}" r="1.6"/>'
                 )
     parts.append("</svg>")
     return "".join(parts)
@@ -677,11 +776,11 @@ def error_groups(
 # ----------------------------------------------------------------------- HTML
 CSS = """
 :root { color-scheme: light dark; --surface:#fff; --page:#f9f9f9; --ink:#191919; --ink2:#666; --grid:#e7e7e7;
-  --s-parabola:#257de0; --s-ecc-translation:#f47230; --s-ecc-affine:#00b894; }
+  --c0:#257de0; --c1:#f47230; --c2:#00b894; --c3:#f2a600; }
 @media (prefers-color-scheme: dark) { :root { --surface:#191919; --page:#0b0b0b; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030;
-  --s-parabola:#338ced; --s-ecc-translation:#e76624; --s-ecc-affine:#00a888; } }
+  --c0:#338ced; --c1:#e76624; --c2:#00a888; --c3:#d28e05; } }
 body { margin:0; padding:24px 32px 64px; background:var(--page); color:var(--ink); font:14px/1.5 system-ui,sans-serif; }
-main { max-width:1180px; margin:auto; }
+main { max-width:1380px; margin:auto; }
 h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:17px; margin:36px 0 8px; } h3 { font-size:14px; margin:18px 0 6px; }
 p, li { max-width:80ch; } .sub, .note, figcaption, .tick { color:var(--ink2); }
 .card { background:var(--surface); border-radius:8px; padding:14px 16px; overflow-x:auto; }
@@ -689,23 +788,30 @@ table { border-collapse:collapse; font-variant-numeric:tabular-nums; } th, td { 
 th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
 thead th { border-bottom:1px solid var(--grid); font-weight:600; } tbody tr.first td { border-top:1px solid var(--grid); }
 table.heat th, table.heat td { padding:4px 8px; text-align:center; } table.heat th:first-child, table.heat td:first-child { text-align:left; }
-table.heat td { min-width:58px; }
+table.heat td { min-width:46px; } table.heat td:first-child { white-space:nowrap; } th.lab { text-align:left !important; } td.name { text-align:left !important; white-space:nowrap; }
 .legend { display:flex; gap:18px; margin:6px 0 12px; } .legend i { display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; border-radius:2px; }
 .grid-charts { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:12px; }
 .chart h3 { margin:0 0 2px; } .note { display:block; font-size:11px; margin-top:2px; } svg { width:100%; height:auto; display:block; }
 .grid { stroke:var(--grid); stroke-width:1; } .axis { stroke:var(--ink2); stroke-width:1; } .tick { font-size:10px; fill:var(--ink2); }
 .line { fill:none; stroke-width:2; stroke-linejoin:round; } .mean { stroke:var(--ink); stroke-width:2; fill:none; }
 .dot { fill-opacity:.8; stroke:var(--surface); stroke-width:1.5; } .dot.out { fill-opacity:0; stroke-width:2; }
-.s-parabola { stroke:var(--s-parabola); fill:var(--s-parabola); } .s-ecc-translation { stroke:var(--s-ecc-translation); fill:var(--s-ecc-translation); }
-.s-ecc-affine { stroke:var(--s-ecc-affine); fill:var(--s-ecc-affine); } .line.s-parabola, .line.s-ecc-translation, .line.s-ecc-affine { fill:none; }
-.dot.out.s-parabola, .dot.out.s-ecc-translation, .dot.out.s-ecc-affine { fill-opacity:0; }
+.c0 { stroke:var(--c0); fill:var(--c0); } .c1 { stroke:var(--c1); fill:var(--c1); }
+.c2 { stroke:var(--c2); fill:var(--c2); } .c3 { stroke:var(--c3); fill:var(--c3); }
+.dot.out { fill-opacity:0; }
 .row { display:grid; grid-template-columns:repeat(3,minmax(0,250px)); gap:12px; } .row h3 { grid-column:1/-1; margin:14px 0 0; }
 figure { margin:0 0 14px; } figure img { max-width:100%; border-radius:4px; image-rendering:pixelated; }
 figcaption { font-size:12px; margin-top:4px; max-width:110ch; } code { background:var(--surface); padding:1px 5px; border-radius:4px; }
 details { margin-top:10px; } summary { cursor:pointer; }
+nav { position:sticky; top:0; z-index:5; background:var(--page); padding:8px 0; border-bottom:1px solid var(--grid); display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; }
+nav a { color:var(--ink2); text-decoration:none; } nav a:hover { color:var(--ink); text-decoration:underline; }
+h2 { scroll-margin-top:48px; } .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:baseline; }
+td.param { color:var(--ink2); font-size:12px; text-align:left; white-space:nowrap; } table.heat td.param { text-align:left; }
+td.best { font-weight:700; box-shadow:inset 0 0 0 2px var(--ink); }
+td.mono, .mono { font-family:ui-monospace,monospace; font-size:12px; }
+.guide li { margin-bottom:3px; } .callout { background:var(--surface); border-left:4px solid var(--c0); padding:8px 14px; border-radius:4px; max-width:100ch; }
 .boxr { fill-opacity:.35; stroke-width:1.5; } .whisk { fill:none; stroke-width:1.5; }
 .med { stroke:var(--ink); stroke-width:2; } .fl { fill-opacity:.45; stroke:none; }
-.line.s-parabola, .line.s-ecc-translation, .line.s-ecc-affine, .whisk.s-parabola, .whisk.s-ecc-translation, .whisk.s-ecc-affine { fill:none; }
+.line, .whisk { fill:none; }
 """
 
 
@@ -799,13 +905,302 @@ def describe(meta: dict[str, object]) -> str:
     return out
 
 
+def shade(v: float, kind: str) -> tuple[str, str]:
+    """Cell style and text of a value: `pct` (0-100 %) or `px` (log scale 0.02-2 px)."""
+    if np.isnan(v):
+        return "", "-"
+    if kind == "pct":
+        t, text = v / 100, (f"{v:.1f}" if v < 10 else f"{v:.0f}")
+    else:
+        t = float(np.log10(max(v, 1e-9) / 0.02) / 2)
+        text = f"{v:.3f}" if v < 1 else (f"{v:.2f}" if v < 10 else f"{v:.0f}")
+    colour, light = ramp(float(t))
+    return f"background:{colour};color:{'#fff' if light else '#191919'}", text
+
+
+def render_matrix(
+    label_head: list[str],
+    labels: list[list[str]],
+    values: list[list[float]],
+    columns: list[str],
+    kind: str,
+    groups: list[int] | None = None,
+) -> str:
+    """Shaded table of label cells and values; the best of each column is outlined.
+
+    The best is the lowest value, within its group.
+    """
+    groups = groups if groups is not None else [0] * len(values)
+    best: dict[tuple[int, int], float] = {}
+    worst: dict[tuple[int, int], float] = {}
+    for g, vals in zip(groups, values, strict=True):
+        for j, v in enumerate(vals):
+            if not np.isnan(v):
+                best[(g, j)] = min(best.get((g, j), np.inf), v)
+                worst[(g, j)] = max(worst.get((g, j), -np.inf), v)
+    head = "".join(f'<th class="lab">{h}</th>' for h in label_head) + "".join(
+        f"<th>{h}</th>" for h in columns
+    )
+    body, prev = [], None
+    for lab, g, vals in zip(labels, groups, values, strict=True):
+        cells = "".join(
+            f"<td{'' if i == 0 else ' class=param'}>{c}</td>" for i, c in enumerate(lab)
+        )
+        shared = sum(1 for gg in groups if gg == g) > 1
+        for j, v in enumerate(vals):
+            style, text = shade(v, kind)
+            is_best = (
+                shared
+                and (g, j) in best
+                and abs(v - best[(g, j)]) < 1e-12
+                and worst[(g, j)] - best[(g, j)] > 1e-9
+            )
+            cells += (
+                f'<td{" class=best" if is_best else ""} style="{style}">{text}</td>'
+            )
+        sep = ' class="first"' if prev is not None and g != prev else ""
+        prev = g
+        body.append(f"<tr{sep}>{cells}</tr>")
+    return (
+        f'<div class="card"><table class="heat"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+def mean_of(values: list[float], kind: str) -> float:
+    """Mean over the conditions: arithmetic for percentages, geometric for errors in px.
+
+    The geometric mean keeps the 20 px errors of the hardest conditions from
+    hiding the differences among the others.
+    """
+    v = np.array(values, dtype=float)
+    if kind == "pct":
+        return float(np.nanmean(v))
+    return float(np.exp(np.nanmean(np.log(np.maximum(v, 1e-6)))))
+
+
+def swatch(name: str) -> str:
+    """Colour square of a plotted method (nothing for the others)."""
+    return (
+        f'<i class="sw" style="background:var(--{css(name)})"></i>'
+        if name in PLOTTED
+        else ""
+    )
+
+
+SHORT = {
+    "zncc": "ZNCC",
+    "oc": "OC",
+    "auto": "auto",
+    "none": "-",
+    "wallis": "Wallis",
+    "clahe": "CLAHE",
+    "parabola": "parabola",
+    "ecc_translation": "ECC transl.",
+    "ecc_affine": "ECC affine",
+    "wallis3": "Wallis +-3 px",
+    "zncc3": "ZNCC +-3 px",
+}
+
+
+def short_final(m: Method) -> str:
+    """Compact final step for the matrices."""
+    if m.second_stage != "-":
+        return "2nd: " + SHORT[m.second_stage]
+    return SHORT[m.subpixel] if m.subpixel != "none" else "integer peak"
+
+
+def final_label(m: Method) -> str:
+    """Readable final step of a method."""
+    if m.second_stage != "-":
+        return f"2nd stage: {LABELS[m.second_stage]}"
+    return LABELS[m.subpixel] if m.subpixel != "none" else "integer peak"
+
+
+def pooled_stats(
+    rows: list[Row], methods: dict[str, Method], conditions: list[str]
+) -> dict[tuple[str, str], dict[str, float]]:
+    """Statistics per method and condition, all scenes pooled."""
+    out = {}
+    for name in methods:
+        for cond in conditions:
+            sel = [r for r in rows if r["method"] == name and r["condition"] == cond]
+            if sel:
+                out[(name, cond)] = stats(sel)
+    return out
+
+
+def overall(
+    pooled: dict[tuple[str, str], dict[str, float]], name: str, conditions: list[str]
+) -> dict[str, float]:
+    """Mean over the conditions (equal weight) of the main statistics of a method."""
+
+    def mean(key: str) -> float:
+        kind = "pct" if key.endswith("pct") or key in ("nmad", "ms") else "px"
+        return mean_of([pooled[(name, c)][key] for c in conditions], kind)
+
+    return {
+        "outlier_pct": mean("outlier_pct"),
+        "inaccurate_pct": mean("inaccurate_pct"),
+        "median": mean("median"),
+        "nmad": mean("nmad"),
+        "ms": mean("ms"),
+    }
+
+
+def methods_table(methods: list[Method], half: int, radius: int) -> str:
+    """The parameters of every compared method."""
+    head = "".join(
+        f"<th>{h}</th>"
+        for h in (
+            "method",
+            "first stage",
+            "preprocessing",
+            "sub-pixel",
+            "second stage",
+            "template",
+            "search radius",
+            "spec",
+        )
+    )
+    body = []
+    for m in methods:
+        second = LABELS[m.second_stage] if m.second_stage != "-" else "-"
+        sub = LABELS[m.subpixel] if m.subpixel != "none" else "integer peak"
+        body.append(
+            f"<tr><td>{swatch(m.name)}<b>{html.escape(m.name)}</b></td>"
+            f"<td class=param>{LABELS[m.similarity]}</td><td class=param>{LABELS[m.preprocess]}</td>"
+            f"<td class=param>{sub}</td><td class=param>{second}</td>"
+            f"<td class=param>{2 * half + 1} px</td><td class=param>+-{radius} px</td>"
+            f'<td class="param mono">{html.escape(m.spec)}</td></tr>'
+        )
+    return f'<div class="card"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+
+
+def leaderboard(
+    order: list[str], methods: dict[str, Method], over: dict[str, dict[str, float]]
+) -> str:
+    """Methods ranked by the mean outlier rate over the conditions."""
+    cols = (
+        "#",
+        "method",
+        "first stage",
+        "preprocessing",
+        "final step",
+        "outliers %",
+        "inaccurate %",
+        "median [px] (geo. mean)",
+        "inlier NMAD [px]",
+        "ms / match",
+    )
+    head = "".join(
+        f'<th class="lab">{h}</th>' if i < 5 else f"<th>{h}</th>"
+        for i, h in enumerate(cols)
+    )
+    body = []
+    for rank, name in enumerate(order, 1):
+        m, o = methods[name], over[name]
+        cells = ""
+        for key, kind in (
+            ("outlier_pct", "pct"),
+            ("inaccurate_pct", "pct"),
+            ("median", "px"),
+            ("nmad", "px"),
+        ):
+            style, text = shade(o[key], kind)
+            cells += f'<td style="{style}">{text}</td>'
+        body.append(
+            f'<tr><td>{rank}</td><td class="name">{swatch(name)}<b>{html.escape(name)}</b></td>'
+            f"<td class=param>{LABELS[m.similarity]}</td><td class=param>{LABELS[m.preprocess]}</td>"
+            f"<td class=param>{final_label(m)}</td>{cells}<td>{o['ms']:.2f}</td></tr>"
+        )
+    return f'<div class="card"><table class="heat"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+
+
+def factor_groups(methods: list[Method]) -> list[tuple[str, str, str, list[Method]]]:
+    """`(factor, value, label, methods)` for every value of every factor that varies."""
+
+    def name(v: str) -> str:
+        return "none" if v == "none" else SHORT[v]
+
+    factors = (
+        ("first stage", lambda m: m.similarity, name),
+        ("preprocessing", lambda m: m.preprocess, name),
+        (
+            "final step",
+            lambda m: m.final_step,
+            lambda v: ("2nd stage: " + SHORT[v]) if v in SECOND_STAGES else name(v),
+        ),
+    )
+    out = []
+    for title, key, label in factors:
+        values = list(dict.fromkeys(key(m) for m in methods))
+        if len(values) > 1:
+            out += [
+                (title, v, label(v), [m for m in methods if key(m) == v])
+                for v in values
+            ]
+    return out
+
+
+def factor_section(
+    methods: dict[str, Method],
+    pooled: dict[tuple[str, str], dict[str, float]],
+    conditions: list[str],
+) -> str:
+    """Mean outlier rate and median error by value of each choice (marginal means)."""
+    pool = [
+        m for m in methods.values() if m.final_step != "none"
+    ]  # integer-peak baseline apart
+    groups = factor_groups(pool)
+    if not groups:
+        return "<p class=sub>Only one value of every choice was compared, so there is nothing to separate.</p>"
+    combos = {(m.similarity, m.preprocess, m.final_step) for m in pool}
+    expected = (
+        len({m.similarity for m in pool})
+        * len({m.preprocess for m in pool})
+        * len({m.final_step for m in pool})
+    )
+    balanced = len(combos) == expected == len(pool)
+    note = (
+        "The selection is a full grid, so each row averages over the same mix of the other choices."
+        if balanced
+        else "<b>Caution:</b> the selection is not a full grid (use <code>--grid</code>), so the rows average over different mixes of the other choices and differences can come from those."
+    )
+    out = f"<p class=sub>Each row is the mean over the methods that use that value. {note}</p>"
+    factor_ids = {t: i for i, t in enumerate(dict.fromkeys(g[0] for g in groups))}
+    for metric, kind, title in (
+        ("outlier_pct", "pct", "Outliers [%]"),
+        ("median", "px", "Median error [px]"),
+    ):
+        labels, values, gids = [], [], []
+        for factor, _, label, ms in groups:
+            vals = [
+                float(np.nanmean([pooled[(m.name, c)][metric] for m in ms]))
+                for c in conditions
+            ]
+            labels.append(
+                [
+                    f"{factor}: <b>{label}</b>",
+                    f"{len(ms)} method{'s' if len(ms) > 1 else ''}",
+                ]
+            )
+            values.append([*vals, mean_of(vals, kind)])
+            gids.append(factor_ids[factor])
+        out += f"<h3>{title}</h3>" + render_matrix(
+            ["choice", "n"], labels, values, [*conditions, "mean"], kind, gids
+        )
+    return out
+
+
 def build_report(
     meta: dict[str, object],
     rows: list[Row],
     summary: list[Row],
     cases: list[Case],
     gallery: list[tuple[dict[str, str], str, list[Row]]],
-    params: MatchParams,
+    methods: dict[str, Method],
+    order: list[str],
     scatter_conditions: list[str],
     dataset: Path,
     discriminate: list[Row],
@@ -813,34 +1208,51 @@ def build_report(
     """Assemble the HTML report."""
     scenes = list(dict.fromkeys(c["scene"] for c in cases))
     conditions = list(dict.fromkeys(c["condition"] for c in cases))
+    first = methods[PLOTTED[0]].params
+    half, radius = first.half_template, first.search_radius
     legend = "".join(
-        f'<span><i style="background:var(--s-{m})"></i>{m}</span>' for m in PLOTTED
+        f'<span><i style="background:var(--{css(m)})"></i>{html.escape(m)}</span>'
+        for m in PLOTTED
     )
     n_pairs = len({(r["case"], r["index"]) for r in rows})
+    pooled = pooled_stats(rows, methods, conditions)
+    over = {n: overall(pooled, n, conditions) for n in methods}
+    cols = [*conditions, "mean"]
+    ordered = [methods[n] for n in order]
 
-    heats = ""
-    for metric, title, note in (
-        (
-            "median",
-            "Median position error [px]",
-            "darker = larger error (log scale, 0.02 px to 2 px)",
-        ),
-        (
-            "outlier_pct",
-            f"Outliers [%] (error > {OUTLIER_PX:g} px or no match)",
-            "darker = more outliers",
-        ),
-        (
-            "inaccurate_pct",
-            f"Inaccurate [%] (error > {INACCURATE_PX:g} px or no match)",
-            "darker = more matches above the accuracy threshold",
-        ),
-    ):
-        heats += f"<h3>{title}</h3><p class='sub'>{note}</p>"
-        for method in PLOTTED:
-            heats += f"<h3 style='font-size:13px'>{method}</h3>" + heat_table(
-                summary, method, metric, scenes, conditions
+    def matrix(metric: str, kind: str) -> str:
+        labels = [
+            [
+                swatch(m.name) + f"<b>{html.escape(m.name)}</b>",
+                SHORT[m.similarity],
+                SHORT[m.preprocess],
+                short_final(m),
+            ]
+            for m in ordered
+        ]
+        values = []
+        for m in ordered:
+            vals = [pooled[(m.name, c)][metric] for c in conditions]
+            values.append([*vals, mean_of(vals, kind)])
+        return render_matrix(
+            ["method", "first stage", "preprocessing", "final step"],
+            labels,
+            values,
+            cols,
+            kind,
+        )
+
+    by_scene = ""
+    for name in PLOTTED:
+        by_scene += f"<details><summary>{swatch(name)}<b>{html.escape(name)}</b>: by scene and condition</summary>"
+        for metric, title in (
+            ("median", "Median error [px]"),
+            ("outlier_pct", f"Outliers [%] (> {OUTLIER_PX:g} px or no match)"),
+        ):
+            by_scene += f"<h3>{title}</h3>" + heat_table(
+                summary, name, metric, scenes, conditions
             )
+        by_scene += "</details>"
 
     ecdfs = ""
     for cond in conditions:
@@ -852,7 +1264,7 @@ def build_report(
         ecdfs += f'<div class="card chart"><h3>{html.escape(cond)}</h3>{ecdf_svg(cond, series)}</div>'
 
     offset_charts = "".join(
-        f'<div class="card chart"><h3>{title}</h3>{offset_svg(title, offset_rates(rows, thr), params.search_radius)}</div>'
+        f'<div class="card chart"><h3>{title}</h3>{offset_svg(title, offset_rates(rows, thr), radius)}</div>'
         for title, thr in (
             (f"outliers (error > {OUTLIER_PX:g} px or no match)", OUTLIER_PX),
             (f"inaccurate (error > {INACCURATE_PX:g} px or no match)", INACCURATE_PX),
@@ -876,7 +1288,7 @@ def build_report(
                     and r["method"] == m
                     and not np.isnan(fnum(r, "err"))
                 ]
-                panels += f'<div class="card chart"><h3>{m}</h3>{scatter_svg(case, m, pts)}</div>'
+                panels += f'<div class="card chart"><h3>{html.escape(m)}</h3>{scatter_svg(case, m, pts)}</div>'
             scatters += f"<h3>{html.escape(case)}</h3>{panels}"
 
     figs = []
@@ -886,63 +1298,107 @@ def build_report(
             if pair.get("scene") != scene:
                 continue
             by = {str(r["method"]): r for r in res}
-            errs = ", ".join(f"{m} {fnum(by[m], 'err'):.2f}" for m in by)
+            errs = ", ".join(
+                f"{m} {fnum(by[m], 'err'):.2f}" for m in PLOTTED if m in by
+            )
             figs.append(
                 f'<figure><a href="{img}"><img src="{img}" alt="{html.escape(pair["case"])}"></a>'
                 f"<figcaption><b>{html.escape(pair['case'])}</b>, pair {pair.get('index', '')}. "
-                f"Error [px]: {errs}. ZNCC score {fnum(by['parabola'], 'score'):.2f}. "
+                f"Error [px]: {errs}. Score of {html.escape(PLOTTED[0])} {fnum(by[PLOTTED[0]], 'score'):.2f}. "
                 f'Raw: <a href="{dataset / pair["reference"]}">reference</a>, <a href="{dataset / pair["target"]}">target</a>.</figcaption></figure>'
             )
 
+    n_plot = len(PLOTTED)
+    nav = "".join(
+        f'<a href="#{i}">{t}</a>'
+        for i, t in (
+            ("methods", "Methods"),
+            ("glance", "At a glance"),
+            ("choices", "Effect of each choice"),
+            ("scenes", "By scene"),
+            ("curves", "Distributions"),
+            ("capture", "Capture range"),
+            ("vectors", "Error vectors"),
+            ("quality", "Quality values"),
+            ("examples", "Examples"),
+            ("boxes", "Box plots"),
+            ("numbers", "All numbers"),
+        )
+    )
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Template matching evaluation</title>
 <style>{CSS}</style></head><body><main>
 <h1>Template matching evaluation</h1>
-<p class="sub">Dataset <code>{html.escape(str(dataset))}</code>: {len(cases)} cases, {n_pairs} pairs. Template {2 * params.half_template + 1} px, search ±{params.search_radius} px, zero-mean normalised cross-correlation. Error = estimated minus true position in the target.</p>
+<p class="sub">Dataset <code>{html.escape(str(dataset))}</code>: {len(cases)} cases, {n_pairs} pairs, {len(methods)} methods. Error = estimated minus true position in the target; <b>inaccurate</b> = error above {INACCURATE_PX:g} px (still matched), <b>outlier</b> = error above {OUTLIER_PX:g} px or no match (a complete error); <b>inlier</b> statistics use the matches that are not outliers.</p>
+<nav>{nav}</nav>
 
-<h2>Setup</h2>
-<p>Each pair is a clean reference and a degraded target (see <code>scripts/synth_matching.py</code> for the synthetic dataset); the matcher starts from a guess a few pixels off the truth. Methods: <b>none</b> integer correlation peak (table only); <b>parabola</b> 3x3 parabola per axis; <b>ecc-translation</b> and <b>ecc-affine</b>: parabola start, then enhanced-correlation-coefficient alignment with a translation / affine warp.</p>
-{describe(meta)}
+<details class="guide"><summary><b>How to read this report</b></summary>
+<ul>
+<li><b>Methods</b>: the choices each method makes (first stage, preprocessing, sub-pixel or second stage) and its parameters.</li>
+<li><b>At a glance</b>: methods ranked by their mean outlier rate over the conditions, then methods x conditions tables (darker = worse; the best of each column is outlined). Start here.</li>
+<li><b>Effect of each choice</b>: the same tables averaged over the methods that share a choice, to see what the first stage, the preprocessing or the final step contribute.</li>
+<li>The figures (distributions, capture range, error vectors, examples, box plots) show the {n_plot} best methods, in colour; use <code>--plot</code> to pick others. Hover a mark for its numbers.</li>
+<li>Outliers are mostly decided by the first stage; the sub-pixel step changes the precision of the matches that worked (see the NMAD tables).</li>
+</ul></details>
 
-<h2>Where each method fails</h2>
-{heats}
+<h2 id="methods">Methods compared</h2>
+<p class="sub">Template {2 * half + 1} px, search radius +-{radius} px. A method is written <span class="mono">first stage / preprocessing / sub-pixel [/ second stage]</span>; the second stage re-matches within 3 px of the first-stage result.</p>
+{methods_table(ordered, half, radius)}
+<details><summary>Dataset: scenes and conditions</summary>{describe(meta)}</details>
 
-<h2>Error distribution per condition</h2>
-<p>Fraction of the pairs of all scenes with an error below x; a curve that stops below 1 has outliers beyond {ECDF_MAX:g} px or failed matches.</p>
+<h2 id="glance">At a glance</h2>
+<h3>Ranking</h3>
+<p class="sub">Mean over the {len(conditions)} conditions (equal weight) of the pooled results of all scenes; sorted by outliers, then median error.</p>
+{leaderboard(order, methods, over)}
+<h3>Outliers [%] (error &gt; {OUTLIER_PX:g} px or no match)</h3>
+{matrix("outlier_pct", "pct")}
+<h3>Median error [px]</h3>
+{matrix("median", "px")}
+<h3>Precision of the inliers: NMAD [px]</h3>
+<p class="sub">Robust standard deviation per axis of the matches that are not outliers (1.4826 x median absolute deviation).</p>
+{matrix("nmad", "px")}
+
+<h2 id="choices">Effect of each choice</h2>
+{factor_section(methods, pooled, conditions)}
+
+<h2 id="scenes">By scene</h2>
+<p class="sub">Scene x condition tables of the {n_plot} plotted methods (open one).</p>
+{by_scene}
+
+<h2 id="curves">Error distribution per condition</h2>
+<p class="sub">Fraction of the pairs of all scenes with an error below x; a curve that stops below 1 has outliers beyond {ECDF_MAX:g} px or failed matches.</p>
 <div class="legend">{legend}</div>
 <div class="grid-charts">{ecdfs}</div>
 
-<h2>Capture range: outliers against the initial guess error</h2>
-<p>Share of the pairs of all conditions that end above the error threshold, by how far the initial guess was from the truth. The search radius is larger than every offset in the dataset, so the truth is always inside the search window and an outlier is a real matching failure.</p>
+<h2 id="capture">Capture range: outliers against the initial guess error</h2>
+<p class="sub">Share of the pairs of all conditions that end above the threshold, by how far the initial guess was from the truth. The search radius is larger than every offset, so the truth is always inside the search window and an outlier is a real matching failure.</p>
 <div class="legend">{legend}</div>
 <div class="grid-charts">{offset_charts}</div>
 
-<h2>Error vectors</h2>
-<p>Each dot is one pair; the cross is the mean (a bias). Axes ±{SCATTER_LIM:g} px; a hollow dot is beyond them. Hover a dot for its numbers.</p>
+<h2 id="vectors">Error vectors</h2>
+<p class="sub">Each dot is one pair; the cross is the mean (a bias). Axes +-{SCATTER_LIM:g} px; a hollow dot is beyond them.</p>
 <div class="legend">{legend}</div>
 <div class="row">{scatters}</div>
 
-<h2>Can the quality values flag the bad matches?</h2>
-<p>AUC of each quality value for telling a good match (error up to {OUTLIER_PX:g} px) from a bad one (error above it, or no match), for the parabola method: 1 = perfect, 0.5 = chance, below 0.5 = inverted. Conditions with fewer than 5 outliers or fewer than 5 good matches are left out. This is what an accept / reject policy can rely on.</p>
+<h2 id="quality">Can the quality values flag the bad matches?</h2>
+<p class="sub">AUC of each quality value for telling a good match (error up to {OUTLIER_PX:g} px) from an outlier, for the best method ({html.escape(PLOTTED[0])}): 1 = perfect, 0.5 = chance, below 0.5 = inverted. Groups with fewer than 5 outliers or 5 good matches are left out.</p>
 {discrimination_table(discriminate)}
 
-<h2>All numbers</h2>
-<details><summary>Full table (every case and method)</summary>{summary_table(summary)}</details>
-
-<h2>Examples</h2>
-<p>Left to right: reference with the template box; target around the true position (white cross) with the estimates of each method (rings, colours as above); ZNCC surface over the search window (darker = higher), true position as a white cross. Click an image for full size.</p>
+<h2 id="examples">Examples</h2>
+<p class="sub">Left to right: reference with the template box; target around the true position (white cross) with the estimates of the plotted methods (rings, colours as above); similarity surface of the first stage over the search window (darker = higher), true position as a white cross. Click an image for full size.</p>
 <div class="legend">{legend}</div>
 {"".join(figs)}
 
-<h2>Summary: error distributions of all results</h2>
-<p>Position error of every pair (all scenes pooled, one box per method). Box = quartiles, line = median, whiskers = 1.5 x IQR, dots beyond; log axis, failed matches at the top. Dashed lines: {INACCURATE_PX:g} px (inaccurate) and {OUTLIER_PX:g} px (outlier). Hover a box for its numbers.</p>
+<h2 id="boxes">Summary: error distributions of all results</h2>
+<p class="sub">Position error of every pair, one box per plotted method. Box = quartiles, line = median, whiskers = 1.5 x IQR, dots beyond; log axis, failed matches at the top. Dashed: {INACCURATE_PX:g} px and {OUTLIER_PX:g} px.</p>
 <div class="legend">{legend}</div>
 <div class="card">{boxplot_svg("by condition", error_groups(rows, "condition", conditions))}</div>
 <h3>By scene (all conditions pooled)</h3>
 <div class="card">{boxplot_svg("by scene", error_groups(rows, "scene", scenes), height=340)}</div>
 
-<h2>Files</h2>
-<ul><li><code>results.csv</code> one row per pair and method; <code>summary.csv</code> and <code>discrimination.csv</code> the tables above.</li>
-<li>Reproduce: <code>python scripts/synth_matching.py</code> then <code>python scripts/eval_matching.py</code> (both deterministic).</li></ul>
+<h2 id="numbers">All numbers</h2>
+<details><summary>Full table: every case and method</summary>{summary_table(summary)}</details>
+<ul><li><code>methods.csv</code> the parameters of every method; <code>results.csv</code> one row per pair and method; <code>summary.csv</code> and <code>discrimination.csv</code> the tables above.</li>
+<li>Reproduce: <code>python scripts/synth_matching.py</code> then <code>python scripts/eval_matching.py</code> (deterministic).</li></ul>
 </main></body></html>"""
 
 
@@ -964,6 +1420,23 @@ def main() -> None:
         "--examples", type=int, default=1, help="example pairs per case"
     )
     parser.add_argument("--scatter-conditions", default="affine,hard")
+    parser.add_argument(
+        "--methods",
+        default=None,
+        help=f"comma-separated presets ({', '.join(PRESETS)}) or specs "
+        "'similarity/preprocessing/subpixel[/second]', e.g. oc/wallis/ecc_translation; "
+        "default: none,parabola,ecc_translation,ecc_affine",
+    )
+    parser.add_argument(
+        "--grid",
+        action="store_true",
+        help="all combinations of first stage x preprocessing x final step",
+    )
+    parser.add_argument(
+        "--plot",
+        default="",
+        help="methods drawn in the figures (<= 4); default: the 4 best",
+    )
     args = parser.parse_args()
     global OUTLIER_PX  # run-wide setting read by the statistics
     OUTLIER_PX = args.outlier_px
@@ -985,10 +1458,36 @@ def main() -> None:
                     "condition": first.get("condition", ""),
                 }
             )
-    methods = make_methods(args.half_template, args.search_radius)
 
-    rows = evaluate(root, pairs, methods)
-    summary = summarise(rows, cases, list(methods))
+    names = [m for m in (args.methods or "").split(",") if m]
+    if args.grid:
+        names = [*grid_specs(), *names]
+    elif not names:
+        names = ["none", "parabola", "ecc_translation", "ecc_affine"]
+    methods: dict[str, Method] = {}
+    for n in names:
+        m = parse_method(n, args.half_template, args.search_radius)
+        if all(m.spec != k.spec for k in methods.values()):
+            methods[m.name] = m
+
+    rows = evaluate(root, pairs, {n: m.params for n, m in methods.items()})
+    conditions = list(dict.fromkeys(c["condition"] for c in cases))
+    pooled = pooled_stats(rows, methods, conditions)
+    over = {n: overall(pooled, n, conditions) for n in methods}
+    order = sorted(methods, key=lambda n: (over[n]["outlier_pct"], over[n]["median"]))
+    if args.plot:
+        chosen = [m for m in args.plot.split(",") if m]
+        unknown = [m for m in chosen if m not in methods]
+        if unknown:
+            raise SystemExit(f"--plot: {unknown} not among the methods {list(methods)}")
+    else:
+        chosen = [n for n in order if methods[n].final_step != "none"][
+            : len(SLOT_LIGHT)
+        ]
+    if not chosen or len(chosen) > len(SLOT_LIGHT):
+        raise SystemExit(f"plot 1 to {len(SLOT_LIGHT)} methods")
+    PLOTTED[:] = chosen
+    summary = summarise(rows, cases, methods)
 
     out: Path = args.out
     (out / "images" / "gallery").mkdir(parents=True, exist_ok=True)
@@ -1007,37 +1506,54 @@ def main() -> None:
                 if r["method"] in PLOTTED and r["est_u"] != ""
             }
             name = f"images/gallery/{pair['case']}_{pair.get('index', '')}.png"
-            example_image(pair, root, est, methods["parabola"]).save(out / name)
+            example_image(pair, root, est, methods[PLOTTED[0]].params).save(out / name)
             gallery.append((pair, name, res))
 
     write_csv(out / "results.csv", rows)
     write_csv(out / "summary.csv", summary)
-    scatter = [c for c in args.scatter_conditions.split(",") if c]
-    conditions = list(dict.fromkeys(c["condition"] for c in cases))
-    discriminate = discrimination(rows, conditions, "parabola")
+    write_csv(
+        out / "methods.csv",
+        [
+            {
+                "method": m.name,
+                "spec": m.spec,
+                "similarity": m.similarity,
+                "preprocess": m.preprocess,
+                "subpixel": m.subpixel,
+                "second_stage": m.second_stage,
+                "half_template": m.params.half_template,
+                "search_radius": m.params.search_radius,
+            }
+            for m in methods.values()
+        ],
+    )
+    discriminate = discrimination(rows, conditions, PLOTTED[0])
     write_csv(out / "discrimination.csv", discriminate)
+    scatter = [c for c in args.scatter_conditions.split(",") if c]
     report = build_report(
         meta,
         rows,
         summary,
         cases,
         gallery,
-        methods["parabola"],
+        methods,
+        order,
         scatter,
         root.resolve(),
         discriminate,
     )
     (out / "report.html").write_text(report)
-    print(f"wrote {out / 'report.html'}")
+    print(
+        f"wrote {out / 'report.html'}  ({len(methods)} methods, plotted: {', '.join(PLOTTED)})"
+    )
 
-    print(f"\nmedian px / NMAD px / outliers % (> {OUTLIER_PX:g} px or no match)")
-    print("condition".ljust(12) + "".join(m.rjust(30) for m in PLOTTED))
-    for cond in dict.fromkeys(c["condition"] for c in cases):
-        line = cond.ljust(12)
-        for m in PLOTTED:
-            st = stats([r for r in rows if r["condition"] == cond and r["method"] == m])
-            line += f"{st['median']:>11.3f} /{st['nmad']:>6.3f} /{st['outlier_pct']:>5.1f} %   "
-        print(line)
+    print(f"\nranking: mean over conditions, outliers > {OUTLIER_PX:g} px")
+    print("  #  method".ljust(34) + "outliers %   median px   NMAD px")
+    for i, n in enumerate(order[:12], 1):
+        o = over[n]
+        print(
+            f"{i:3d}  {n[:28]:28s}  {o['outlier_pct']:8.1f}   {o['median']:9.3f}   {o['nmad']:7.3f}"
+        )
 
 
 if __name__ == "__main__":

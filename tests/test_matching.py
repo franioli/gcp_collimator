@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from gcp_collimator.matching import MatchParams, match_point
+from gcp_collimator.matching import ROBUST_PARAMS, MatchParams, match_point
 
 pytest.importorskip("cv2")
 
@@ -30,7 +30,7 @@ def ref() -> np.ndarray:
     return texture()
 
 
-@pytest.mark.parametrize("subpixel", ["parabola", "ecc"])
+@pytest.mark.parametrize("subpixel", ["parabola", "ecc_translation", "ecc_affine"])
 def test_recovers_subpixel_shift_under_gain_and_noise(ref, subpixel):
     shift = (7.3, -4.6)
     rng = np.random.default_rng(1)
@@ -40,7 +40,7 @@ def test_recovers_subpixel_shift_under_gain_and_noise(ref, subpixel):
     params = MatchParams(half_template=15, search_radius=12, subpixel=subpixel)
     result = match_point(ref, uv, target.astype(np.float32), guess, params)
     assert result.ok and result.score > 0.95
-    tol = {"parabola": 0.15, "ecc": 0.08}[subpixel]
+    tol = 0.15 if subpixel == "parabola" else 0.08
     assert np.allclose(result.uv, (uv[0] + shift[0], uv[1] + shift[1]), atol=tol)
 
 
@@ -86,3 +86,51 @@ def test_shadow_across_the_template_lowers_score_and_keeps_position_within_1px(r
     result = match_point(ref, uv, shadowed, uv)
     assert result.ok and result.score < clean.score - 0.1
     assert np.allclose(result.uv, (uv[0] + shift[0], uv[1] + shift[1]), atol=1.0)
+
+
+def _shadow_pair(ref: np.ndarray, shift: tuple[float, float], uv: tuple[float, float]):
+    """Target with a dark half-plane through the point, and the true position."""
+    target = shifted(ref, *shift)
+    shadow = np.where(
+        np.arange(ref.shape[1])[None, :] > uv[0] + shift[0], 0.4 * target, target
+    )
+    return shadow, (uv[0] + shift[0], uv[1] + shift[1])
+
+
+def _err(result, truth) -> float:
+    return float(np.hypot(result.uv[0] - truth[0], result.uv[1] - truth[1]))
+
+
+def test_orientation_correlation_ignores_a_shadow(ref):
+    uv = (150.0, 150.0)
+    target, truth = _shadow_pair(ref, (4.4, 2.2), uv)
+    zncc = _err(match_point(ref, uv, target, uv), truth)
+    oc = _err(match_point(ref, uv, target, uv, MatchParams(similarity="oc")), truth)
+    assert oc < 0.15 and oc < zncc / 3
+
+
+def test_auto_and_robust_presets_handle_clean_and_shadowed_pairs(ref):
+    uv = (150.0, 150.0)
+    clean = shifted(ref, 4.4, 2.2)
+    shadow, truth = _shadow_pair(ref, (4.4, 2.2), uv)
+    for params, tol in ((MatchParams(similarity="auto"), 0.15), (ROBUST_PARAMS, 0.5)):
+        assert _err(match_point(ref, uv, clean, uv, params), truth) < 0.15
+        assert _err(match_point(ref, uv, shadow, uv, params), truth) < tol
+
+
+def test_failed_refine_stage_keeps_the_first_stage_position(ref):
+    uv = (20.5, 150.5)  # too close to the border for the Wallis context window
+    target = shifted(ref, 3.0, 0.0)
+    params = MatchParams(
+        search_radius=5,
+        refine=MatchParams(search_radius=3, preprocess="wallis"),
+    )
+    result = match_point(ref, uv, target, uv, params)
+    assert "refine_failed" in result.flags
+    assert np.allclose(result.uv, (23.5, 150.5), atol=0.3)
+
+
+def test_invalid_options_are_rejected():
+    for kwargs in ({"similarity": "x"}, {"preprocess": "x"}):
+        with pytest.raises(ValueError):
+            MatchParams(**kwargs)
