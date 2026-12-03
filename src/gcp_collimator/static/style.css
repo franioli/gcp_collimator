@@ -65,6 +65,13 @@ button.secondary:hover { background: #505050; }
 .grid th[data-key] { cursor: pointer; user-select: none; }
 .grid th[data-key]:hover { color: #fff; }
 .grid td { padding: 3px 6px; border-bottom: 1px solid #2d2d2d; white-space: nowrap; }
+select { background: #3c3c3c; color: #ddd; border: 1px solid #555; padding: 2px 4px; }
+.summary { margin-top: 6px; border: 1px solid #333; }
+.summary .check-row td { color: #c586ff; }
+.guide p { margin: 4px 0; line-height: 1.4; color: #bbb; }
+.guide code { font-size: 11px; }
+.grid .chk { width: 1%; text-align: center; }
+.grid .chk input { margin: 0; cursor: pointer; }
 .grid .num { text-align: right; font-variant-numeric: tabular-nums; }
 .grid td.name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .grid tbody tr { cursor: pointer; }

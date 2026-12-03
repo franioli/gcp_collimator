@@ -2,9 +2,15 @@
 
 Phases 1 (plain images: viewer, points, JSON/CSV) and 2 (COLMAP orientation,
 predictions, residuals, epipolar curves, same-zoom navigation) are
-implemented. This file plans the next steps, in priority order.
+imple
 
-## 3.1 Template-matching refinement (highest value)
+## 3.1 Side-by-side view
+
+- Split the main area into 2 (or N) synchronised viewers: left the reference
+  measurement, right the current image centred on the prediction.
+- Optional link of zoom (with the focal-length scaling already used by N/P).
+
+## 3.2 Template-matching refinement (highest value)
 
 Goal: measure a target once by hand, then let the tool locate it in other
 images or epochs - this also fixes fixed-camera drift (e.g. the ~10 px shift of
@@ -28,11 +34,6 @@ camera p2 between 16/10 and 24/10).
   to another for fixed cameras, writing scores for review.
 - Adds `opencv-python-headless` as an optional extra (`[refine]`).
 
-## 3.2 Side-by-side view
-
-- Split the main area into 2 (or N) synchronised viewers: left the reference
-  measurement, right the current image centred on the prediction.
-- Optional link of zoom (with the focal-length scaling already used by N/P).
 
 ## 3.3 Display aids
 
@@ -64,7 +65,62 @@ Each is one class implementing the `Orientation` protocol:
 
 - Per-point summary: number of images, residual RMS, max residual, intersection
   angle; flag points with angle < 10 deg.
-- Export the report as CSV; colour-code points in the list.
+- Export the report as CSV, including the control / check summary table
+  (`predict.summarize`); colour-code points in the list.
 - Undo (last N edits) and a read-only mode.
 - Packaging: publish to PyPI, optional `pycolmap_ba[collimate]` extra pulling
   this package.
+
+## 3.7 Re-run the bundle adjustment with control points (real check statistics)
+
+Why: the control / check summary table of the app only groups the same numbers. The check
+points are triangulated against a reconstruction that was adjusted without
+them *or* with them, and the app cannot tell which. A real accuracy estimate
+needs the adjustment to be run with the control points as constraints and
+without the check points, then the check points compared with their surveyed
+coordinates. Until then the guide must say: "check statistics are independent
+only if the reconstruction was adjusted without these points".
+
+Feasible with little new code: the sibling project `pycolmap_ba` already
+provides it.
+- `run_bundle_adjustment(reconstruction, markers=MarkerConstraints(...))`
+  (`pycolmap_ba/core/bundle.py`, `core/gcp.py`).
+- `MarkerConstraints`: `observations` (`image_name, marker_name, u, v`), `xyz`
+  (world coordinates), `control_names` (markers **not** listed become check
+  points: triangulated by the bundle, never constrained), `sigma_px`, `sigma_m`.
+  These are exactly what the collimator's two CSV exports contain (same pixel
+  convention), so no conversion is needed.
+- Result: `BundleResult.marker_xyz` = adjusted coordinates of every marker.
+  Check error = `marker_xyz[p] - p.world`; control residual likewise.
+
+Design:
+- **Optional extra** `[ba]` pulling `pycolmap-ba` (not on PyPI, so a git/path
+  source in `pyproject`; only resolvable for Python >= 3.12 and < 3.15 and with
+  numpy >= 2, pandas, pyceres, pycolmap >= 4.2, opencv). The core install and
+  the Python 3.10 support stay unchanged: import it lazily, and say so when
+  missing, as is done for pycolmap.
+- **Run in a subprocess** (`python -m gcp_collimator.adjust`), not in the Flask
+  process: it takes seconds to minutes, can crash in native code, and must be
+  cancellable. Input: project JSON + reconstruction folder + options as a JSON
+  file; output: a JSON file with the per-point results. The server starts it
+  from `POST /api/adjust`, the UI polls `GET /api/adjust` (idle / running /
+  done / failed, with the log tail), `DELETE` cancels.
+- **Never touch the user's reconstruction.** Work on an in-memory copy; saving
+  the adjusted model (to `<project>_adjusted/`) is an explicit option.
+- **Inputs from the project:** control = points with world coordinates and
+  `check == False`; check = points with `check == True` (and world
+  coordinates); sigmas from options (defaults of `MarkerConstraints`, the
+  measurement sigma in px being the one that matters for hand-placed targets).
+  Refuse with a clear message with fewer than 3 control points (datum) or no
+  check point.
+- **Results:** per point: 3D, horizontal and vertical error [m] and reprojection
+  error; per group: RMS and max (extends `GroupStats`). Shown in the existing
+  summary table with a switch "current model / adjusted", marked stale when
+  points change after the run. The adjusted values are cached in the session,
+  not in the project JSON.
+- **Tests:** `adjust` with a tiny synthetic reconstruction (the existing test
+  helpers) and a stub for the solver, so the suite does not need pyceres.
+
+Risks to check first: pyceres wheels on the target machines; run time on large
+reconstructions (needs progress and cancel); the result depends on the chosen
+sigmas, so they are shown next to the numbers.

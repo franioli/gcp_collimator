@@ -15,7 +15,7 @@ from werkzeug.exceptions import HTTPException
 
 from . import native_dialog
 from .orientation import ColmapOrientation, NoOrientation, Orientation
-from .predict import point_stats, predict_point
+from .predict import point_stats, predict_point, summarize
 from .project import (
     Project,
     backup_project,
@@ -189,6 +189,7 @@ class Session:
         return {
             "label": label,
             "world": point.world,
+            "check": point.check,
             "status": {name: asdict(s) for name, s in status.items()},
         }
 
@@ -239,23 +240,37 @@ def create_app(session: Session) -> Flask:
     @app.get("/api/state")
     def state() -> Response:
         with session.lock:
+            all_stats = {
+                p.label: point_stats(session.orientation, p, session.use_world)
+                for p in session.project.points.values()
+            }
             points = [
                 {
                     "label": p.label,
                     "world": p.world,
+                    "check": p.check,
                     "observations": {
                         n: {"x": x, "y": y} for n, (x, y) in p.observations.items()
                     },
-                    "stats": asdict(
-                        point_stats(session.orientation, p, session.use_world)
-                    ),
+                    "stats": asdict(all_stats[p.label]),
                 }
                 for p in session.project.points.values()
             ]
+            summary = {
+                role: asdict(
+                    summarize(
+                        all_stats[p.label]
+                        for p in session.project.points.values()
+                        if p.check == (role == "check")
+                    )
+                )
+                for role in ("control", "check")
+            }
             src = session.project.sources
             return jsonify(
                 images=session.images,
                 points=points,
+                summary=summary,
                 oriented=session.oriented,
                 sources={
                     "image_dir": str(src.image_dir) if src.image_dir else None,
@@ -365,7 +380,8 @@ def create_app(session: Session) -> Flask:
                     for name, (x, y) in p.observations.items()
                 ]
                 for p in other.points.values():
-                    project.point(p.label)
+                    pt = project.point(p.label)
+                    pt.check = pt.check or p.check
                 imported, kept = merge_observations(project, rows, overwrite)
                 report["imported"] += imported
                 report["kept"] += kept
@@ -412,6 +428,19 @@ def create_app(session: Session) -> Flask:
             point = session.project.point(label)
             if body.get("world") is not None:
                 point.world = [float(v) for v in body["world"]]
+            if body.get("check") is not None:
+                point.check = bool(body["check"])
+            session.save()
+            return jsonify(session.point_detail(label))
+
+    @app.patch("/api/points/<label>")
+    def update_point(label: str) -> Response:
+        """Change the check-point flag of an existing point."""
+        body = request.get_json(force=True)
+        with session.lock:
+            if label not in session.project.points:
+                abort(404)
+            session.project.points[label].check = bool(body["check"])
             session.save()
             return jsonify(session.point_detail(label))
 

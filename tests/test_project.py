@@ -1,3 +1,5 @@
+import json
+
 from gcp_collimator.project import (
     Project,
     export_csv,
@@ -74,3 +76,16 @@ def test_resume_from_project_alone(tmp_path):
     assert "a.jpg,D63,1.000,2.000" in out.read_text()
     assert load_project(project).sources.image_dir == images.resolve()
     assert project.with_suffix(".json.bak").exists()
+
+
+def test_check_point_flag(tmp_path):
+    project = Project()
+    project.point("D63").world = [1.0, 2.0, 3.0]
+    project.point("K1").check = True
+    path = tmp_path / "p.json"
+    save_project(project, path)
+
+    data = json.loads(path.read_text())["points"]
+    assert "check" not in data["D63"] and data["K1"]["check"] is True
+    loaded = load_project(path)
+    assert (loaded.points["D63"].check, loaded.points["K1"].check) == (False, True)

@@ -79,3 +79,13 @@ def test_point_stats_without_orientation():
     )
     stats = point_stats(NoOrientation(), point, use_world=True)
     assert (stats.n_images, stats.reproj_px, stats.world_m) == (2, None, None)
+
+
+def test_summarize_groups():
+    from gcp_collimator.predict import PointStats, summarize
+
+    g = summarize([PointStats(2, 1.0, 0.03), PointStats(2, 3.0, 0.04), PointStats(1)])
+    assert (g.n_points, g.n_reproj, g.n_world) == (3, 2, 2)
+    assert g.reproj_px == 2.0 and g.world_max_m == 0.04
+    assert abs(g.world_rms_m - (0.5 * (0.03**2 + 0.04**2)) ** 0.5) < 1e-12
+    assert summarize([]).world_rms_m is None

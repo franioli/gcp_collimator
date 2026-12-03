@@ -134,6 +134,43 @@ def point_stats(
     return stats
 
 
+@dataclass
+class GroupStats:
+    """Quality summary of a group of points (all control or all check points).
+
+    Attributes:
+        n_points: Number of points in the group.
+        n_reproj: Points with a reprojection error (>= 2 oriented images).
+        reproj_px: Mean of the per-point mean reprojection errors [px].
+        n_world: Points with a world error (georeferenced orientation).
+        world_rms_m: Root mean square of the world errors [m]; for check
+            points this is the independent accuracy of the reconstruction.
+        world_max_m: Largest world error [m].
+    """
+
+    n_points: int = 0
+    n_reproj: int = 0
+    reproj_px: float | None = None
+    n_world: int = 0
+    world_rms_m: float | None = None
+    world_max_m: float | None = None
+
+
+def summarize(stats: Iterable[PointStats]) -> GroupStats:
+    """Aggregate the statistics of a group of points."""
+    stats = list(stats)
+    reproj = [s.reproj_px for s in stats if s.reproj_px is not None]
+    world = np.array([s.world_m for s in stats if s.world_m is not None])
+    return GroupStats(
+        n_points=len(stats),
+        n_reproj=len(reproj),
+        reproj_px=float(np.mean(reproj)) if reproj else None,
+        n_world=len(world),
+        world_rms_m=float(np.sqrt(np.mean(world**2))) if len(world) else None,
+        world_max_m=float(world.max()) if len(world) else None,
+    )
+
+
 def predict_point(
     orientation: Orientation,
     point: Point,

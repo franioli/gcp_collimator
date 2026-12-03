@@ -151,7 +151,11 @@ default `--host 127.0.0.1` unless the network is trusted.
   centred on the measurement or the prediction. With "keep ground scale" the
   zoom is scaled by the focal-length ratio, so the target keeps its size on
   screen across different lenses.
-- **J / K** next / previous point, **Space** accept the prediction,
+- **J / K** next / previous point, **T** toggle the point between control and
+  check point (also the *Chk* column of the Points table; check points are drawn
+  in purple; the filter above the table shows only control or only check
+  points, and the table below it gives reprojection and world errors per group),
+  **Space** accept the prediction,
   **Del** delete the measurement in this image, **Shift+Del** (or the × in the
   Points table) delete the whole point after a confirmation, **arrows** nudge 0.1 px (Shift 1 px), **F** fit, **1** 1:1,
   **C** centre on the point.
@@ -183,10 +187,15 @@ top-left pixel, pixel centres at +0.5):
     "D63": {
       "world": [6460.1458, 10872.68, 1975.7364],
       "observations": {"cam01.jpg": {"x": 777.54, "y": 1575.51}}
-    }
+    },
+    "K1": {"world": [...], "observations": {...}, "check": true}
   }
 }
 ```
+
+`"check": true` marks a check point (held out of any adjustment, only used to
+measure accuracy); it is written only for check points, so a point without the
+key is a control point.
 
 The export buttons ask where to save with the system "Save as" dialog (the
 last folder is remembered during the session) and the file is written there;

@@ -25,15 +25,23 @@
       <p id="sources" class="muted small"></p>
     </section>
     <section>
-      <h2>Points</h2>
+      <h2>Points <span id="point-counts" class="muted small"></span></h2>
       <form id="add-point">
         <input id="new-label" placeholder="new point label" autocomplete="off">
         <button type="submit">Add</button>
       </form>
+      <label class="option small">show
+        <select id="point-filter">
+          <option value="all">all points</option>
+          <option value="control">control points only</option>
+          <option value="check">check points only</option>
+        </select>
+      </label>
       <div class="tablebox">
         <table id="points" class="grid">
           <thead><tr>
             <th data-key="label" title="point label">Point</th>
+            <th data-key="check" title="check point: held out of any adjustment and only used to measure accuracy (unchecked: control point)">Chk</th>
             <th data-key="n" class="num" title="number of images with a measurement">Img</th>
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
@@ -42,6 +50,16 @@
           <tbody></tbody>
         </table>
       </div>
+      <table id="summary" class="grid summary" hidden>
+        <thead><tr>
+          <th title="control points constrain an adjustment; check points are held out">Set</th>
+          <th class="num" title="number of points">Pts</th>
+          <th class="num" title="mean of the per-point reprojection errors [px]">Reproj px</th>
+          <th class="num" title="root mean square of the distance between the triangulated points and their world coordinates [m]; the check row is the independent accuracy">World RMS m</th>
+          <th class="num" title="largest world distance [m]">Max m</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
     </section>
     <section id="images-section">
       <h2>Images <span id="active-label" class="muted"></span></h2>
@@ -73,12 +91,32 @@
       <p class="muted small">Autosaved to <span id="project-path"></span></p>
     </section>
     <details>
-      <summary>Keys</summary>
+      <summary>Guide and keys</summary>
+      <div class="guide small">
+        <p><b>Workflow.</b> 1) <i>Images…</i> (and <i>Reconstruction…</i> for predictions).
+          2) <i>Markers…</i> to load world coordinates or earlier measurements, or add points by hand.
+          3) Select a point, click it in each image. With a reconstruction, the
+          orange circle is the predicted position (Space accepts it) and cyan
+          curves are epipolar lines. 4) <i>Export</i>. Everything is autosaved.</p>
+        <p><b>Colours.</b> green: measured; red: measurement more than 3 px from
+          the other images; orange: prediction; purple: check point.</p>
+        <p><b>Control and check points.</b> Control points constrain an adjustment.
+          Check points are held out and only measure its accuracy: tick
+          <i>Chk</i> (or press T). The table under the list gives the reprojection and
+          world errors of each group; the <i>check</i> row is the independent
+          accuracy. World errors need a georeferenced reconstruction
+          (<code>--georeferenced</code>).</p>
+        <p><b>Note.</b> The statistics only compare the points with the current
+          reconstruction; the app does not re-run the adjustment. The <i>check</i>
+          row is independent only if the reconstruction was adjusted without
+          those points.</p>
+      </div>
       <table class="keys small">
         <tr><td>click</td><td>place / move the active point</td></tr>
         <tr><td>drag, wheel</td><td>pan, zoom</td></tr>
         <tr><td>PgDn / PgUp, N / P</td><td>next / previous image (same zoom, centred on the point)</td></tr>
-        <tr><td>J / K</td><td>next / previous point</td></tr>
+        <tr><td>J / K</td><td>next / previous point (follows the filter)</td></tr>
+        <tr><td>T</td><td>toggle the active point between control and check point</td></tr>
         <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
         <tr><td>Del</td><td>delete the measurement in this image</td></tr>
         <tr><td>Shift+Del</td><td>delete the whole active point (asks first); also the × in the table</td></tr>

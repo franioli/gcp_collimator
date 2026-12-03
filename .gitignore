@@ -1,3 +1,5 @@
+sandbox/
+
 # Python
 __pycache__/
 *.py[cod]

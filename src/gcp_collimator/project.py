@@ -24,11 +24,16 @@ _IMAGE_KEYS = ("image_name", "image_label", "image", "photo", "camera")
 
 @dataclass
 class Point:
-    """A measured point: optional world coordinates and image observations."""
+    """A measured point: optional world coordinates and image observations.
+
+    `check` marks a check point: held out of any adjustment and only used to
+    measure accuracy. The default, a control point, constrains the adjustment.
+    """
 
     label: str
     world: list[float] | None = None
     observations: dict[str, tuple[float, float]] = field(default_factory=dict)
+    check: bool = False
 
 
 @dataclass
@@ -92,6 +97,8 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
                 "observations": {
                     name: {"x": x, "y": y} for name, (x, y) in p.observations.items()
                 },
+                # only written for check points: files without it stay unchanged
+                **({"check": True} if p.check else {}),
             }
             for p in project.points.values()
         },
@@ -116,6 +123,7 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
             label,
             p.get("world"),
             {n: (o["x"], o["y"]) for n, o in p.get("observations", {}).items()},
+            bool(p.get("check", False)),
         )
     return project
 

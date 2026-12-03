@@ -7,9 +7,10 @@ const $ = (id) => document.getElementById(id);
 const encPath = (name) => name.split("/").map(encodeURIComponent).join("/");
 const byLabel = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const RESIDUAL_WARN_PX = 3;
+const CHECK_COLOR = "#c586ff"; // check points: held out of any adjustment
 
 const S = {
-  images: [], byName: {}, points: [], oriented: false,
+  images: [], byName: {}, points: [], summary: { control: {}, check: {} }, oriented: false,
   label: null, detail: null, image: null, openToken: 0, sources: {},
 };
 const V = { canvas: $("view"), img: null, scale: 1, tx: 0, ty: 0, drag: null, cursor: null };
@@ -35,7 +36,9 @@ const obsUrl = (label, name) => pointUrl(label) + "/observations/" + encPath(nam
 const msg = (text) => { $("st-msg").textContent = text; };
 
 async function refreshPoints() {
-  S.points = (await api("GET", "/api/state")).points;
+  const st = await api("GET", "/api/state");
+  S.points = st.points;
+  S.summary = st.summary;
   renderPoints();
 }
 
@@ -158,8 +161,9 @@ function drawOverlay(ctx) {
     const o = p.observations[name];
     if (p.label === S.label || !o) continue;
     const [sx, sy] = toScreen(o.x, o.y);
-    cross(ctx, sx, sy, 7, 2, "#bbb", 1);
-    label(ctx, p.label, sx, sy, "#bbb");
+    const color = p.check ? CHECK_COLOR : "#bbb";
+    cross(ctx, sx, sy, 7, 2, color, 1);
+    label(ctx, p.label, sx, sy, color);
   }
   const st = S.detail && S.detail.status[name];
   if (!st) return;
@@ -183,10 +187,11 @@ function drawOverlay(ctx) {
   if (st.measured) {
     const [sx, sy] = toScreen(...st.measured);
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
-    const color = bad ? "#ff5a5a" : "#4ec94e";
+    const check = S.detail.check;
+    const color = bad ? "#ff5a5a" : check ? CHECK_COLOR : "#4ec94e";
     cross(ctx, sx, sy, 16, 4, color, 1.5);
     const res = st.residual_px != null ? ` (${st.residual_px.toFixed(2)} px)` : "";
-    label(ctx, S.label + res, sx, sy, color);
+    label(ctx, S.label + (check ? " [check]" : "") + res, sx, sy, color);
   }
 }
 
@@ -225,6 +230,7 @@ const S_SORT = { key: "label", dir: 1 };
 // Sort value of a point for a table column; null sorts last.
 function sortValue(p, key) {
   switch (key) {
+    case "check": return p.check ? 1 : 0;
     case "n": return Object.keys(p.observations).length;
     case "reproj": return p.stats.reproj_px;
     case "world": return p.stats.world_m;
@@ -232,10 +238,12 @@ function sortValue(p, key) {
   }
 }
 
-// Points in table order (also the J/K navigation order).
+// Points in table order (also the J/K navigation order), after the filter.
 function sortedPoints() {
   const { key, dir } = S_SORT;
-  return [...S.points].sort((a, b) => {
+  const show = $("point-filter").value;
+  const visible = S.points.filter((p) => show === "all" || p.check === (show === "check"));
+  return visible.sort((a, b) => {
     const va = sortValue(a, key), vb = sortValue(b, key);
     if (va == null || vb == null) return (va == null) - (vb == null) || byLabel(a.label, b.label);
     const c = key === "label" ? byLabel(va, vb) : va - vb;
@@ -251,11 +259,36 @@ function cell(row, text, cls = "") {
   return td;
 }
 
+// Control and check statistics: the check row is the independent accuracy.
+function renderSummary() {
+  const box = $("summary");
+  box.hidden = !S.points.length;
+  const body = box.tBodies[0];
+  body.replaceChildren();
+  for (const role of ["control", "check"]) {
+    const g = S.summary[role];
+    const tr = document.createElement("tr");
+    if (role === "check") tr.className = "check-row";
+    cell(tr, role, "name");
+    cell(tr, g.n_points || "", "num");
+    cell(tr, fmt(g.reproj_px, 2), "num").title = `${g.n_reproj} points with a reprojection error`;
+    cell(tr, fmt(g.world_rms_m, 3), "num").title = `${g.n_world} points with a world error`;
+    cell(tr, fmt(g.world_max_m, 3), "num");
+    body.append(tr);
+  }
+}
+
+$("point-filter").onchange = () => renderPoints();
+
 function renderPoints() {
   for (const th of $("points").querySelectorAll("th[data-key]")) {
     th.textContent = th.textContent.replace(/ [▲▼]$/, "");
     if (th.dataset.key === S_SORT.key) th.textContent += S_SORT.dir > 0 ? " ▲" : " ▼";
   }
+  const nCheck = S.points.filter((p) => p.check).length;
+  $("point-counts").textContent = S.points.length
+    ? `${S.points.length - nCheck} control, ${nCheck} check` : "";
+  renderSummary();
   const body = $("points").tBodies[0];
   body.replaceChildren();
   for (const p of sortedPoints()) {
@@ -263,6 +296,17 @@ function renderPoints() {
     tr.className = p.label === S.label ? "active" : "";
     const n = Object.keys(p.observations).length;
     cell(tr, p.label, "name").title = p.label + (p.world ? "" : " (no world coordinates)");
+    const chk = cell(tr, "", "chk");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = p.check;
+    box.title = `${p.label} is a ${p.check ? "check" : "control"} point`;
+    box.onclick = (e) => e.stopPropagation();
+    box.onchange = () => {
+      box.blur(); // keep the keyboard shortcuts working
+      setCheck(p.label, box.checked).catch((err) => msg(err.message));
+    };
+    chk.append(box);
     cell(tr, n || "", "num " + (n ? "measured" : "muted"));
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(p.stats.reproj_px, 2), "num " + (bad ? "bad" : ""));
@@ -375,6 +419,14 @@ async function setObservation(x, y) {
   msg(`${S.label} @ ${x.toFixed(2)}, ${y.toFixed(2)} saved`);
 }
 
+async function setCheck(label, check) {
+  await api("PATCH", pointUrl(label), { check });
+  await refreshPoints();
+  if (S.label === label) S.detail = await api("GET", pointUrl(label));
+  draw();
+  msg(`${label} is now a ${check ? "check" : "control"} point`);
+}
+
 async function deletePoint(label) {
   const point = S.points.find((p) => p.label === label);
   if (!point) return;
@@ -454,6 +506,11 @@ window.addEventListener("keydown", (e) => {
     case "p": case "P": case "PageUp": run(openImage(step(navList(), S.image, -1))); break;
     case "j": case "J": { const l = step(labels, S.label, +1); if (l) run(selectPoint(l)); break; }
     case "k": case "K": { const l = step(labels, S.label, -1); if (l) run(selectPoint(l)); break; }
+    case "t": case "T": {
+      const p = S.points.find((q) => q.label === S.label);
+      if (p) run(setCheck(p.label, !p.check));
+      break;
+    }
     case " ": if (st.predicted) run(setObservation(...st.predicted)); break;
     case "Delete": case "Backspace":
       if (e.shiftKey) { if (S.label) run(deletePoint(S.label)); } else run(deleteObservation());
@@ -518,6 +575,7 @@ async function reloadState() {
   S.images = st.images;
   S.byName = Object.fromEntries(st.images.map((im) => [im.name, im]));
   S.points = st.points;
+  S.summary = st.summary;
   S.oriented = st.oriented;
   S.sources = st.sources;
   S.native = st.native_dialog;
@@ -529,7 +587,7 @@ async function reloadState() {
   renderSources(st.sources);
   if (S.image && !S.byName[S.image]) { S.image = null; V.img = null; }
   const labels = sortedPoints().map((p) => p.label);
-  if (S.label && !labels.includes(S.label)) { S.label = null; S.detail = null; }
+  if (S.label && !S.points.some((p) => p.label === S.label)) { S.label = null; S.detail = null; }
   renderPoints();
   const label = S.label || labels[0];
   if (label) await selectPoint(label);

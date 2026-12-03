@@ -176,3 +176,17 @@ def test_save_dialog_command(monkeypatch):
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     cmd = native_dialog._command(Path("/data/x_markers.csv"), "t", "save")
     assert cmd[0] == "zenity" and "--save" in cmd and "--confirm-overwrite" in cmd
+
+
+def test_check_point_toggle(tmp_path):
+    project_path = tmp_path / "p.json"
+    client = create_app(Session(Project(), project_path)).test_client()
+    client.post("/api/points", json={"label": "D63"})
+    assert client.get("/api/state").get_json()["points"][0]["check"] is False
+
+    r = client.patch("/api/points/D63", json={"check": True})
+    assert r.get_json()["check"] is True
+    assert load_project(project_path).points["D63"].check
+    summary = client.get("/api/state").get_json()["summary"]
+    assert (summary["control"]["n_points"], summary["check"]["n_points"]) == (0, 1)
+    assert client.patch("/api/points/nope", json={"check": True}).status_code == 404
