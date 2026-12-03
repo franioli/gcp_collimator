@@ -15,8 +15,9 @@ def parabola_offset(surface: np.ndarray, iy: int, ix: int) -> tuple[float, float
     """Peak offset `(dx, dy)` from a parabola through 3 samples per axis.
 
     `d = (c[-1] - c[+1]) / (2 (c[-1] - 2 c[0] + c[+1]))`. The peak must not be
-    on the edge of `surface`. Biased towards integer positions ("pixel
-    locking", Debella-Gilo & Kaab 2011).
+    on the edge of `surface`. Slightly biased towards integer positions; peak
+    fitting strategies for NCC are compared in Debella-Gilo & Kaab (2011).
+    See docs/matching_methods.md.
     """
 
     def axis(left: float, mid: float, right: float) -> float:
