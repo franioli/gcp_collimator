@@ -131,8 +131,18 @@ Belvedere; `scan_images` already returns relative paths). Images at the top
 level form no series. Order within a series: by name (timestamps in the
 names). A regex or EXIF time can be added later if a dataset needs it.
 
-Reference per point and series: the earliest *manual* measurement, or one
-pinned by the user.
+**Implemented** (`series.py`, `refine.py`; `match_points(mode="series")`, CLI
+`--mode series`, server `mode`). Reference per point and series: the earliest
+*manual* measurement, or one pinned with `references=`. Differences from the text
+below: the drift model needs redundancy to be checked, so it is a median
+translation for 1-2 point pairs, a similarity from 3 and a homography from 6; a
+more complex model replaces the simpler one only if it agrees with more pairs or
+with a clearly smaller residual (rms below 0.8) and, for the similarity, a
+plausible scale (within 10 %) and rotation (within 10 degrees); points measured by
+hand in both images count as exact drift samples; the drift is stored in
+`Project.drift` (JSON key `drift`, by target then reference image) and is what
+feeds the `series` prediction; the policy has `max_consensus_px` (3 px, also the
+RANSAC tolerance) and `min_drift_points` (1).
 
 Two stages with consensus, per target epoch:
 1. Match every point measured in the reference, large radius (default 60 px),
@@ -184,26 +194,28 @@ reference, within 0.5 px).
 
 ## 5. Acceptance policy and data model
 
-Matched observations carry their provenance:
-`Point.meta: dict[image, ObsMeta]` with `source: manual | matched`,
-`status: pending | accepted | rejected`, `score`, `ref_image`, and the
-quality values. Optional JSON key, written only when present: old files load
-unchanged. `rejected` is kept so that propagation does not propose the same
-match again (a new manual measurement overrides it).
-
-Only `accepted` (and manual) observations enter triangulation, statistics and
-exports; pending ones are drawn in another colour.
+Matches are stored apart from the measurements (implemented, `project.py`):
+`Point.matches: dict[image, Match]`, with the position, `status: pending |
+accepted | rejected`, `score`, `peak_ratio`, `snr`, `reference` image, `method`,
+`flags` and the `reason` it was not accepted automatically. `observations` keeps
+only the manual and the accepted measurements (an accepted match is in both), so
+triangulation, statistics and every export ignore pending and rejected matches
+without any change. Optional JSON key `matches`, written only when present: old
+files load unchanged. `rejected` is kept so that matching again does not propose
+the same match (`retry_rejected=True` does); a manual measurement or its deletion
+removes the match of that image. (This replaces the earlier idea of a `meta` dict
+next to the observations.)
 
 ```python
 @dataclass
-class AcceptPolicy:
+class AcceptPolicy:                 # implemented in refine.py
     mode: str = "manual"            # "manual" | "auto"
-    min_score: float = 0.7
-    min_peak_ratio: float = 1.2
-    max_consensus_px: float = 3.0   # series: distance from the drift model
-    max_reproj_px: float = 2.0      # block: residual after re-triangulation
-    max_epipolar_px: float = 3.0    # block, one measurement only
-    on_fail: str = "pending"        # auto mode: "pending" | "reject"
+    min_peak_ratio: float = 1.3     # calibrated on the synthetic dataset, see below
+    min_score: float = 0.0          # off: inverted under shadows
+    max_pred_px: float = 5.0        # distance from the triangulated / world prediction
+    max_epipolar_px: float = 5.0    # distance from the epipolar curve (one measurement)
+    on_fail: str = "pending"        # auto mode: "pending" | "rejected"
+    # to come: max_consensus_px (series, drift model), re-triangulation residual
 ```
 
 - `manual`: every match is `pending`; the review list (sorted by score; Space
@@ -215,16 +227,28 @@ class AcceptPolicy:
   call. Defaults: `manual` in the app; the Python API takes the policy as an
   argument with `auto` as default, for headless use.
 
-The thresholds above are initial values and **too strict on their own**: on the
-synthetic dataset they flag every outlier but reject 24-100 % of the good matches
-(24 % `easy`, 92 % `noisy`), and under shadows the score is inverted (AUC 0.22).
-The peak ratio discriminates best (AUC 0.93-0.98 for noise, low contrast, haze,
-perspective, shadow) but not for large geometric change (0.79). The policy needs
-the consistency criteria (drift consensus, epipolar / re-triangulation residual,
-forward-backward) as primary rules, with thresholds calibrated on data like this
-and on Belvedere / enrich (`docs/matching_methods.md`, section 7).
+Calibration of `min_peak_ratio` on the synthetic dataset (`robust` method, 1600
+pairs, outlier = error above 5 px): a threshold of 1.2 flags 83 % of the outliers
+and sends 14 % of the good matches to review, leaving 4.9 outliers per 100 accepted
+matches; 1.3 flags 95 %, sends 24 % to review and leaves 1.6 per 100 (the default:
+a wrong control point costs more than a review); 1.5 flags 99 % and sends 38 %.
+The absolute score is off by default because it falls with noise even for good
+matches (the initial 0.7 rejected 24-100 % of them) and is inverted under shadows
+(AUC 0.22). The peak ratio does not detect all geometric failures (AUC 0.79), so
+the consistency criteria (distance from the prediction or the epipolar curve now;
+drift consensus for series and the re-triangulation residual later) are primary
+rules. All thresholds are uncalibrated on real images
+(`docs/matching_methods.md`, section 7).
 
 ## 6. API, UI, CLI
+
+Status: the Python API (`match_points`, block mode), the `POST /api/match` and
+`POST /api/match/review` endpoints and the `gcp-collimator match` command are
+implemented and tested (`tests/test_refine.py`, `tests/test_series.py`). The **GUI**
+has the series panel (master, match series, policy), the key `R` (active point in
+the current image), a review list (`Y` / `X`, or the buttons) and pending rings on
+the images; the parameter panel is not done yet. Checked in headless Chrome on the
+Belvedere p2 series (248 images): see `README.md`, "Series in the app".
 
 - Python API (`api.py`):
   `match_points(project, labels=None, mode="series" | "block",
@@ -257,10 +281,29 @@ and on Belvedere / enrich (`docs/matching_methods.md`, section 7).
 
 ## 8. Phases
 
-1. Engine: ZNCC, sub-pixel (parabola, ECC), quality; `ObsMeta`,
-   policy, review; `R` and the Python API (block without warping).
+1. Engine: ZNCC, sub-pixel (parabola, ECC), quality; `Match` model, policy,
+   review; `R` and the Python API (block without warping). **Done except the UI**
+   (`R` key, review list); the engine, `Match`, `AcceptPolicy`, `match_points`,
+   the server endpoints, the `match` command and the GUI (`R`, review list, pending
+   rings) are in; the parameter panel is missing. Real-data check
+   (Belvedere 16/10 stereo pair, one of the two manual measurements hidden, 14
+   attempts): the point was never found (errors 2 to 2600 px; the guess from the
+   median depth of the tie points was already 20-2600 px off, the views are 10 m
+   apart and the peak ratios were 1.0-1.27), and none would have been accepted
+   automatically. A single measurement with a wide baseline needs the epipolar
+   search and the template warp (phase 4); the fixed-camera series (phase 2) is
+   the case the engine is built for.
 2. Series: folder key, reference, drift consensus, `series` predictions,
-   propagate; evaluated on Belvedere.
+   propagate; evaluated on Belvedere. **Done except the UI** (and the template
+   bank of phase 3). Real data, Belvedere 16/10 -> 24/10, the 7-8 points measured
+   at 16/10 per camera, no ground truth for 24/10: p2 drift 8-16 px varying across
+   the image, homography from 7 of 7 points, rms 0.26 px; p3 drift 1.5-4 px,
+   similarity from 8 of 8, rms 0.54 px; all 15 matches have peak ratio 1.6-5.3 and
+   agree with the drift, so `auto` would accept them all. By eye (side-by-side
+   crops) 13 of 15 show the same structure under the position; the two
+   doubtful ones are point 16 in both cameras, on nearly featureless gravel with
+   different light (scores 0.42 and 0.47). Sub-pixel accuracy cannot be judged by
+   eye: it needs manual measurements at 24/10.
 3. Illumination: OC, CLAHE / Wallis, masks, template bank. **Partly done**
    (branch `templatematch`): orientation correlation, Wallis, CLAHE, the `auto`
    selector, the `refine` second stage and `ROBUST_PARAMS`, evaluated on the

@@ -163,7 +163,11 @@ def predict(
         orientation = load_orientation(project)[0]
     names = [im.name for im in list_images(project)]
     return predict_point(
-        orientation, project.points[label], names, project.sources.georeferenced
+        orientation,
+        project.points[label],
+        names,
+        project.sources.georeferenced,
+        project.drift,
     )
 
 

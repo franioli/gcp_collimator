@@ -1,0 +1,291 @@
+import cv2
+import numpy as np
+import pytest
+from PIL import Image
+
+from gcp_collimator import AcceptPolicy, NoOrientation, Point, Project, match_points
+from gcp_collimator.predict import predict_point
+from gcp_collimator.project import load_project, save_project
+from gcp_collimator.series import fit_drift, group_series, series_key
+from gcp_collimator.server import Session, create_app
+
+SIZE = 400
+POINTS = {  # label -> position in the reference image (COLMAP convention)
+    "P0": (110.5, 120.5),
+    "P1": (290.5, 110.5),
+    "P2": (120.5, 290.5),
+    "P3": (280.5, 280.5),
+    "P4": (200.5, 200.5),
+    "P5": (160.5, 250.5),
+}
+
+
+def _texture(seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    f = np.fft.fft2(rng.normal(size=(SIZE, SIZE)))
+    fy, fx = np.meshgrid(np.fft.fftfreq(SIZE), np.fft.fftfreq(SIZE), indexing="ij")
+    img = np.fft.ifft2(f * np.exp(-2 * (np.pi * 2.0) ** 2 * (fx**2 + fy**2))).real
+    return 255 * (img - img.min()) / np.ptp(img)
+
+
+def _motion(dx: float, dy: float, angle: float = 0.0) -> np.ndarray:
+    """2x3 matrix (pixel-index coordinates) of a small camera drift."""
+    m = cv2.getRotationMatrix2D((SIZE / 2, SIZE / 2), angle, 1.0)
+    m[:, 2] += (dx, dy)
+    return m
+
+
+def _moved(uv: tuple[float, float], m: np.ndarray) -> tuple[float, float]:
+    """Where a COLMAP-convention position goes under `m`."""
+    x, y = m @ np.array([uv[0] - 0.5, uv[1] - 0.5, 1.0])
+    return float(x + 0.5), float(y + 0.5)
+
+
+def _epoch(base: np.ndarray, m: np.ndarray, gain=1.0, shadow=False) -> Image.Image:
+    img = cv2.warpAffine(
+        base.astype(np.float32),
+        m,
+        (SIZE, SIZE),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REFLECT,
+    )
+    img = img * gain + (1 - gain) * 100
+    if shadow:
+        img[:, 250:] *= 0.5  # a shadow over the right part
+    return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+
+
+MOTIONS = {
+    "epoch1.png": _motion(8.3, -5.6, 0.6),
+    "epoch2.png": _motion(-12.7, 9.1, -1.0),
+}
+
+
+@pytest.fixture()
+def scene(tmp_path):
+    """Two cameras with three epochs each, a top-level image, points in epoch 0."""
+    for cam, seed in (("camA", 1), ("camB", 2)):
+        (tmp_path / cam).mkdir()
+        base = _texture(seed)
+        _epoch(base, _motion(0, 0)).save(tmp_path / cam / "epoch0.png")
+        _epoch(base, MOTIONS["epoch1.png"]).save(tmp_path / cam / "epoch1.png")
+        _epoch(base, MOTIONS["epoch2.png"], gain=0.8, shadow=True).save(
+            tmp_path / cam / "epoch2.png"
+        )
+    Image.fromarray(np.zeros((40, 40), np.uint8)).save(tmp_path / "top.png")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    for label, uv in POINTS.items():
+        project.points[label] = Point(label, observations={"camA/epoch0.png": uv})
+    return project
+
+
+def _error(project, label, image) -> float:
+    uv = project.points[label].observations[image]
+    true = _moved(POINTS[label], MOTIONS[image.split("/")[1]])
+    return float(np.hypot(uv[0] - true[0], uv[1] - true[1]))
+
+
+def test_series_key_and_grouping():
+    assert series_key("p2/a.jpg") == "p2" and series_key("a.jpg") is None
+    names = ["p3/b.jpg", "p2/z.jpg", "p2/a.jpg", "top.jpg", "alone/x.jpg"]
+    assert group_series(names) == {"p2": ["p2/a.jpg", "p2/z.jpg"]}
+
+
+def test_series_matching_finds_points_and_fits_a_drift(scene):
+    report = match_points(scene, mode="series")
+    assert report.count("accepted") == 12  # 6 points x 2 epochs
+    for image in ("camA/epoch1.png", "camA/epoch2.png"):
+        for label in POINTS:
+            assert _error(scene, label, image) < 0.4
+    drift = scene.drift["camA/epoch1.png"]["camA/epoch0.png"]
+    # the motion is a rotation and a shift: the simpler model is kept
+    assert drift.kind == "similarity" and drift.n == drift.n_inliers == 6
+    assert drift.rms_px < 0.5
+    assert all(o.image.startswith("camA/") for o in report.outcomes)  # camB untouched
+    assert any("homography" in line for line in report.summary())
+
+
+def test_a_single_point_gives_a_translation(scene):
+    report = match_points(scene, mode="series", labels=["P4"])
+    assert report.count("accepted") == 2
+    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "translation"
+
+
+def test_known_pairs_count_in_the_drift(scene):
+    true = _moved(POINTS["P0"], MOTIONS["epoch1.png"])
+    scene.points["P0"].observations["camA/epoch1.png"] = true  # measured by hand
+    match_points(scene, mode="series", labels=["P0", "P1"], images=["camA/epoch1.png"])
+    drift = scene.drift["camA/epoch1.png"]["camA/epoch0.png"]
+    assert drift.n == 2 and drift.n_inliers == 2
+
+
+def test_consensus_criteria_send_matches_to_review(scene):
+    strict = AcceptPolicy(mode="auto", max_consensus_px=0.02)  # absurdly tight
+    report = match_points(
+        scene, mode="series", policy=strict, images=["camA/epoch1.png"]
+    )
+    far = [o for o in report.outcomes if o.status == "pending"]
+    assert far and all("drift of the other points" in o.reason for o in far)
+
+
+def test_a_drift_from_too_few_points_goes_to_review(scene):
+    few = AcceptPolicy(mode="auto", min_drift_points=3)
+    report = match_points(scene, mode="series", labels=["P5"], policy=few)
+    assert report.count("pending") == 2
+    assert all("drift agrees with 1 points" in o.reason for o in report.outcomes)
+
+
+def test_series_prediction_survives_saving(scene, tmp_path):
+    match_points(scene, mode="series")
+    for point in scene.points.values():  # keep only the reference measurement
+        for name in ("camA/epoch1.png", "camA/epoch2.png"):
+            point.observations.pop(name, None)
+    save_project(scene, tmp_path / "p.json")
+    loaded = load_project(tmp_path / "p.json")
+    names = ["camA/epoch0.png", "camA/epoch1.png", "camA/epoch2.png"]
+    status = predict_point(
+        NoOrientation(), loaded.points["P2"], names, drift=loaded.drift
+    )
+    assert status["camA/epoch0.png"].source is None  # measured there
+    for name in names[1:]:
+        s = status[name]
+        assert s.source == "series"
+        true = _moved(POINTS["P2"], MOTIONS[name.split("/")[1]])
+        assert np.hypot(s.predicted[0] - true[0], s.predicted[1] - true[1]) < 1.0
+
+
+def test_points_without_a_measurement_are_reported(scene):
+    scene.points["NEW"] = Point("NEW")
+    report = match_points(scene, mode="series", labels=["NEW"])
+    assert (
+        report.skipped == [("NEW", "", "no measurement in series camA")]
+        or (
+            "NEW",
+            "",
+            "no measurement in series camB",
+        )
+        in report.skipped
+    )
+
+
+def test_fit_drift_rejects_an_outlier_and_grows_with_the_pairs():
+    ref = [(100.0, 100.0), (300.0, 120.0), (150.0, 300.0), (320.0, 310.0)]
+    pairs = [(r, (r[0] + 5.0, r[1] - 3.0)) for r in ref]
+    one = fit_drift(pairs[:1])
+    assert one.kind == "translation" and one.matrix[2] == pytest.approx(5.0)
+    assert fit_drift(pairs).kind == "similarity"
+    bad = [*pairs, ((200.0, 200.0), (260.0, 240.0))]  # a wrong match
+    drift = fit_drift(bad, tol=3.0)
+    assert drift.n == 5 and drift.n_inliers == 4
+    assert drift.apply((250.0, 250.0)) == pytest.approx((255.0, 247.0), abs=0.5)
+    assert fit_drift([]) is None
+
+
+def test_server_runs_series_matching(scene, tmp_path):
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    r = client.post("/api/match", json={"mode": "series", "labels": ["P4"]})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert {o["status"] for o in body["outcomes"]} == {"pending"}  # manual by default
+    assert body["drifts"][0]["kind"] == "translation"
+    detail = client.get("/api/points/P4").get_json()
+    assert detail["matches"]["camA/epoch1.png"]["status"] == "pending"
+
+
+def test_match_command_series_mode(scene, tmp_path, capsys):
+    from gcp_collimator.cli import main
+
+    path = tmp_path / "p.json"
+    save_project(scene, path)
+    main(
+        [
+            "match",
+            str(path),
+            "--mode",
+            "series",
+            "--labels",
+            "P4,P5",
+            "--policy",
+            "auto",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert "4 accepted" in out and "drift camA/epoch0.png" in out
+    assert "camA/epoch1.png" in load_project(path).points["P4"].observations
+
+
+def test_master_image_chooses_the_reference(scene):
+    for name in ("camA/epoch1.png",):  # the points are also measured at epoch 1
+        for label, uv in POINTS.items():
+            scene.points[label].observations[name] = _moved(uv, MOTIONS["epoch1.png"])
+    default = match_points(scene, mode="series", images=["camA/epoch2.png"])
+    assert {o.reference for o in default.outcomes} == {"camA/epoch0.png"}  # earliest
+    for point in scene.points.values():
+        point.matches.clear()
+        point.observations.pop("camA/epoch2.png", None)
+    master = match_points(
+        scene, mode="series", images=["camA/epoch2.png"], masters=["camA/epoch1.png"]
+    )
+    assert {o.reference for o in master.outcomes} == {"camA/epoch1.png"}
+    assert "camA/epoch1.png" in scene.drift["camA/epoch2.png"]
+    assert master.count("accepted") == 6
+
+
+def test_match_command_master_and_image_patterns(scene, tmp_path, capsys):
+    from gcp_collimator.cli import main
+
+    path = tmp_path / "p.json"
+    for label, uv in POINTS.items():  # measured at epoch 1 too
+        scene.points[label].observations["camA/epoch1.png"] = _moved(
+            uv, MOTIONS["epoch1.png"]
+        )
+    save_project(scene, path)
+    args = ["match", str(path), "--mode", "series", "--master", "*epoch1*"]
+    main([*args, "--images", "camA/*epoch2*", "--policy", "auto"])
+    out = capsys.readouterr().out
+    assert "6 accepted" in out and "camA/epoch1.png -> camA/epoch2.png" in out
+    with pytest.raises(SystemExit, match="no image matches"):
+        main([*args, "--images", "nothing*"])
+
+
+def test_series_master_endpoint_and_state(scene, tmp_path):
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    state = client.get("/api/state").get_json()
+    assert state["series"] == {
+        "camA": {"n": 3, "master": None},
+        "camB": {"n": 3, "master": None},
+    }
+    assert {im["name"]: im["series"] for im in state["images"]}[
+        "camA/epoch1.png"
+    ] == "camA"
+    r = client.post("/api/series/master", json={"image": "camA/epoch1.png"})
+    assert r.get_json()["series"]["camA"]["master"] == "camA/epoch1.png"
+    assert load_project(tmp_path / "p.json").series_masters == {
+        "camA": "camA/epoch1.png"
+    }
+    r = client.post("/api/series/master", json={"image": "top.png"})  # no series
+    assert r.status_code == 400
+    r = client.post("/api/series/master", json={"series": "camA", "clear": True})
+    assert r.get_json()["series"]["camA"]["master"] is None
+
+
+def test_master_is_used_by_default_once_set(scene):
+    scene.series_masters = {"camA": "camA/epoch1.png"}
+    for label, uv in POINTS.items():
+        scene.points[label].observations["camA/epoch1.png"] = _moved(
+            uv, MOTIONS["epoch1.png"]
+        )
+    report = match_points(scene, mode="series", images=["camA/epoch2.png"])
+    assert {o.reference for o in report.outcomes} == {"camA/epoch1.png"}
+
+
+def test_pending_count_is_in_the_state(scene, tmp_path):
+    match_points(
+        scene, mode="series", labels=["P4"], policy=AcceptPolicy(mode="manual")
+    )
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    points = {
+        p["label"]: p["pending"] for p in client.get("/api/state").get_json()["points"]
+    }
+    assert points["P4"] == 2 and points["P0"] == 0

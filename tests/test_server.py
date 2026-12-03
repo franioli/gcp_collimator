@@ -18,6 +18,7 @@ def test_api_roundtrip(tmp_path):
         "height": 30,
         "oriented": False,
         "focal": None,
+        "series": None,
     }
     assert client.post("/api/points", json={"label": "D63"}).status_code == 200
     r = client.put("/api/points/D63/observations/a.jpg", json={"x": 1.25, "y": 2.5})
