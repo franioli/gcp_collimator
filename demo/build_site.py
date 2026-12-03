@@ -1,0 +1,117 @@
+"""Build the static demo site (for GitHub Pages) from the committed demo files.
+
+    uv run --with pillow python demo/build_site.py [OUT_DIR]   (default: demo/_site)
+
+Inputs (all in demo/): images/, reconstruction.json (camera poses), collimation.json
+(the GCP project), demo.js (in-browser stand-in for the server API) and the front end
+of src/gcp_collimator/static. The output is plain files in demo/_site/ by default
+(git-ignored: the GitHub workflow builds it at each release).
+Nothing is sent anywhere and nothing is saved by the demo itself.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+DEMO = Path(__file__).resolve().parent
+STATIC = ROOT / "src" / "gcp_collimator" / "static"
+
+BANNER = (
+    '<div id="demo-banner">DEMO: this is a static demo of gcp-collimator. '
+    "Nothing you do is saved or sent anywhere, and reloading the page resets "
+    "everything. The images are a downscaled subset of the ENRICH dataset (see "
+    "demo/README.md). Use Markers… to try your own CSV files "
+    "(kept in this tab only).</div>"
+)
+
+BANNER_CSS = (
+    "<style>#demo-banner{position:fixed;top:0;left:0;right:0;z-index:1000;"
+    "padding:4px 10px;background:#b36b00;color:#fff;"
+    "font:600 12px system-ui,sans-serif;text-align:center}"
+    "body{padding-top:26px;box-sizing:border-box}"
+    "button:disabled{opacity:.35;cursor:not-allowed}</style>"
+)
+
+
+def image_list(recon: dict) -> list[dict]:
+    """Name, size and orientation of each demo image (sizes read from the files)."""
+    out = []
+    for f in sorted((DEMO / "images").glob("*.jpg")):
+        with Image.open(f) as im:
+            width, height = im.size
+        pose = recon["images"].get(f.name)
+        out.append(
+            {
+                "name": f.name,
+                "width": width,
+                "height": height,
+                "oriented": pose is not None,
+                "focal": pose["fx"] if pose else None,
+            }
+        )
+    return out
+
+
+def build(out: Path) -> None:
+    """Write the static site to `out`."""
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "static").mkdir(parents=True)
+    for f in STATIC.iterdir():
+        if f.suffix in {".css", ".js"} and f.name != "app.js":
+            shutil.copy(f, out / "static" / f.name)
+    # relative URLs: GitHub Pages project sites live under a sub-path
+    app = (STATIC / "app.js").read_text().replace('"/api/images/"', '"images/"')
+    (out / "static" / "app.js").write_text(app)
+    shutil.copy(DEMO / "demo.js", out / "static" / "demo.js")
+    shutil.copytree(DEMO / "images", out / "images")
+    # sample CSVs to import from Markers… (gcp_world.csv, gcp_observations.csv)
+    csvs = sorted(DEMO.glob("gcp_*.csv"))
+    if csvs:
+        (out / "examples").mkdir()
+        for f in csvs:
+            shutil.copy(f, out / "examples" / f.name)
+
+    recon = json.loads((DEMO / "reconstruction.json").read_text())
+    images = image_list(recon)
+    (out / "static" / "demo_images.js").write_text(
+        "window.DEMO_IMAGES = " + json.dumps(images, indent=1) + ";\n"
+    )
+    (out / "static" / "demo_recon.js").write_text(
+        "window.DEMO_RECON = " + json.dumps(recon) + ";\n"
+    )
+    project = json.loads((DEMO / "collimation.json").read_text())
+    (out / "static" / "demo_points.js").write_text(
+        "window.DEMO_POINTS = " + json.dumps(project["points"]) + ";\n"
+    )
+
+    html = (STATIC / "index.html").read_text()
+    html = html.replace('href="/static/style.css"', 'href="static/style.css"')
+    html = html.replace(
+        "<title>GCP collimator</title>", "<title>[DEMO] GCP collimator</title>"
+    )
+    html = html.replace(
+        '<script src="/static/app.js"></script>',
+        '<script src="static/demo_images.js"></script>\n'
+        '  <script src="static/demo_points.js"></script>\n'
+        '  <script src="static/demo_recon.js"></script>\n'
+        '  <script src="static/demo.js"></script>\n'
+        '  <script src="static/app.js"></script>',
+    )
+    # fixed bar: <body> is a flex row, so an in-flow banner would squeeze the layout
+    html = html.replace("</head>", BANNER_CSS + "</head>", 1)
+    html = html.replace("<body>", "<body>\n" + BANNER, 1)
+    (out / "index.html").write_text(html)
+    (out / ".nojekyll").write_text("")
+
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else DEMO / "_site"
+    build(target)
+    print("site written to", target)
