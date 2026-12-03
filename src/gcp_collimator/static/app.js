@@ -37,7 +37,58 @@ async function parseResponse(r) {
 }
 const pointUrl = (label) => "/api/points/" + encodeURIComponent(label);
 const obsUrl = (label, name) => pointUrl(label) + "/observations/" + encPath(name);
-const msg = (text) => { $("st-msg").textContent = text; };
+const STATUS_TIMEOUT_MS = { info: 3500, ok: 4500, warn: 7000, error: 0 };
+let statusTimer = null;
+let statusSerial = 0;
+
+function msg(text, { level = "info", persist = null, timeoutMs = null } = {}) {
+  const box = $("st-msg");
+  const content = text == null ? "" : String(text);
+  const serial = ++statusSerial;
+  if (statusTimer) {
+    clearTimeout(statusTimer);
+    statusTimer = null;
+  }
+  box.textContent = content;
+  box.className = "";
+  if (!content) return;
+  if (level === "info" && /^WARNING:/i.test(content)) level = "warn";
+  box.classList.add(`status-${level}`);
+  const sticky = persist == null ? (level === "warn" || level === "error") : !!persist;
+  const delay = timeoutMs == null ? (sticky ? 0 : (STATUS_TIMEOUT_MS[level] || STATUS_TIMEOUT_MS.info)) : timeoutMs;
+  if (delay > 0) {
+    statusTimer = setTimeout(() => {
+      if (serial === statusSerial) msg("");
+    }, delay);
+  }
+}
+
+function msgError(error, prefix = "") {
+  const detail = error && error.message ? error.message : String(error);
+  msg(prefix ? `${prefix}: ${detail}` : detail, { level: "error", persist: true });
+}
+
+async function withBusy(control, busyText, work) {
+  const element = typeof control === "string" ? $(control) : control;
+  if (!element) return work();
+  if (element.dataset.busy === "1") return null;
+  const previousDisabled = element.disabled;
+  const previousText = element.textContent;
+  element.dataset.busy = "1";
+  element.disabled = true;
+  element.classList.add("busy");
+  element.setAttribute("aria-busy", "true");
+  if (busyText) element.textContent = busyText;
+  try {
+    return await work();
+  } finally {
+    if (busyText && element.textContent === busyText) element.textContent = previousText;
+    element.disabled = previousDisabled;
+    element.classList.remove("busy");
+    element.removeAttribute("aria-busy");
+    delete element.dataset.busy;
+  }
+}
 
 async function refreshPoints() {
   const st = await api("GET", "/api/state");
@@ -74,15 +125,6 @@ const HIT_PX = 12; // a click this close (screen px) to a marker is "on" it
 const activePane = () => PANES[W.active];
 const visiblePanes = () => PANES.slice(0, W.layout);
 
-function paneButton(text, title) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "pane-btn";
-  b.textContent = text;
-  b.title = title;
-  return b;
-}
-
 class Pane {
   constructor(index) {
     this.index = index;
@@ -93,26 +135,11 @@ class Pane {
     this.lastSize = null;
     this.root = document.createElement("div");
     this.root.className = "pane";
-    const head = document.createElement("div");
-    head.className = "pane-head";
-    const prev = paneButton("‹", "previous image in this window");
-    const next = paneButton("›", "next image in this window");
-    this.title = document.createElement("span");
-    this.title.className = "pane-name";
-    this.state = document.createElement("span");
-    head.append(prev, next, this.title, this.state);
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d");
-    this.root.append(head, this.canvas);
+    this.root.append(this.canvas);
     $("panes").append(this.root);
 
-    const go = (delta) => {
-      setActive(this.index);
-      openImage(step(navList(), this.name, delta), true, this).catch((e) => msg(e.message));
-    };
-    prev.onclick = (e) => { e.currentTarget.blur(); go(-1); };
-    next.onclick = (e) => { e.currentTarget.blur(); go(+1); };
-    head.onclick = (e) => { if (e.target === head || e.target === this.title) setActive(this.index); };
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       setActive(this.index);
@@ -190,23 +217,6 @@ class Pane {
     this.render();
   }
 
-  updateHead() {
-    const st = statusOf(this.name);
-    let text = "", cls = "";
-    if (st.measured) {
-      text = "✔" + (st.residual_px != null ? ` ${st.residual_px.toFixed(2)} px` : "");
-      cls = st.residual_px > RESIDUAL_WARN_PX ? "bad" : "measured";
-    } else if (st.predicted) {
-      text = "◎ " + st.source; cls = "predicted";
-    } else if (st.epipolar && st.epipolar.length) {
-      text = "⋯ line"; cls = "epipolar";
-    }
-    const name = this.name || "no image";
-    if (this.title.textContent !== name) { this.title.textContent = name; this.title.title = name; }
-    if (this.state.textContent !== text) this.state.textContent = text;
-    if (this.state.className !== cls) this.state.className = cls;
-  }
-
   render() {
     const ctx = this.ctx, dpr = window.devicePixelRatio || 1;
     const [w, h] = this.size();
@@ -236,7 +246,6 @@ class Pane {
       ctx.fillText(this.index === 0 || S.images.length ? hint : "", w / 2, h / 2);
       ctx.textAlign = "start";
     }
-    this.updateHead();
     if (this === activePane()) updateStatus();
   }
 }
@@ -387,7 +396,7 @@ function setLayout(n, fill = true) {
   if (W.active >= W.layout) W.active = 0;
   if (W.pick && W.pick.pane.index >= W.layout) clearPick(true);
   setActive(W.active);
-  if (fill) fillPanes().catch((e) => msg(e.message));
+  if (fill) fillPanes().catch((e) => msgError(e));
 }
 
 for (let i = 0; i < MAX_PANES; i++) PANES.push(new Pane(i));
@@ -492,7 +501,12 @@ function updateStatus() {
   if (h && h.cursor && h.img) {
     const [x, y] = h.toImage(...h.cursor);
     $("st-cursor").textContent = `x ${x.toFixed(2)}  y ${y.toFixed(2)}`;
+  } else {
+    $("st-cursor").textContent = "";
   }
+  const canNavigate = !!pane.name && navList().length > 1;
+  $("btn-prev-image").disabled = !canNavigate;
+  $("btn-next-image").disabled = !canNavigate;
 }
 
 // -------------------------------------------------------------------- lists
@@ -600,7 +614,7 @@ function renderPoints() {
     box.onclick = (e) => e.stopPropagation();
     box.onchange = () => {
       box.blur(); // keep the keyboard shortcuts working
-      setCheck(p.label, box.checked).catch((err) => msg(err.message));
+      setCheck(p.label, box.checked).catch((err) => msgError(err));
     };
     chk.append(box);
     cell(tr, n || "", "num " + (n ? "measured" : "muted"));
@@ -608,9 +622,10 @@ function renderPoints() {
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(p.stats.reproj_px, 2), "num " + (bad ? "bad" : ""));
     cell(tr, fmt(p.stats.world_m, 3), "num");
-    tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msg(err.message));
+    tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
   }
+  renderWorkflowHints();
 }
 
 for (const th of $("points").querySelectorAll("th[data-key]")) {
@@ -650,9 +665,10 @@ function renderImages() {
     cell(tr, state, cls);
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(st.residual_px, 2), "num " + (bad ? "bad" : ""));
-    tr.onclick = (e) => clickImage(e, name).catch((err) => msg(err.message));
+    tr.onclick = (e) => clickImage(e, name).catch((err) => msgError(err));
     body.append(tr);
   }
+  renderWorkflowHints();
 }
 
 // ------------------------------------------------------------------ actions
@@ -679,7 +695,7 @@ async function openImage(name, keepZoom = true, pane = activePane(), fromSelecti
   const prevCentre = pane.toImage(vw / 2, vh / 2);
   msg("loading " + name + " …");
   let img;
-  try { img = await loadImage(name); } catch (e) { msg(e.message); return; }
+  try { img = await loadImage(name); } catch (e) { msgError(e); return; }
   if (token !== pane.token) return; // a later request won
   pane.name = name;
   pane.img = img;
@@ -818,7 +834,7 @@ async function deleteSelected() {
     r = await api("POST", "/api/points/delete", { labels });
   } catch (err) {
     // a failed delete must not go unnoticed: nothing was deleted
-    msg(err.message);
+    msgError(err);
     alert(`The points were NOT deleted.\n\n${err.message}`);
     return;
   }
@@ -860,6 +876,41 @@ function step(list, current, delta) {
   if (!list.length) return null;
   const i = list.indexOf(current);
   return list[(i + delta + list.length) % list.length];
+}
+
+function navigateActiveImage(delta) {
+  const pane = activePane();
+  if (!pane) return;
+  const next = step(navList(), pane.name, delta);
+  if (!next) return;
+  openImage(next, true, pane).catch((err) => msgError(err));
+}
+
+function zoomActive(factor) {
+  const pane = activePane();
+  if (!pane || !pane.img) return;
+  const [w, h] = pane.size();
+  const sx = w / 2;
+  const sy = h / 2;
+  pane.zoomAt(sx, sy, factor);
+  linkZoom(pane, sx, sy);
+}
+
+function fitActive() {
+  const pane = activePane();
+  if (!pane || !pane.img) return;
+  pane.fit();
+  linkZoom(pane);
+}
+
+function zoom100Active() {
+  const pane = activePane();
+  if (!pane || !pane.img) return;
+  const [w, h] = pane.size();
+  const sx = w / 2;
+  const sy = h / 2;
+  pane.zoomAt(sx, sy, 1 / pane.scale);
+  linkZoom(pane, sx, sy);
 }
 
 // ------------------------------------------------------------------- events
@@ -906,7 +957,7 @@ window.addEventListener("mouseup", (e) => {
     if (!inside) { pane.render(); msg("dropped outside the image: not moved"); return; }
     setObservation(pane.name, x, y).then(() => {
       if (W.pick) msg(`${S.label} moved, still picked: drag it again, or click elsewhere to release it`);
-    }).catch((err) => msg(err.message));
+    }).catch((err) => msgError(err));
     return;
   }
   if (drag.moved || e.target !== pane.canvas || !pane.img) return;
@@ -914,7 +965,7 @@ window.addEventListener("mouseup", (e) => {
   const sx = e.clientX - r.left, sy = e.clientY - r.top;
   const [x, y] = pane.toImage(sx, sy);
   if (x < 0 || y < 0 || x >= pane.img.naturalWidth || y >= pane.img.naturalHeight) return;
-  Promise.resolve(handleClick(pane, sx, sy, x, y)).catch((err) => msg(err.message));
+  Promise.resolve(handleClick(pane, sx, sy, x, y)).catch((err) => msgError(err));
 });
 
 window.addEventListener("keydown", (e) => {
@@ -922,7 +973,7 @@ window.addEventListener("keydown", (e) => {
   const labels = sortedPoints().map((p) => p.label);
   const pane = activePane();
   const st = statusOf(pane.name);
-  const run = (p) => p && p.catch && p.catch((err) => msg(err.message));
+  const run = (p) => p && p.catch && p.catch((err) => msgError(err));
   switch (e.key) {
     case "n": case "N": case "PageDown": run(openImage(step(navList(), pane.name, +1))); break;
     case "p": case "P": case "PageUp": run(openImage(step(navList(), pane.name, -1))); break;
@@ -983,7 +1034,15 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
-$("btn-delete-sel").onclick = (e) => { e.currentTarget.blur(); deleteSelected().catch((err) => msg(err.message)); };
+$("btn-delete-sel").onclick = (e) => { e.currentTarget.blur(); deleteSelected().catch((err) => msgError(err)); };
+$("btn-prev-image").onclick = (e) => { e.currentTarget.blur(); navigateActiveImage(-1); };
+$("btn-next-image").onclick = (e) => { e.currentTarget.blur(); navigateActiveImage(+1); };
+$("btn-zoom-in").onclick = (e) => { e.currentTarget.blur(); zoomActive(1.25); };
+$("btn-zoom-out").onclick = (e) => { e.currentTarget.blur(); zoomActive(1 / 1.25); };
+$("btn-zoom-100").onclick = (e) => { e.currentTarget.blur(); zoom100Active(); };
+$("btn-zoom-fit").onclick = (e) => { e.currentTarget.blur(); fitActive(); };
+$("btn-viewer-settings").onclick = (e) => { e.currentTarget.blur(); $("dlg-viewer-settings").showModal(); };
+$("vs-close").onclick = () => $("dlg-viewer-settings").close();
 
 $("add-point").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1014,6 +1073,51 @@ function renderSources(src) {
   }
 }
 
+function renderWorkflowHints() {
+  const hasImages = S.images.length > 0;
+  const hasReconstruction = !!S.sources.reconstruction;
+  const hasPoints = S.points.length > 0;
+  const hasSeries = Object.keys(S.series || {}).length > 0;
+  const pendingTotal = S.points.reduce((n, p) => n + (p.pending || 0), 0);
+  const measuredTotal = S.points.reduce((n, p) => n + Object.keys(p.observations || {}).length, 0);
+
+  $("import-hint").textContent = !hasImages
+    ? "Next: load an image folder with Images…"
+    : !hasReconstruction
+      ? "Optional next: load Reconstruction… to show predictions and epipolar guides."
+      : "Optional: use Markers… to merge points from files or another project.";
+
+  $("points-hint").textContent = !hasPoints
+    ? "Next: add points here or import them with Markers…"
+    : S.label
+      ? "Tip: Ctrl/Cmd-click selects multiple points; Shift-click selects a range."
+      : "Next: select a point to start measuring in images.";
+
+  $("images-hint").textContent = !hasPoints
+    ? "Select or create a point first, then measure it in images."
+    : !S.label
+      ? "Select a point in Points to focus this image list."
+      : !hasReconstruction
+        ? "Tip: load Reconstruction… for stronger guidance while measuring."
+        : "Tip: Ctrl-click toggles images and Shift-click selects a range.";
+
+  $("series-hint").textContent = !S.seriesMode
+    ? ""
+    : hasSeries
+      ? "Flow: set policy, choose a master image, then run Match series…"
+      : "No series folders detected (expected names like p2/…).";
+
+  $("review-hint").textContent = pendingTotal
+    ? "Open an item, then use ✓ / ✗ (or Y / X) to review quickly."
+    : "No pending matches yet. Run matching to populate this list.";
+
+  $("export-hint").textContent = !hasPoints
+    ? "Add or import points before exporting."
+    : !measuredTotal
+      ? "Measure points (or accept matches) before exporting image observations."
+      : "Choose a format and export the current project data.";
+}
+
 // Reload everything from the server, keeping the current point / image if
 // they still exist.
 async function reloadState() {
@@ -1033,10 +1137,10 @@ async function reloadState() {
   S.native = st.native_dialog;
   S.projectPath = st.project_path;
   $("project-path").textContent = st.project_path;
-  $("project-name").textContent = shortPath(st.project_path);
-  $("project-name").title = st.project_path;
+  $("project-crs-row").hidden = !st.sources.georeferenced;
   $("filter-row").hidden = $("scale-row").hidden = !S.oriented;
   renderSources(st.sources);
+  renderWorkflowHints();
   for (const pane of PANES) if (pane.name && !S.byName[pane.name]) { pane.name = null; pane.img = null; }
   const labels = sortedPoints().map((p) => p.label);
   if (S.label && !S.points.some((p) => p.label === S.label)) { S.label = null; S.detail = null; }
@@ -1167,19 +1271,17 @@ const DIALOG_TITLES = {
 };
 
 async function nativeBrowse() {
-  $("fd-native").disabled = true;
-  $("fd-native").textContent = "waiting for the system dialog …";
-  try {
-    const mode = F.kind === "project" ? "project" : "folder";
-    const r = await api("POST", "/api/native-dialog", { mode, start: F.path, title: DIALOG_TITLES[F.kind] });
-    if (r.path && F.kind === "project") await applyFolder(r.path); // a chosen file opens at once
-    else if (r.path) await browse(r.path);
-  } catch (e) {
-    $("fd-error").textContent = e.message;
-  } finally {
-    $("fd-native").disabled = false;
-    $("fd-native").textContent = "Browse… (system dialog)";
-  }
+  return withBusy("fd-native", "Waiting…", async () => {
+    try {
+      const mode = F.kind === "project" ? "project" : "folder";
+      const r = await api("POST", "/api/native-dialog", { mode, start: F.path, title: DIALOG_TITLES[F.kind] });
+      if (r.path && F.kind === "project") await applyFolder(r.path); // a chosen file opens at once
+      else if (r.path) await browse(r.path);
+    } catch (e) {
+      $("fd-error").textContent = e.message;
+      msgError(e, "System file dialog failed");
+    }
+  });
 }
 
 function openFolderDialog(kind) {
@@ -1202,11 +1304,13 @@ async function applyFolder(path) {
   $("fd-error").textContent = "";
   try {
     let text;
+    let level = "ok";
     if (F.kind === "project") {
       const r = await api("POST", "/api/project/open", { path });
       resetView();
       text = `project opened: ${r.n_images} images, ${r.n_points} points`;
       if (r.warnings.length) {
+        level = "warn";
         text += " - " + r.warnings.join("; ");
         alert("Project opened with warnings:\n\n" + r.warnings.join("\n") +
           "\n\nRe-point the inputs with Images… / Reconstruction….");
@@ -1222,9 +1326,10 @@ async function applyFolder(path) {
     }
     $("dlg-folder").close();
     await reloadState();
-    msg(text);
+    msg(text, { level, persist: level === "warn" });
   } catch (e) {
     $("fd-error").textContent = e.message;
+    msgError(e, "Import failed");
   }
 }
 
@@ -1248,8 +1353,8 @@ $("fd-go").onsubmit = (e) => {
   if (F.kind === "project" && value.toLowerCase().endsWith(".json")) applyFolder(value);
   else browse(value);
 };
-$("fd-ok").onclick = () => applyFolder($("fd-path").value);
-$("fd-clear").onclick = () => applyFolder(null);
+$("fd-ok").onclick = () => withBusy("fd-ok", F.kind === "project" ? "Opening…" : "Importing…", () => applyFolder($("fd-path").value));
+$("fd-clear").onclick = () => withBusy("fd-clear", "Removing…", () => applyFolder(null));
 $("fd-native").onclick = nativeBrowse;
 $("fd-cancel").onclick = () => $("dlg-folder").close();
 
@@ -1258,23 +1363,28 @@ $("mk-close").onclick = () => $("dlg-markers").close();
 $("mk-form").onsubmit = async (e) => {
   e.preventDefault();
   const result = $("mk-result");
-  result.className = "small";
-  result.textContent = "importing …";
   try {
-    const r = await parseResponse(await fetch("/api/import/markers", { method: "POST", body: new FormData(e.target) }));
-    // one sentence per line; green: all used, orange: something left out, red: nothing usable
-    result.replaceChildren(...r.summary.map((line) => {
-      const div = document.createElement("div");
-      div.textContent = line;
-      if (r.unmatched.length && /not loaded|skipped/.test(line)) div.title = "images not loaded:\n" + r.unmatched.join("\n");
-      return div;
-    }));
-    result.className = "small " + { ok: "measured", note: "predicted", problem: "bad" }[r.level];
-    e.target.reset();
-    await reloadState();
+    await withBusy(e.target.querySelector("button[type='submit']"), "Importing…", async () => {
+      result.className = "small";
+      result.textContent = "Importing markers…";
+      const r = await parseResponse(await fetch("/api/import/markers", { method: "POST", body: new FormData(e.target) }));
+      // one sentence per line; green: all used, orange: something left out, red: nothing usable
+      result.replaceChildren(...r.summary.map((line) => {
+        const div = document.createElement("div");
+        div.textContent = line;
+        if (r.unmatched.length && /not loaded|skipped/.test(line)) div.title = "images not loaded:\n" + r.unmatched.join("\n");
+        return div;
+      }));
+      result.className = "small " + { ok: "measured", note: "predicted", problem: "bad" }[r.level];
+      e.target.reset();
+      await reloadState();
+      const level = r.level === "problem" ? "warn" : "ok";
+      msg("Markers import completed", { level, persist: level === "warn" });
+    });
   } catch (err) {
     result.textContent = err.message;
     result.className = "small bad";
+    msgError(err, "Markers import failed");
   }
 };
 
@@ -1317,34 +1427,40 @@ $("crs").onchange = async () => {
     S.crs = (await api("PUT", "/api/crs", { crs: $("crs").value })).crs;
     $("crs").value = S.crs || "";
     renderExportNote();
-    msg(S.crs ? "CRS set" : "CRS cleared");
+    msg(S.crs ? "Project CRS updated" : "Project CRS cleared", { level: "ok" });
   } catch (e) {
-    msg(e.message);
+    msgError(e);
   }
 };
 
 $("btn-export").onclick = async () => {
   const format = $("export-format").value;
   if (!format) return;
-  if (!S.native) { window.location.href = "/api/export?format=" + encodeURIComponent(format); return; }
-  $("btn-export").disabled = true;
-  msg("choose where to save …");
+  if (!S.native) {
+    msg("Starting browser download…", { level: "info" });
+    window.location.href = "/api/export?format=" + encodeURIComponent(format);
+    return;
+  }
   try {
-    const r = await api("POST", "/api/export/save", { format, start: lastExportDir });
-    if (r.path) {
-      lastExportDir = r.folder;
-      msg("exported to " + r.path + (r.warnings.length ? " - " + r.warnings.join(" ") : ""));
-    } else msg("export cancelled");
+    await withBusy("btn-export", "Exporting…", async () => {
+      msg("Choose where to save the exported file…", { level: "info" });
+      const r = await api("POST", "/api/export/save", { format, start: lastExportDir });
+      if (r.path) {
+        lastExportDir = r.folder;
+        const text = "exported to " + r.path + (r.warnings.length ? " - " + r.warnings.join(" ") : "");
+        msg(text, { level: r.warnings.length ? "warn" : "ok", persist: !!r.warnings.length });
+      } else {
+        msg("Export cancelled", { level: "warn" });
+      }
+    });
   } catch (e) {
-    msg(e.message);
-  } finally {
-    $("btn-export").disabled = false;
+    msgError(e, "Export failed");
   }
 };
 
 // --------------------------------------------------------------------- init
 setLayout(Number(localStorage.getItem("layout")) || 1);
-loadFormats().then(reloadState).catch((e) => msg(e.message));
+loadFormats().then(reloadState).catch((e) => msgError(e));
 
 // ------------------------------------------------------------------- series
 // Series = first folder of an image name (p2/…): one camera at several epochs.
@@ -1372,10 +1488,11 @@ function renderSeries() {
     tr.onclick = () => {
       const first = S.images.find((im) => im.series === key);
       const target = g.master || (first && first.name);
-      if (target) openImage(target).catch((err) => msg(err.message));
+      if (target) openImage(target).catch((err) => msgError(err));
     };
     body.append(tr);
   }
+  renderWorkflowHints();
 }
 
 function updateMasterButton() {
@@ -1389,13 +1506,13 @@ function updateMasterButton() {
 async function toggleMaster() {
   const name = activePane().name;
   const key = seriesOf(name);
-  if (!key) { msg("the active image is not in a series folder (e.g. p2/…)"); return; }
+  if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return; }
   if (S.series[key].master === name) {
     await api("POST", "/api/series/master", { series: key, clear: true });
-    msg(`${key}: master cleared`);
+    msg(`${key}: master cleared`, { level: "ok" });
   } else {
     await api("POST", "/api/series/master", { image: name });
-    msg(`${key}: master is now ${name}`);
+    msg(`${key}: master is now ${name}`, { level: "ok" });
   }
   await reloadState();
 }
@@ -1403,10 +1520,10 @@ async function toggleMaster() {
 // Runs a matching request; the report goes to the status line, the new matches
 // and measurements to the lists and the images.
 async function runMatch(body, what) {
-  msg(`${what}…`);
+  msg(`${what}…`, { level: "info", timeoutMs: 0 });
   const report = await api("POST", "/api/match", body);
   await reloadState();
-  msg(report.summary.join(" · "));
+  msg(report.summary.join(" · "), { level: "ok" });
   return report;
 }
 
@@ -1425,9 +1542,9 @@ async function matchActive() {
 
 async function matchSeries() {
   const key = seriesOf(activePane().name);
-  if (!key) { msg("the active image is not in a series folder (e.g. p2/…)"); return; }
+  if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return; }
   const labels = S.sel.size ? [...S.sel] : S.label ? [S.label] : [];
-  if (!labels.length) { msg("select a point first"); return; }
+  if (!labels.length) { msg("Select a point first", { level: "warn" }); return; }
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
     `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
@@ -1449,17 +1566,17 @@ function reviewActive(status) {
   const pane = activePane();
   const m = pendingOf()[pane.name];
   if (!S.label || !m || m.status !== "pending") {
-    msg("no pending match of the active point in this image");
+    msg("No pending match of the active point in this image", { level: "warn" });
     return Promise.resolve();
   }
-  return reviewMatch(S.label, pane.name, status).then(() => msg(`${S.label} in ${shortPath(pane.name)}: ${status}`));
+  return reviewMatch(S.label, pane.name, status).then(() => msg(`${S.label} in ${shortPath(pane.name)}: ${status}`, { level: "ok" }));
 }
 
 async function reviewAll(status) {
   const names = Object.keys(pendingOf()).filter((n) => pendingOf()[n].status === "pending");
   for (const name of names) await api("POST", "/api/match/review", { label: S.label, image: name, status });
   await reloadState();
-  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`);
+  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`, { level: "ok" });
 }
 
 function renderReview() {
@@ -1478,6 +1595,7 @@ function renderReview() {
     li.className = "dim";
     li.textContent = S.label ? `no pending matches for ${S.label}` : "select a point";
     list.append(li);
+    renderWorkflowHints();
     return;
   }
   for (const [name, m] of pending) {
@@ -1492,23 +1610,24 @@ function renderReview() {
     const ok = document.createElement("button");
     ok.textContent = "✓";
     ok.title = "accept (Y)";
-    ok.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "accepted").catch((err) => msg(err.message)); };
+    ok.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "accepted").catch((err) => msgError(err)); };
     const no = document.createElement("button");
     no.textContent = "✗";
     no.className = "danger";
     no.title = "reject (X)";
-    no.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "rejected").catch((err) => msg(err.message)); };
+    no.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "rejected").catch((err) => msgError(err)); };
     li.append(text, info, ok, no);
-    li.onclick = () => openImage(name).catch((err) => msg(err.message));
+    li.onclick = () => openImage(name).catch((err) => msgError(err));
     if (m.reason) li.classList.add("bad");
     list.append(li);
   }
+  renderWorkflowHints();
 }
 
-$("btn-master").onclick = () => toggleMaster().catch((err) => msg(err.message));
-$("btn-match-series").onclick = () => matchSeries().catch((err) => msg(err.message));
-$("btn-accept-all").onclick = () => reviewAll("accepted").catch((err) => msg(err.message));
-$("btn-reject-all").onclick = () => reviewAll("rejected").catch((err) => msg(err.message));
+$("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => toggleMaster()).catch((err) => msgError(err));
+$("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchSeries()).catch((err) => msgError(err));
+$("btn-accept-all").onclick = () => withBusy("btn-accept-all", "Accepting…", () => reviewAll("accepted")).catch((err) => msgError(err));
+$("btn-reject-all").onclick = () => withBusy("btn-reject-all", "Rejecting…", () => reviewAll("rejected")).catch((err) => msgError(err));
 
 // ------------------------------------------------------------- side panel width
 // Drag the bar between the side panel and the windows; the width is kept per browser.
@@ -1545,5 +1664,5 @@ $("resizer").addEventListener("dblclick", () => {
 
 $("project-type").onchange = () => {
   const value = { auto: null, series: true, block: false }[$("project-type").value];
-  api("POST", "/api/project/series", { enabled: value }).then(() => reloadState()).catch((err) => msg(err.message));
+  api("POST", "/api/project/series", { enabled: value }).then(() => reloadState()).catch((err) => msgError(err));
 };
