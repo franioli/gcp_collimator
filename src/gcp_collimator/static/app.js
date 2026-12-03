@@ -645,7 +645,8 @@ function renderImages() {
     } else if (!S.byName[name].oriented && S.oriented) {
       tr.classList.add("dim"); state = "not oriented";
     }
-    cell(tr, name, "name").title = name;
+    // the table shows the bare image name; the full path (folder included) is the tooltip
+    cell(tr, name.split("/").pop().replace(/\.[^.]+$/, ""), "name").title = name;
     cell(tr, state, cls);
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(st.residual_px, 2), "num " + (bad ? "bad" : ""));
@@ -1022,6 +1023,8 @@ async function reloadState() {
   S.points = st.points;
   S.summary = st.summary;
   S.series = st.series || {};
+  S.seriesMode = st.series_mode;
+  $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";
   renderExportNote();
@@ -1354,8 +1357,8 @@ function pendingOf() {
 
 function renderSeries() {
   const keys = Object.keys(S.series).sort(byLabel);
-  $("series-section").hidden = !keys.length;
-  $("series-note").textContent = keys.length ? `${keys.length} series` : "";
+  $("series-section").hidden = !S.seriesMode;
+  $("series-note").textContent = keys.length ? `${keys.length} series` : "no series folders found";
   const body = $("series-table").tBodies[0];
   body.replaceChildren();
   const current = seriesOf(activePane().name);
@@ -1412,7 +1415,8 @@ async function matchActive() {
   const pane = activePane();
   if (!S.label) { msg("select a point first"); return; }
   const key = seriesOf(pane.name);
-  const mode = key && S.series[key].n > 1 ? "series" : "block";
+  // series only in a series project; a block project with sub-folders stays block
+  const mode = S.seriesMode && key && S.series[key].n > 1 ? "series" : "block";
   await runMatch(
     { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" } },
     `matching ${S.label} in ${shortPath(pane.name)}`,
@@ -1505,3 +1509,41 @@ $("btn-master").onclick = () => toggleMaster().catch((err) => msg(err.message));
 $("btn-match-series").onclick = () => matchSeries().catch((err) => msg(err.message));
 $("btn-accept-all").onclick = () => reviewAll("accepted").catch((err) => msg(err.message));
 $("btn-reject-all").onclick = () => reviewAll("rejected").catch((err) => msg(err.message));
+
+// ------------------------------------------------------------- side panel width
+// Drag the bar between the side panel and the windows; the width is kept per browser.
+const SIDEBAR_KEY = "gcp-collimator.sidebar-width";
+const SIDEBAR_DEFAULT = 360;
+function setSidebarWidth(px) {
+  const w = Math.min(Math.max(px, 240), Math.floor(window.innerWidth * 0.8));
+  document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
+  return w;
+}
+try {
+  const saved = Number(localStorage.getItem(SIDEBAR_KEY));
+  if (saved) setSidebarWidth(saved);
+} catch (e) { /* storage unavailable: keep the default */ }
+$("resizer").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const bar = $("resizer");
+  bar.setPointerCapture(e.pointerId);
+  bar.classList.add("dragging");
+  const move = (ev) => setSidebarWidth(ev.clientX);
+  const up = (ev) => {
+    bar.removeEventListener("pointermove", move);
+    bar.removeEventListener("pointerup", up);
+    bar.classList.remove("dragging");
+    try { localStorage.setItem(SIDEBAR_KEY, String(Math.round($("sidebar").getBoundingClientRect().width))); } catch (err) { /* ignore */ }
+  };
+  bar.addEventListener("pointermove", move);
+  bar.addEventListener("pointerup", up);
+});
+$("resizer").addEventListener("dblclick", () => {
+  document.documentElement.style.removeProperty("--sidebar-w");
+  try { localStorage.removeItem(SIDEBAR_KEY); } catch (err) { /* ignore */ }
+});
+
+$("project-type").onchange = () => {
+  const value = { auto: null, series: true, block: false }[$("project-type").value];
+  api("POST", "/api/project/series", { enabled: value }).then(() => reloadState()).catch((err) => msg(err.message));
+};

@@ -11,7 +11,9 @@ as the `AcceptPolicy` says. See `PLAN_MATCHING.md`.
 from __future__ import annotations
 
 import functools
+import logging
 import math
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -32,6 +34,8 @@ from .orientation import Orientation
 from .predict import ImageStatus, predict_point
 from .project import Drift, Match, Point, Project
 from .series import Pair, fit_drift, group_series
+
+logger = logging.getLogger(__name__)
 
 PRESETS: dict[str, MatchParams] = {
     "zncc": DEFAULT_PARAMS,
@@ -281,7 +285,13 @@ def _record(
     """Store a match in the point (if found) and add it to the report."""
     if result.uv is None:
         decision, reason = "failed", ", ".join(result.flags)
+        logger.debug("%s in %s: not found (%s)", label, image, reason)
     else:
+        logger.debug(
+            "%s in %s: %s, peak ratio %.2f, score %.2f, from %s%s",
+            label, image, decision, result.peak_ratio, result.score, reference,
+            f" ({reason})" if reason else "",
+        )  # fmt: skip
         point.matches[image] = Match(
             result.uv,
             decision,
@@ -390,11 +400,19 @@ def match_points(
     wanted = list(images) if images is not None else names
     selected = list(labels) if labels is not None else list(project.points)
     report = MatchReport()
+    started = time.perf_counter()
+    logger.info(
+        "matching, %s mode: %d point(s), %d image(s) searched, method %s, policy %s",
+        mode, len(selected), len(wanted), _method_name(params), policy.mode,
+    )  # fmt: skip
+    logger.debug("parameters: %s", params)
+    logger.debug("policy: %s", policy)
     if mode == "series":
         _match_series(
             project, folder, selected, wanted, params, policy, retry_rejected,
             series_radius, local_radius, references, masters, report,
         )  # fmt: skip
+        _log_report(report, started)
         return report
     if orientation is None:
         orientation = load_orientation(project)[0]
@@ -406,7 +424,9 @@ def match_points(
         reference = _reference(point, status, set(names))
         if reference is None:
             report.skipped.append((label, "", "no measurement"))
+            logger.info("%s: no measurement, skipped", label)
             continue
+        logger.debug("%s: template from %s", label, reference)
         ref_img = _load_gray(str(folder / reference))
         ref_uv = point.observations[reference]
         for name in wanted:
@@ -431,7 +451,30 @@ def match_points(
                 report, point, label, name, reference, guess, result,
                 decision, reason, st.source or "", _method_name(params),
             )  # fmt: skip
+    _log_report(report, started)
     return report
+
+
+def _log_report(report: MatchReport, started: float) -> None:
+    """Log the result of a run: counts, skipped, a warning for the points not found."""
+    logger.info("done in %.1f s", time.perf_counter() - started)
+    for line in report.summary():
+        if line.startswith("drift"):
+            logger.debug(line)
+        else:
+            logger.info(line)
+    lost = [o for o in report.outcomes if o.status == "failed"]
+    if lost:
+        first = lost[0]
+        logger.warning(
+            "%d match(es) not found, e.g. %s in %s (%s)",
+            len(lost), first.label, first.image, first.reason,
+        )  # fmt: skip
+    pending = report.count("pending")
+    if pending:
+        logger.info(
+            "%d match(es) wait for review (accept with Y, reject with X)", pending
+        )
 
 
 def _series_reference(
@@ -474,8 +517,18 @@ def _match_series(
     local = replace(params, search_radius=local_radius)
     method = "series/" + _method_name(params)
     no_reference: set[tuple[str, str]] = set()
+    wanted_set = set(wanted)
     for key, members in group_series(names).items():
-        for target in (m for m in members if m in set(wanted)):
+        targets = [m for m in members if m in wanted_set]
+        logger.info(
+            "series %s: %d image(s) to search (%d in the series)",
+            key,
+            len(targets),
+            len(members),
+        )
+        for index, target in enumerate(targets):
+            if index and index % 25 == 0:
+                logger.info("series %s: %d of %d images", key, index, len(targets))
             by_ref: dict[str, list[str]] = {}
             pairs: dict[str, list[Pair]] = {}
             for label in labels:
@@ -486,6 +539,9 @@ def _match_series(
                 if ref is None:
                     if (label, key) not in no_reference:
                         no_reference.add((label, key))
+                        logger.info(
+                            "%s: not measured in series %s, skipped", label, key
+                        )
                         report.skipped.append(
                             (label, "", f"no measurement in series {key}")
                         )
@@ -516,6 +572,15 @@ def _match_series(
                 if drift is not None:
                     project.drift.setdefault(target, {})[ref] = drift
                     report.drifts.append((target, ref, drift))
+                    logger.debug(
+                        "drift %s -> %s: %s from %d of %d points, rms %.2f px",
+                        ref, target, drift.kind, drift.n_inliers, drift.n, drift.rms_px,
+                    )  # fmt: skip
+                else:
+                    logger.debug(
+                        "%s: no drift, no point matched with peak ratio >= %.2f",
+                        target, policy.min_peak_ratio,
+                    )  # fmt: skip
                 for label in group:
                     point = project.points[label]
                     uv = point.observations[ref]

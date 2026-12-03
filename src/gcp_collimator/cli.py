@@ -5,6 +5,9 @@ New session:    gcp-collimator IMAGE_DIR --project gcps.json [--reconstruction .
 Resume session: gcp-collimator gcps.json
 Match points:   gcp-collimator match gcps.json [--labels A,B] [--policy auto]
                 (template matching in the other images, needs the `match` extra)
+
+The log goes to stderr (level: `--log-level`, or GCP_COLLIMATOR_LOG_LEVEL; default
+INFO) and to the app's log panel; stdout carries only results.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from pathlib import Path
 from . import __version__
 from .api import export_file, import_file, merge_imported, scan_images
 from .interop import FORMATS, Imported
+from .log import ENV_LEVEL, LEVELS, setup_logging
 from .project import (
     CSV_STYLES,
     Project,
@@ -32,6 +36,20 @@ from .project import (
     save_project,
 )
 from .server import Session, create_app
+
+logger = logging.getLogger(__name__)
+
+
+def _log_options(p: argparse.ArgumentParser) -> None:
+    """The logging options shared by the app and the `match` command."""
+    p.add_argument(
+        "--log-level",
+        type=str.upper,
+        choices=LEVELS,
+        help=f"verbosity of the log on stderr and in the app (default: ${ENV_LEVEL}, "
+        "else INFO)",
+    )
+    p.add_argument("--log-file", type=Path, help="also write the log to this file")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -121,6 +139,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 inside Docker")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true")
+    _log_options(p)
     return p
 
 
@@ -197,7 +216,9 @@ def _match_command(argv: list[str]) -> None:
         "leaving them pending",
     )
     p.add_argument("--retry-rejected", action="store_true")
+    _log_options(p)
     args = p.parse_args(argv)
+    setup_logging(args.log_level, str(args.log_file) if args.log_file else None)
     if not args.project.is_file():
         sys.exit(f"no such project: {args.project}")
     project = load_project(args.project)
@@ -254,6 +275,7 @@ def main(argv: list[str] | None = None) -> None:
         _match_command(argv[1:])
         return
     args = _parser().parse_args(argv)
+    setup_logging(args.log_level, str(args.log_file) if args.log_file else None)
     image_dir = args.source
     if image_dir is not None and image_dir.suffix.lower() == ".json":
         if args.project is not None:
@@ -323,7 +345,7 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(f"cannot export: {err}")
         print(f"written {args.export_file}")
         for w in warnings:
-            print(f"warning: {w}")
+            logger.warning("%s", w)
         return
 
     if args.export_csv is not None:
@@ -331,20 +353,12 @@ def main(argv: list[str] | None = None) -> None:
         print(f"written {args.export_csv}")
         return
 
-    session = Session(project, args.project)
-    for warning in session.warnings:
-        print(f"warning: {warning}")
+    session = Session(project, args.project)  # logs the project and its warnings
     session.save()
-    n_oriented = sum(im["oriented"] for im in session.images)
-    print(
-        f"{len(session.images)} images ({n_oriented} oriented), "
-        f"{len(project.points)} points, project: {args.project.resolve()}"
-    )
     url = f"http://{args.host}:{args.port}/"
-    print(f"open {url}  (Ctrl+C to stop)")
+    logger.info("open %s  (Ctrl+C to stop)", url)
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, (url,)).start()
-    logging.getLogger("werkzeug").setLevel(logging.WARNING)
     create_app(session).run(host=args.host, port=args.port, threaded=True)
 
 

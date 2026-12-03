@@ -9,6 +9,7 @@ points: estimated here from the point pairs (`fit_drift`). See PLAN_MATCHING.md.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterable, Sequence
 
@@ -22,6 +23,7 @@ from .project import Drift
 _MAX_SCALE_CHANGE = 0.1
 _MAX_ROTATION_DEG = 10.0
 Pair = tuple[tuple[float, float], tuple[float, float]]  # reference uv, target uv
+logger = logging.getLogger(__name__)
 
 
 def series_key(name: str) -> str | None:
@@ -132,6 +134,11 @@ def fit_drift(pairs: Sequence[Pair], tol: float = 3.0) -> Drift | None:
         better = drift.n_inliers > best.n_inliers or (
             drift.n_inliers == best.n_inliers and drift.rms_px <= 0.8 * best.rms_px
         )
+        logger.debug(
+            "drift candidate %s: %d of %d pairs, rms %.2f px%s",
+            drift.kind, drift.n_inliers, drift.n, drift.rms_px,
+            "" if better else " (not better than the simpler model)",
+        )  # fmt: skip
         if better:
             best = drift
     return best

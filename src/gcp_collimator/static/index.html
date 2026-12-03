@@ -107,6 +107,13 @@
       <label id="filter-row" class="option" hidden>
         <input type="checkbox" id="only-visible" checked> only images that may see the point
       </label>
+      <label class="option small" title="series project: shows the Series panel (folders of one camera at several epochs). Auto: decided from the folders.">project type
+        <select id="project-type">
+          <option value="auto">auto (from the folders)</option>
+          <option value="series">series project</option>
+          <option value="block">block project (no series)</option>
+        </select>
+      </label>
       <label id="scale-row" class="option" hidden>
         <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
       </label>
@@ -213,6 +220,7 @@
       </table>
     </details>
   </aside>
+  <div id="resizer" title="drag to resize the side panel (double-click to reset)"></div>
   <main>
     <div id="toolbar">
       <span class="muted small">Windows</span>

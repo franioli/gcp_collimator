@@ -1,7 +1,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; color: #ddd; background: #1e1e1e; }
 body { display: flex; }
-#sidebar { width: 360px; flex: none; overflow-y: auto; padding: 8px; background: #252526; border-right: 1px solid #333; }
+#sidebar { width: var(--sidebar-w, 360px); flex: none; overflow-y: auto; padding: 8px; background: #252526; border-right: 1px solid #333; }
+#resizer { width: 5px; flex: none; cursor: col-resize; background: #333; }
+#resizer:hover, #resizer.dragging { background: #0e639c; }
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #toolbar { display: flex; align-items: center; gap: 6px; padding: 3px 8px; background: #252526; border-bottom: 1px solid #333; }
 #toolbar .option { margin: 0 0 0 8px; }
@@ -74,7 +76,7 @@ button.secondary:hover { background: #505050; }
 #fd-native { font-size: 13px; padding: 6px 12px; }
 .folder-list li.file::before { content: "📄 "; }
 .folder-list li.selected { background: #094771; }
-.tablebox { max-height: 34vh; overflow-y: auto; border: 1px solid #333; }
+.tablebox { max-height: 34vh; overflow: auto; border: 1px solid #333; resize: vertical; min-height: 60px; }
 .grid { width: 100%; border-collapse: collapse; font-size: 12px; }
 .grid th { position: sticky; top: 0; background: #2d2d30; text-align: left; font-weight: 600; color: #aaa; padding: 3px 6px; border-bottom: 1px solid #444; white-space: nowrap; }
 .grid th[data-key] { cursor: pointer; user-select: none; }
