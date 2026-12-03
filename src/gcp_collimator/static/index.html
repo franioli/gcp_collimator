@@ -11,18 +11,35 @@
     <section>
       <h2>Project</h2>
       <div class="buttons">
-        <button id="btn-open" type="button" title="Open a collimation project (.json): restores images, reconstruction and markers">Open project…</button>
+        <button id="btn-open" type="button" title="Open a collimation project (.json) and restore images, reconstruction, and markers">Open project…</button>
       </div>
-      <p id="project-name" class="muted small"></p>
+      <div class="project-settings">
+        <label class="project-setting small" title="series project: shows the Series panel (folders of one camera at several epochs). Auto: decided from the folders.">
+          <span>Project mode</span>
+          <select id="project-type">
+            <option value="auto">auto (from the folders)</option>
+            <option value="series">series project</option>
+            <option value="block">block project (no series)</option>
+          </select>
+        </label>
+        <label id="project-crs-row" class="project-setting small" hidden>
+          <span>Project CRS</span>
+          <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
+            title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
+        </label>
+      </div>
+      <p class="muted small">Project CRS is optional: use it only for georeferenced projects, mostly when exporting to other software.</p>
+      <p class="muted small">Autosaved to <span id="project-path"></span></p>
     </section>
     <section>
       <h2>Import</h2>
       <div class="buttons">
-        <button id="btn-images" type="button">Images…</button>
-        <button id="btn-reconstruction" type="button">Reconstruction…</button>
-        <button id="btn-markers" type="button">Markers…</button>
+        <button id="btn-images" type="button" title="Import the image folder">Images…</button>
+        <button id="btn-reconstruction" type="button" title="Import a COLMAP sparse model folder">Reconstruction…</button>
+        <button id="btn-markers" type="button" title="Import marker coordinates from CSV, project JSON, or another software format">Markers…</button>
       </div>
       <p id="sources" class="muted small"></p>
+      <p id="import-hint" class="muted small hint"></p>
     </section>
     <section>
       <h2>Points <span id="point-counts" class="muted small"></span></h2>
@@ -63,6 +80,21 @@
         </tr></thead>
         <tbody></tbody>
       </table>
+      <p id="points-hint" class="muted small hint"></p>
+    </section>
+    <section id="images-section">
+      <h2>Images <span id="active-label" class="muted"></span></h2>
+      <div class="tablebox">
+        <table id="images" class="grid">
+          <thead><tr>
+            <th>Image</th>
+            <th title="measured / predicted position / epipolar line">State</th>
+            <th class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="images-hint" class="muted small hint"></p>
     </section>
     <section id="series-section" hidden>
       <h2>Series <span id="series-note" class="muted small"></span></h2>
@@ -70,16 +102,22 @@
         different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
         points are measured: templates are cut there and searched in the other
         images of the series.</p>
-      <div class="buttons">
-        <button id="btn-master" type="button" title="the image of the active window becomes the master of its series (press again to clear)">Master = this image</button>
-        <button id="btn-match-series" type="button" title="find the selected points (or the active one) in the other images of the active series">Match series…</button>
+      <div class="series-controls">
+        <label class="series-setting small">Match policy
+          <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted">
+            <option value="manual">manual: review every match</option>
+            <option value="auto">auto: accept the ones that pass</option>
+          </select>
+        </label>
+        <div class="series-action">
+          <span class="series-action-title small">Master image</span>
+          <button id="btn-master" type="button" title="Set the active image as the series master (press again to clear)">Master = this image</button>
+        </div>
+        <div class="series-action">
+          <span class="series-action-title small">Run matching</span>
+          <button id="btn-match-series" type="button" title="Run series matching for selected points (or the active point)">Match series…</button>
+        </div>
       </div>
-      <label class="option small">policy
-        <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted">
-          <option value="manual">manual: review every match</option>
-          <option value="auto">auto: accept the ones that pass</option>
-        </select>
-      </label>
       <div class="tablebox">
         <table id="series-table" class="grid">
           <thead><tr>
@@ -90,6 +128,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <p id="series-hint" class="muted small hint"></p>
     </section>
     <section id="review-section">
       <h2>Review <span id="review-count" class="muted small"></span></h2>
@@ -101,45 +140,16 @@
         <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
       </div>
       <ul id="review-list" class="list"></ul>
-    </section>
-    <section id="images-section">
-      <h2>Images <span id="active-label" class="muted"></span></h2>
-      <label id="filter-row" class="option" hidden>
-        <input type="checkbox" id="only-visible" checked> only images that may see the point
-      </label>
-      <label class="option small" title="series project: shows the Series panel (folders of one camera at several epochs). Auto: decided from the folders.">project type
-        <select id="project-type">
-          <option value="auto">auto (from the folders)</option>
-          <option value="series">series project</option>
-          <option value="block">block project (no series)</option>
-        </select>
-      </label>
-      <label id="scale-row" class="option" hidden>
-        <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
-      </label>
-      <div class="tablebox">
-        <table id="images" class="grid">
-          <thead><tr>
-            <th>Image</th>
-            <th title="measured / predicted position / epipolar line">State</th>
-            <th class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
+      <p id="review-hint" class="muted small hint"></p>
     </section>
     <section>
       <h2>Export</h2>
       <div class="buttons">
         <select id="export-format" title="file format of the software that will read the points"></select>
-        <button type="button" id="btn-export">Export…</button>
+        <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
       </div>
       <p id="export-note" class="muted small"></p>
-      <label class="field small">CRS of the world coordinates (optional)
-        <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
-          title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
-      </label>
-      <p class="muted small">Autosaved to <span id="project-path"></span></p>
+      <p id="export-hint" class="muted small hint"></p>
     </section>
     <details>
       <summary>Guide and keys</summary>
@@ -163,11 +173,11 @@
           selected when you start); the selected images then fill the windows
           <b>in table order</b>: the first selected image in window 1, the second in
           window 2, and so on. The number of windows grows to fit (up to 4, so with
-          more images selected only the first four are shown). N / P, the
+          more images selected only the first four are shown). N / P, the toolbar
           <i>‹ ›</i> buttons or a plain click end the selection.</p>
         <p><b>Windows.</b> The buttons above the image show 1 to 4 images at once,
           each with its own zoom and position. The active window (blue frame) gets
-          the clicks and N / P; <i>‹ ›</i> in a window header change only that
+          the clicks and N / P; the toolbar <i>‹ ›</i> buttons change only that
           window's image. Choosing a point centres every window on it, so with two
           fixed cameras you can measure the point in both, then press J for the next
           one. <i>link zoom</i> (on by default) zooms the windows together:
@@ -223,25 +233,41 @@
   <div id="resizer" title="drag to resize the side panel (double-click to reset)"></div>
   <main>
     <div id="toolbar">
-      <span class="muted small">Windows</span>
-      <button type="button" class="layout" data-n="1" title="one window">1</button>
-      <button type="button" class="layout" data-n="2" title="two windows side by side">2</button>
-      <button type="button" class="layout" data-n="3" title="three windows side by side">3</button>
-      <button type="button" class="layout" data-n="4" title="four windows (2 x 2)">4</button>
-      <label class="option small" title="zoom all windows together">link zoom
-        <select id="link-mode">
-          <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">around selected point</option>
-          <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">around the mouse (experimental)</option>
-          <option value="off">off</option>
-        </select></label>
-      <span id="link-info" class="muted small"></span>
+      <div class="toolbar-group" title="Image navigation in the active window">
+        <span class="muted small">Image</span>
+        <button id="btn-prev-image" type="button" class="secondary" title="Previous image in the active window (P / PgUp)">‹</button>
+        <button id="btn-next-image" type="button" class="secondary" title="Next image in the active window (N / PgDn)">›</button>
+      </div>
+      <div class="toolbar-group" title="Zoom tools (placeholders)">
+        <span class="muted small">Zoom</span>
+        <button id="btn-zoom-in" type="button" class="secondary" title="Zoom in the active image window">+</button>
+        <button id="btn-zoom-out" type="button" class="secondary" title="Zoom out the active image window">−</button>
+        <button id="btn-zoom-100" type="button" class="secondary" title="Set the active image window to 100% (1:1 pixels)">100%</button>
+        <button id="btn-zoom-fit" type="button" class="secondary" title="Fit the active image in the window (same as F)">Fit</button>
+      </div>
+      <div class="toolbar-group" title="Image enhancement tools (placeholders)">
+        <span class="muted small">Enhance</span>
+        <button type="button" class="secondary" disabled title="Coming soon: automatic contrast enhancement">Auto</button>
+        <button type="button" class="secondary" disabled title="Coming soon: manual brightness / contrast controls">Tone</button>
+      </div>
+      <div class="toolbar-group" title="Global viewer and layout settings">
+        <button id="btn-viewer-settings" type="button" class="secondary" title="Open shared viewer settings (link zoom, image filtering, scale matching, layout)">Viewer settings…</button>
+      </div>
+      <div class="toolbar-spacer" aria-hidden="true"></div>
+      <div class="toolbar-group toolbar-group-end" title="Number of image windows to display">
+        <span class="muted small">Windows</span>
+        <button type="button" class="layout" data-n="1" title="Show one image window">1</button>
+        <button type="button" class="layout" data-n="2" title="Show two windows side by side">2</button>
+        <button type="button" class="layout" data-n="3" title="Show three windows side by side">3</button>
+        <button type="button" class="layout" data-n="4" title="Show four windows (2 × 2)">4</button>
+      </div>
     </div>
     <div id="panes" data-layout="1"></div>
     <footer id="status">
-      <span id="st-image">no image</span>
+      <span id="st-image"></span>
       <span id="st-cursor"></span>
       <span id="st-zoom"></span>
-      <span id="st-msg"></span>
+      <span id="st-msg" aria-live="polite"></span>
     </footer>
   </main>
   <!-- Folder picker on the machine running the server (images, reconstruction) -->
@@ -318,6 +344,45 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         <button type="submit">Import</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-viewer-settings">
+    <h3>Viewer settings</h3>
+    <p class="help">Global options for how all image windows behave and what images are shown in the list.</p>
+    <div class="viewer-settings-form">
+      <div class="viewer-settings-block">
+        <p class="viewer-settings-title" title="Control if zoom/pan updates are mirrored to the other windows">Linked zoom</p>
+        <label class="field small" for="link-mode" title="Choose where linked zoom is centred in the other windows">Center linked zoom around
+          <select id="link-mode">
+            <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">selected point</option>
+            <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">mouse offset (experimental)</option>
+            <option value="off">off</option>
+          </select>
+        </label>
+        <p class="muted small">Tip: use <code>off</code> for fully independent per-window zoom.</p>
+        <p id="link-info" class="muted small" aria-live="polite"></p>
+      </div>
+
+      <div class="viewer-settings-block">
+        <p class="viewer-settings-title" title="These options depend on having oriented/georeferenced camera poses">Visibility and scale (orientation only)</p>
+        <div id="filter-row" class="viewer-setting-toggle" hidden>
+          <label class="option small" title="Limit the image list to cameras that can plausibly see the active point">
+            <input type="checkbox" id="only-visible" checked> show only images that may see the point
+          </label>
+          <p class="muted small">Keeps the Images table and keyboard navigation focused on relevant views.</p>
+        </div>
+        <div id="scale-row" class="viewer-setting-toggle" hidden>
+          <label class="option small" title="Adjust zoom so different focal lengths show similar ground footprint">
+            <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
+          </label>
+          <p class="muted small">Useful when comparing the same point across cameras with different focal lengths.</p>
+        </div>
+        <p class="muted small">These options become available after loading orientation data.</p>
+      </div>
+    </div>
+    <div class="buttons right">
+      <button id="vs-close" type="button" class="secondary" title="Close viewer settings">Close</button>
+    </div>
   </dialog>
 
   <script src="/static/app.js"></script>
