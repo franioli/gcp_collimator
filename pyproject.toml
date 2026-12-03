@@ -26,12 +26,14 @@ dependencies = ["flask>=3.0", "numpy>=1.24", "pillow>=10.0"]
 [project.optional-dependencies]
 # Oriented mode from a COLMAP reconstruction.
 colmap = ["pycolmap>=3.12"]
+# Template matching of points between images.
+match = ["opencv-python-headless>=4.8"]
 
 [project.scripts]
 gcp-collimator = "gcp_collimator.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.9", "mypy>=1.10", "pycolmap>=3.12"]
+dev = ["pytest>=8.0", "ruff>=0.9", "mypy>=1.10", "pycolmap>=3.12", "opencv-python-headless>=4.8"]
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]

@@ -32,10 +32,11 @@ Decisions taken:
   illumination-robust method, the SNR = peak / mean|C| quality index.
 - `sandbox/pylamma`: LAMMA DIC (Dematteis & Giordan 2021, Remote Sens.
   13(2):327). ZNCC as a pure-Python double loop (slow), multiscale adaptive
-  search for dense fields. **Deprecated for this use.** Keep: sub-pixel by
+  search for dense fields. **Deprecated for this use.** Its sub-pixel step,
   bicubic oversampling of the correlation surface (Debella-Gilo & Kaab 2011,
-  RSE 115(1):130-142), and the check of a vector against its neighbours (here:
-  against the consensus drift of the epoch).
+  RSE 115(1):130-142), was re-implemented and measured: worse than a plain
+  parabola here (sec. 2), so not kept. Keep: the check of a vector against its
+  neighbours (here: against the consensus drift of the epoch).
 
 ## 1. Layout and dependencies
 
@@ -78,13 +79,13 @@ then.
 matching/
   core.py      match_chip(template, search, params) -> MatchResult
   methods.py   ZNCC, orientation correlation, preprocessing (CLAHE, Wallis)
-  subpixel.py  parabola 3x3, spline oversampling, ECC refinement
+  subpixel.py  parabola 3x3, ECC refinement
   warp.py      plane homography from point correspondences (DLT)
   params.py    MatchParams, presets SERIES / BLOCK, AcceptPolicy
 ```
 
 `MatchParams` (dataclass): method, half_template, search_radius, preprocess,
-subpixel (`parabola | spline | ecc`), warp, mask.
+subpixel (`none | parabola | ecc`), warp, mask.
 `MatchResult`: uv, score, peak_ratio, snr, flags (border peak, no
 convergence).
 
@@ -98,11 +99,23 @@ Methods:
 - Preprocessing before ZNCC: none, CLAHE, Wallis.
 - Optional mask (sky, snow, the moving glacier).
 
-Sub-pixel: 3x3 parabola per axis,
-`dx = (C[-1]-C[+1]) / (2(C[-1]-2C[0]+C[+1]))` (fast, biased towards integers,
-"pixel locking"); spline oversampling of the surface at /20; ECC affine
-refinement from the integer peak (most accurate, to be confirmed on the
-synthetic tests of sec. 7).
+Sub-pixel (measured on synthetic band-limited textures with gain, offset and
+noise, 60 random shifts per case; 31 px template):
+
+| method | rms error | with a shadow edge across the template |
+|---|---|---|
+| none (integer peak) | 0.40 px | - |
+| parabola 3x3 per axis | 0.04-0.09 px | median 0.09-0.16 px, no outliers at factor 0.7 |
+| cubic oversampling of the surface (/20) | 0.09-0.15 px | not tested: **dropped** (worse than parabola; the pylamma approach does not pay off here) |
+| ECC, translation | 0.04 px | median 0.17 px, 2/60 > 1 px at factor 0.5 |
+| ECC, affine | 0.03 px | 7/60 > 1 px at factor 0.7 with a score of ~0.8 |
+
+So `parabola` is the default (robust, 0.2 ms); `ecc` is opt-in for clean images
+(0.4 ms) and its affine model should be used only with the warped template of
+sec. 4 (where the shape change is real). A shadow lowers the ZNCC score
+(0.98 -> 0.8 -> 0.4 for factors 1.0 / 0.7 / 0.3), so the policy threshold
+catches most bad cases, but the series use needs orientation correlation
+(phase 3) to be reliable under changing light.
 
 Quality: peak score; peak ratio (first / second peak outside the main lobe);
 SNR (ImGRAFT); peak on the window border = failure.
@@ -220,7 +233,7 @@ enrich.
 ## 7. Tests
 
 - Synthetic: chip shifted by a known sub-pixel amount (Fourier shift), with
-  gain / offset / a shadow mask: error < 0.1 px (spline) and lower with ECC;
+  gain / offset / a shadow mask: error < 0.1 px (parabola) and lower with ECC;
   OC succeeds with the shadow where ZNCC fails.
 - Warp: synthetic reconstruction (existing test helpers) seeing a textured
   plane from two oblique views; within 0.2 px with warping, lower score or
@@ -234,7 +247,7 @@ enrich.
 
 ## 8. Phases
 
-1. Engine: ZNCC, sub-pixel (parabola, spline, ECC), quality; `ObsMeta`,
+1. Engine: ZNCC, sub-pixel (parabola, ECC), quality; `ObsMeta`,
    policy, review; `R` and the Python API (block without warping).
 2. Series: folder key, reference, drift consensus, `series` predictions,
    propagate; evaluated on Belvedere.
