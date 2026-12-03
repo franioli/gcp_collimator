@@ -68,6 +68,15 @@ function msgError(error, prefix = "") {
   msg(prefix ? `${prefix}: ${detail}` : detail, { level: "error", persist: true });
 }
 
+function imagePathLabel(name) {
+  if (!name) return { short: "no image", full: "no image" };
+  const image = S.byName[name] || {};
+  const full = image.path || image.relpath || image.file || image.name || name;
+  const parts = full.split("/").filter(Boolean);
+  const short = parts.length > 2 ? parts.slice(-2).join("/") : full;
+  return { short, full };
+}
+
 async function withBusy(control, busyText, work) {
   const element = typeof control === "string" ? $(control) : control;
   if (!element) return work();
@@ -135,10 +144,17 @@ class Pane {
     this.lastSize = null;
     this.root = document.createElement("div");
     this.root.className = "pane";
+    this.head = document.createElement("div");
+    this.head.className = "pane-head";
+    this.nameTag = document.createElement("span");
+    this.nameTag.className = "pane-name";
+    this.head.append(this.nameTag);
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d");
-    this.root.append(this.canvas);
+    this.root.append(this.head, this.canvas);
     $("panes").append(this.root);
+
+    this.head.onclick = () => setActive(this.index);
 
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -217,6 +233,12 @@ class Pane {
     this.render();
   }
 
+  updateHead() {
+    const label = imagePathLabel(this.name);
+    if (this.nameTag.textContent !== label.short) this.nameTag.textContent = label.short;
+    this.nameTag.title = label.full;
+  }
+
   render() {
     const ctx = this.ctx, dpr = window.devicePixelRatio || 1;
     const [w, h] = this.size();
@@ -246,6 +268,7 @@ class Pane {
       ctx.fillText(this.index === 0 || S.images.length ? hint : "", w / 2, h / 2);
       ctx.textAlign = "start";
     }
+    this.updateHead();
     if (this === activePane()) updateStatus();
   }
 }
@@ -495,7 +518,6 @@ function drawOverlay(pane, ctx) {
 function updateStatus() {
   const pane = activePane();
   if (!pane) return;
-  $("st-image").textContent = pane.name || "no image";
   $("st-zoom").textContent = pane.img ? `zoom ${(pane.scale * 100).toFixed(0)}%` : "";
   const h = W.hover;
   if (h && h.cursor && h.img) {
