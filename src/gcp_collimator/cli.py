@@ -14,6 +14,7 @@ import threading
 import webbrowser
 from pathlib import Path
 
+from . import __version__
 from .project import (
     CSV_STYLES,
     Project,
@@ -33,6 +34,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="gcp-collimator",
         description="Measure GCPs / manual points on images in the browser.",
     )
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "source",
         type=Path,

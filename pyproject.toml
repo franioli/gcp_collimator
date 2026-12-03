@@ -15,6 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: GIS",
     "Topic :: Scientific/Engineering :: Image Processing",
     "Typing :: Typed",
@@ -30,7 +31,7 @@ colmap = ["pycolmap>=3.12"]
 gcp-collimator = "gcp_collimator.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.9", "pycolmap>=3.12"]
+dev = ["pytest>=8.0", "ruff>=0.9", "mypy>=1.10", "pycolmap>=3.12"]
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
@@ -52,3 +53,8 @@ convention = "google"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+ignore_missing_imports = true

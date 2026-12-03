@@ -11,8 +11,33 @@ end is plain HTML/JS, with no build step and no third-party scripts.
 
 ## Install
 
+Requires Python >= 3.10. The `colmap` extra adds `pycolmap`, needed only for
+predictions from a COLMAP reconstruction; omit it to work on plain images.
+
+### With uv (recommended)
+
+[uv](https://docs.astral.sh/uv/) is the project's tool of choice (`uv.lock` pins
+the versions).
+
 ```bash
-uv pip install -e ".[colmap]"     # or without [colmap] for plain images only
+# Use the app: installs a global `gcp-collimator` command in its own isolated env
+uv tool install ".[colmap]"
+gcp-collimator --help
+
+# Develop: creates .venv with the project, extras and the dev group
+uv sync --extra colmap
+uv run gcp-collimator --help
+uv run ruff check && uv run mypy && uv run pytest
+uv build                          # wheel + sdist in dist/
+```
+
+### With pip
+
+```bash
+python -m venv .venv
+source .venv/bin/activate         # Windows: .venv\Scripts\activate
+pip install ".[colmap]"           # or `pip install -e ".[colmap]"` for development
+gcp-collimator --help
 ```
 
 ## Run

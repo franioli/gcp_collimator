@@ -61,7 +61,8 @@ def _epipolar(
     depth_range: tuple[float, float],
 ) -> list[list[tuple[float, float]]]:
     """Image of a 3D ray segment in `target`, split where it leaves the frame."""
-    lines, current = [], []
+    lines: list[list[tuple[float, float]]] = []
+    current: list[tuple[float, float]] = []
     for d in np.geomspace(*depth_range, _EPIPOLAR_SAMPLES):
         uv = orientation.project(target, centre + d * direction)
         if uv is None:

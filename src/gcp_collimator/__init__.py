@@ -4,6 +4,8 @@ Pixel convention everywhere (files, API, UI): COLMAP's - origin at the top-left
 *corner* of the top-left pixel, pixel centres at +0.5.
 """
 
+from importlib.metadata import version
+
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import ImageStatus, predict_point, triangulate_rays
 from .project import (
@@ -16,6 +18,8 @@ from .project import (
     save_project,
 )
 
+__version__ = version("gcp-collimator")
+
 __all__ = [
     "ColmapOrientation",
     "ImageStatus",
@@ -23,6 +27,7 @@ __all__ = [
     "Orientation",
     "Point",
     "Project",
+    "__version__",
     "export_csv",
     "load_project",
     "predict_point",

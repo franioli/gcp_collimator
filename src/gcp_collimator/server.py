@@ -7,6 +7,7 @@ import os
 import threading
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from PIL import Image
@@ -66,7 +67,7 @@ class Session:
         """Load the images and orientation the project points to."""
         self.lock = threading.RLock()
         self.native_dialog = native_dialog.available()
-        self.images: list[dict] = []
+        self.images: list[dict[str, Any]] = []
         self.names: list[str] = []
         self.warnings = self._load(project, project_path, orientation)
 
@@ -181,7 +182,7 @@ class Session:
         """Persist the project."""
         save_project(self.project, self.project_path)
 
-    def point_detail(self, label: str) -> dict:
+    def point_detail(self, label: str) -> dict[str, Any]:
         """A point with its per-image status."""
         point = self.project.points[label]
         status = predict_point(self.orientation, point, self.names, self.use_world)
@@ -192,7 +193,7 @@ class Session:
         }
 
 
-def _list_folder(path: Path, with_json: bool = False) -> dict:
+def _list_folder(path: Path, with_json: bool = False) -> dict[str, Any]:
     """Sub-folders of `path` (and `.json` files) plus hints about its content."""
     dirs, files, n_images = [], [], 0
     try:
@@ -339,7 +340,7 @@ def create_app(session: Session) -> Flask:
     def import_markers() -> Response:
         overwrite = request.form.get("overwrite") == "true"
         regex = request.form.get("match_regex") or None
-        report: dict = {"world": 0, "imported": 0, "kept": 0, "unmatched": []}
+        report: dict[str, Any] = {"world": 0, "imported": 0, "kept": 0, "unmatched": []}
 
         def text(field: str) -> str | None:
             f = request.files.get(field)

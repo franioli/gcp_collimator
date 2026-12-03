@@ -11,6 +11,7 @@ import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 FORMAT_VERSION = 1
 PIXEL_CONVENTION = (
@@ -73,7 +74,7 @@ def _abs(path: str | None, base: Path) -> Path | None:
     return None if path is None else (base / path).resolve()
 
 
-def project_to_dict(project: Project, base: Path | str = ".") -> dict:
+def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     """Serialise a project; source paths are written relative to `base`."""
     base = Path(base).resolve()
     src = project.sources
@@ -97,7 +98,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict:
     }
 
 
-def project_from_dict(data: dict, base: Path | str = ".") -> Project:
+def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
     """Inverse of `project_to_dict`."""
     if data.get("version", FORMAT_VERSION) > FORMAT_VERSION:
         raise ValueError(f"unsupported project version {data['version']}")
