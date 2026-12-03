@@ -11,25 +11,8 @@ the next steps, in priority order.
 
 Goal: measure a target once by hand, then let the tool locate it in other
 images or epochs - this also fixes fixed-camera drift (e.g. the ~10 px shift of
-camera p2 between 16/10 and 24/10).
-
-- Backend `refine.py`:
-  - `refine(reference_image, ref_uv, target_image, guess_uv, half_template=15,
-    search_radius=40) -> (uv, score)`.
-  - Normalised cross-correlation (`cv2.matchTemplate`, `TM_CCOEFF_NORMED`)
-    on grey images; sub-pixel peak by fitting a 2D quadratic to the 3x3
-    neighbourhood of the maximum.
-  - Optional: warp the template by the local homography/affinity between
-    the two views (oriented mode) when viewing angles differ a lot; plain
-    translation is fine for the same camera across epochs.
-- API: `POST /api/points/<label>/refine/<image>` with the reference image
-  (default: the measurement with the lowest residual).
-- UI: key `R` refines in the current image starting from the prediction (or
-  current measurement); show the score; accept with Space, reject with Esc.
-- Batch CLI: `gcp-collimator transfer --from-epoch obs_20261024.csv
-  --images new_epoch/ --match-regex ...` to transfer all points from one epoch
-  to another for fixed cameras, writing scores for review.
-- Adds `opencv-python-headless` as an optional extra (`[refine]`).
+camera p2 between 16/10 and 24/10). An independent feature with its own plan
+and branch: see `PLAN_MATCHING.md`.
 
 
 ## 3.2 Small fixes (todo)
@@ -37,8 +20,7 @@ camera p2 between 16/10 and 24/10).
 - **Ctrl+A in the Images table**: today it only selects all points in the
   Points table (`selectAllShown`). It should select all the images shown by the
   list (respecting the "only images that may see the point" filter) and open
-  them in the windows, like Ctrl+click does, so the Images table behaves like the
-  Points table.
+  them in the windows, like Ctrl+click does, so the Images table behaves like the Points table.
 
 ## 3.3 Display aids
 
