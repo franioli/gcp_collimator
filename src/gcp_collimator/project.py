@@ -121,6 +121,8 @@ class Project:
     # Whether this is a series project (shows the series panel). None: decided
     # from the folders (a series exists) until set explicitly.
     series_mode: bool | None = None
+    # images taken out of the project (their files stay in the folder)
+    excluded_images: set[str] = field(default_factory=set)
 
     def point(self, label: str) -> Point:
         """Get a point, creating it if missing."""
@@ -181,6 +183,32 @@ def _match_from_dict(d: dict[str, Any]) -> Match:
     )
 
 
+def exclude_images(project: Project, names: Iterable[str]) -> int:
+    """Take images out of the project; their files stay.
+
+    Their measurements, matches, drift samples and series masters go too.
+    Returns the number of measurements dropped.
+    """
+    names = set(names)
+    dropped = 0
+    for point in project.points.values():
+        for name in names:
+            if point.observations.pop(name, None) is not None:
+                dropped += 1
+            point.matches.pop(name, None)
+    for name in names:
+        project.drift.pop(name, None)
+    for refs in project.drift.values():
+        for name in names:
+            refs.pop(name, None)
+    project.drift = {t: refs for t, refs in project.drift.items() if refs}
+    project.series_masters = {
+        key: name for key, name in project.series_masters.items() if name not in names
+    }
+    project.excluded_images |= names
+    return dropped
+
+
 def set_match_status(point: Point, image: str, status: str) -> None:
     """Accept, reject or put back to pending the match of `point` in `image`.
 
@@ -213,6 +241,11 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "georeferenced": src.georeferenced,
         },
         **({"crs": project.crs} if project.crs else {}),
+        **(
+            {"excluded_images": sorted(project.excluded_images)}
+            if project.excluded_images
+            else {}
+        ),
         **(
             {"series_masters": dict(project.series_masters)}
             if project.series_masters
@@ -271,6 +304,7 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
         for t, by_ref in data.get("drift", {}).items()
     }
     project.series_masters = dict(data.get("series_masters", {}))
+    project.excluded_images = set(data.get("excluded_images", []))
     mode = data.get("series_mode")
     project.series_mode = None if mode is None else bool(mode)
     for label, p in data.get("points", {}).items():

@@ -34,6 +34,7 @@ from .project import (
     Match,
     Project,
     backup_project,
+    exclude_images,
     load_project,
     merge_observations,
     merge_world,
@@ -143,6 +144,8 @@ class Session:
         self.images = []
         if self.image_dir is not None and self.image_dir.is_dir():
             for name in scan_images(self.image_dir):
+                if name in self.project.excluded_images:
+                    continue
                 with Image.open(self.image_dir / name) as im:
                     width, height = im.size
                 self.images.append(
@@ -522,6 +525,21 @@ def create_app(session: Session) -> Flask:
             )
             session.save()
         return jsonify(removed=removed)
+
+    @app.post("/api/images/remove")
+    def remove_images() -> Response:
+        """Take images out of the project, the files stay: `{"names": [...]}`."""
+        names = [str(n) for n in request.get_json(force=True)["names"]]
+        with session.lock:
+            dropped = exclude_images(session.project, names)
+            session._index_images()
+            logger.info(
+                "images removed from the project: %d (%d measurements)",
+                len(names),
+                dropped,
+            )
+            session.save()
+        return jsonify(removed=len(names), measurements=dropped)
 
     @app.delete("/api/points/<label>")
     def delete_point(label: str) -> Response:
