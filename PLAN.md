@@ -14,17 +14,6 @@ images or epochs - this also fixes fixed-camera drift (e.g. the ~10 px shift of
 camera p2 between 16/10 and 24/10). An independent feature with its own plan
 and branch: see `PLAN_MATCHING.md`.
 
-
-## 3.2 GUI improvements
-
-- finish and test the log panel.
-- reorganize the left panel of the gui and create a section project where you have the button open project, set project mode, project coordinate system (only for georeferenced), then import and export
-- Possiblity to delete images from a project.
-- **Ctrl+A in the Images table**: today it only selects all points in the
-  Points table (`selectAllShown`). It should select all the images shown by the
-  list (respecting the "only images that may see the point" filter) and open
-  them in the windows, like Ctrl+click does, so the Images table behaves like the Points table.
-
 ## 3.3 Display aids
 
 - Brightness / contrast / gamma sliders (CSS filter on the canvas, no server
