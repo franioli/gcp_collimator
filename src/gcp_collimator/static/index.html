@@ -267,10 +267,15 @@
         <button id="btn-zoom-100" type="button" class="secondary" title="Set the active image window to 100% (1:1 pixels)">100%</button>
         <button id="btn-zoom-fit" type="button" class="secondary" title="Fit the active image in the window (same as F)">Fit</button>
       </div>
-      <div class="toolbar-group" data-block="enhance-tools" title="Image enhancement tools (placeholders)">
+      <div class="toolbar-group" data-block="rotate-tools" title="Turn the active window (display only: the images and the measurements are not changed)">
+        <span class="muted small">Rotate</span>
+        <button id="btn-rot-ccw" type="button" class="secondary" title="Turn the active image 90° counterclockwise (display only; ,)">⟲</button>
+        <button id="btn-rot-cw" type="button" class="secondary" title="Turn the active image 90° clockwise (display only; .)">⟳</button>
+      </div>
+      <div class="toolbar-group" data-block="enhance-tools" title="Tone of the windows (display only: the images are not changed)">
         <span class="muted small">Enhance</span>
-        <button type="button" class="secondary" disabled title="Coming soon: automatic contrast enhancement">Auto</button>
-        <button type="button" class="secondary" disabled title="Coming soon: manual brightness / contrast controls">Tone</button>
+        <button id="btn-auto-tone" type="button" class="secondary" aria-pressed="false" title="Stretch each image to its histogram (display only; A)">Auto</button>
+        <button id="btn-tone" type="button" class="secondary" title="Brightness, contrast and gamma of the windows (display only)">Tone…</button>
       </div>
       <div class="toolbar-group" data-block="viewer-settings" title="Global viewer and layout settings">
         <button id="btn-viewer-settings" type="button" class="secondary" title="Open shared viewer settings (link zoom, image filtering, scale matching, layout)">Viewer settings…</button>
@@ -385,6 +390,28 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
     </form>
   </dialog>
 
+  <dialog id="dlg-tone">
+    <h3>Tone (display only)</h3>
+    <p class="help">Changes how the image windows look. The images, the measurements and the exports are not changed.</p>
+    <div class="viewer-settings-form">
+      <label class="field small">Brightness <span id="tone-brightness-v" class="muted"></span>
+        <input type="range" id="tone-brightness" min="-100" max="100" step="1" value="0">
+      </label>
+      <label class="field small">Contrast <span id="tone-contrast-v" class="muted"></span>
+        <input type="range" id="tone-contrast" min="-100" max="100" step="1" value="0">
+      </label>
+      <label class="field small">Gamma <span id="tone-gamma-v" class="muted"></span>
+        <input type="range" id="tone-gamma" min="50" max="250" step="1" value="100">
+      </label>
+      <label class="option small">
+        <input type="checkbox" id="tone-stretch"> stretch each image to its histogram (its darkest and brightest 0.5 % become black and white)
+      </label>
+    </div>
+    <div class="buttons right">
+      <button id="tone-reset" type="button" class="secondary">Reset</button>
+      <button id="tone-close" type="button">Close</button>
+    </div>
+  </dialog>
   <dialog id="dlg-viewer-settings">
     <h3>Viewer settings</h3>
     <p class="help">Global options for how all image windows behave and what images are shown in the list.</p>
