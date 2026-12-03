@@ -261,7 +261,12 @@ and on Belvedere / enrich (`docs/matching_methods.md`, section 7).
    policy, review; `R` and the Python API (block without warping).
 2. Series: folder key, reference, drift consensus, `series` predictions,
    propagate; evaluated on Belvedere.
-3. Illumination: OC, CLAHE / Wallis, masks, template bank.
+3. Illumination: OC, CLAHE / Wallis, masks, template bank. **Partly done**
+   (branch `templatematch`): orientation correlation, Wallis, CLAHE, the `auto`
+   selector, the `refine` second stage and `ROBUST_PARAMS`, evaluated on the
+   synthetic dataset (`docs/matching_methods.md`, sec. 3, 5.4, 7): shadow outliers
+   37.5 -> 2.5 %, mean outlier rate over the conditions 27.0 -> 21.1 %. Masks and
+   the template bank are still to do.
 4. Block: warping, epipolar band, re-triangulation check; evaluated on enrich.
 
 ## 9. Future (not implemented now)

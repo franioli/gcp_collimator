@@ -11,7 +11,7 @@ from dataclasses import replace
 import numpy as np
 
 from ._cv import require_cv2
-from .methods import zncc_surface
+from .methods import PREPROCESS_PAD, preprocess, similarity_surface
 from .params import DEFAULT_PARAMS, FATAL_FLAGS, MatchParams, MatchResult
 from .subpixel import ecc_offset, parabola_offset
 
@@ -44,21 +44,41 @@ def extract_template(
     return np.asarray(cv2.getRectSubPix(crop, (size, size), (ux - x0, uy - y0)))
 
 
+def _peak(surface: np.ndarray) -> tuple[int, int, float, float, float]:
+    """Integer peak `(iy, ix)`, value, peak ratio and SNR of a similarity surface."""
+    iy, ix = (int(i) for i in np.unravel_index(np.argmax(surface), surface.shape))
+    score = float(surface[iy, ix])
+    snr = score / max(float(np.abs(surface).mean()), 1e-12)
+    others = surface.copy()
+    others[
+        max(iy - _LOBE_RADIUS, 0) : iy + _LOBE_RADIUS + 1,
+        max(ix - _LOBE_RADIUS, 0) : ix + _LOBE_RADIUS + 1,
+    ] = -np.inf
+    second = float(others.max())
+    return iy, ix, score, score / second if second > 0 else float("inf"), snr
+
+
+def _ratio_key(ratio: float) -> float:
+    """Sort key of a peak ratio: `inf` is the best, NaN the worst."""
+    return -1.0 if np.isnan(ratio) else min(ratio, 1e9)
+
+
 def match_chip(
     template: np.ndarray, search: np.ndarray, params: MatchParams = DEFAULT_PARAMS
 ) -> MatchResult:
     """Locate `template` in `search`.
 
-    The template is matched at every integer position of the window by
-    zero-mean normalised cross-correlation, then the peak is refined to
-    sub-pixel level as `params.subpixel` says. The offset is relative to the
-    centre of `search`, which must be larger than `template` by an even number
-    of pixels per axis (e.g. both odd).
+    The template is compared with every integer position of the window with the
+    similarity `params.similarity`, then the peak is refined to sub-pixel level
+    as `params.subpixel` says. The offset is relative to the centre of `search`,
+    which must be larger than `template` by an even number of pixels per axis
+    (e.g. both odd).
 
     Args:
-        template: 2D float32 array.
-        search: 2D float32 array.
-        params: Matching parameters (only the sub-pixel options are used).
+        template: 2D float32 array, already preprocessed if wanted (see
+            `match_point`).
+        search: 2D float32 array, same.
+        params: Matching parameters (`similarity` and the sub-pixel options).
 
     Returns:
         The result; `offset` is `None` if the template has no texture or the
@@ -71,19 +91,15 @@ def match_chip(
     if float(template.std()) < 1e-6 * max(float(np.abs(template).mean()), 1e-12):
         return MatchResult(flags=("flat",))
 
-    surface = zncc_surface(search, template)
+    if params.similarity == "auto":
+        surfaces = [similarity_surface(search, template, n) for n in ("zncc", "oc")]
+        peaks = [_peak(sf) for sf in surfaces]
+        best = 1 if _ratio_key(peaks[1][3]) > _ratio_key(peaks[0][3]) else 0
+        surface, (iy, ix, score, ratio, snr) = surfaces[best], peaks[best]
+    else:
+        surface = similarity_surface(search, template, params.similarity)
+        iy, ix, score, ratio, snr = _peak(surface)
     h, w = surface.shape
-    iy, ix = (int(i) for i in np.unravel_index(np.argmax(surface), surface.shape))
-    score = float(surface[iy, ix])
-    snr = score / max(float(np.abs(surface).mean()), 1e-12)
-
-    others = surface.copy()
-    others[
-        max(iy - _LOBE_RADIUS, 0) : iy + _LOBE_RADIUS + 1,
-        max(ix - _LOBE_RADIUS, 0) : ix + _LOBE_RADIUS + 1,
-    ] = -np.inf
-    second = float(others.max())
-    ratio = score / second if second > 0 else float("inf")
 
     if ix in (0, w - 1) or iy in (0, h - 1):
         return MatchResult(score=score, peak_ratio=ratio, snr=snr, flags=("border",))
@@ -94,10 +110,11 @@ def match_chip(
     flags: tuple[str, ...] = ()
     if params.subpixel != "none":
         dx, dy = parabola_offset(surface, iy, ix)
-    if params.subpixel == "ecc":
+    if params.subpixel.startswith("ecc_"):
         # Template centre in search coordinates: surface index + half template.
         expected = (ix + dx + (tw - 1) / 2, iy + dy + (th - 1) / 2)
-        refined = ecc_offset(template, search, iy, ix, params.ecc_motion, expected)
+        motion = params.subpixel.removeprefix("ecc_")  # translation | affine
+        refined = ecc_offset(template, search, iy, ix, motion, expected)
         if refined is None:
             flags = ("ecc_failed",)
         else:
@@ -128,21 +145,35 @@ def match_point(
 
     Returns:
         The result with `uv` set; failed (`ok` is False, flag `outside`) when
-        the template or the search window leaves an image.
+        the template or the search window leaves an image. With
+        `params.refine`, the position comes from the second stage.
     """
     if reference.ndim != 2 or target.ndim != 2:
         raise ValueError("images must be 2D (grey)")
     half, radius = params.half_template, params.search_radius
-    template = extract_template(reference, ref_uv, half)
+    pad = PREPROCESS_PAD[params.preprocess]  # context, so the borders are not biased
+    template = extract_template(reference, ref_uv, half + pad)
     # Integer search centre: the search window is cut without resampling.
     cx, cy = (int(np.floor(g)) for g in guess_uv)
     reach = half + radius
     search = _crop(target, cx - reach, cy - reach, cx + reach + 1, cy + reach + 1)
     if template is None or search is None:
         return MatchResult(flags=("outside",))
+    if params.preprocess != "none":
+        template = preprocess(template, params.preprocess)[
+            pad : -pad or None, pad : -pad or None
+        ]
+        search = preprocess(search, params.preprocess)
     result = match_chip(template, search, params)
     if result.offset is None or FATAL_FLAGS.intersection(result.flags):
         return result
     # Search-window centre is pixel (cx, cy), i.e. COLMAP coordinate + 0.5.
     uv = (cx + 0.5 + result.offset[0], cy + 0.5 + result.offset[1])
-    return replace(result, uv=uv)
+    result = replace(result, uv=uv)
+    if params.refine is None:
+        return result
+    second = match_point(reference, ref_uv, target, uv, params.refine)
+    if second.uv is None:
+        return replace(result, flags=(*result.flags, "refine_failed"))
+    flags = (*result.flags, *(f for f in second.flags if f not in result.flags))
+    return replace(result, uv=second.uv, flags=flags)

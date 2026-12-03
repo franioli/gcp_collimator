@@ -24,16 +24,24 @@ reference image, point (u, v)            target image, guess (u0, v0)
                                 |
          sub-pixel: none | parabola | ECC translation | ECC affine   (sec. 5)
                                 |
+        optional second stage around (u', v'): `refine`            (sec. 5.4)
+                                |
                     matched point (u', v') + flags
 ```
+
+Before the surface, the chips can be preprocessed (Wallis, CLAHE; sec. 3.2), and
+the surface can be an orientation correlation instead of the ZNCC (sec. 3.1), or
+the better of the two (sec. 3.3).
 
 `match_point(reference, ref_uv, target, guess_uv, params)` runs all of it;
 `match_chip(template, search, params)` starts from two ready-made chips (this is
 what the warped templates of the oriented-block case will use).
 
 Parameters (`MatchParams`): `half_template` h (15), `search_radius` r (40),
-`subpixel` (`none`, `parabola` default, `ecc`), `ecc_motion` (`translation`
-default, `affine`).
+`similarity` (`zncc` default, `oc`, `auto`), `preprocess` (`none` default,
+`wallis`, `clahe`), `subpixel` (`none`, `parabola` default, `ecc_translation`,
+`ecc_affine`), `refine` (a second `MatchParams`, default none).
+`ROBUST_PARAMS` is the recommended combination for changing light (sec. 6).
 
 ## 2. Conventions
 
@@ -85,6 +93,50 @@ from integer pixels around `floor(guess)` without resampling. A match at integer
 offset $d$ then means $\text{ref} \leftrightarrow \text{search centre}+d$, with no
 rounding error from the reference point.
 
+### 3.1 Orientation correlation (`similarity="oc"`)
+
+Instead of the intensities, the gradient *direction* is compared. Every pixel is
+replaced by the unit complex number $o=(g_x+i g_y)/\lvert g\rvert$ of its Sobel
+gradient and the real part of the complex correlation is taken (Fitch, Kadyrov,
+Christmas & Kittler 2002):
+
+$$
+\rho_{oc}(i,j)=\frac{\sum_x \operatorname{Re}\big(\overline{o_T(x)}\;o_{S}(x+(j,i))\big)}{\sum_x \lvert o_T(x)\rvert}
+$$
+
+i.e. the mean cosine of the orientation difference over the template, in
+$[-1,1]$, computed with two OpenCV correlations (real and imaginary parts). The
+orientation does not change with a gain, an offset or a smooth illumination
+change, and a shadow edge only affects the pixels on the edge, so it is far less
+sensitive to shadows than the ZNCC (section 7); correlation-based matching methods
+are compared on glacier images, with snow and illumination changes, by Heid & Kääb
+(2012). Costs: a sharper but noisier peak
+(every pixel counts equally, including flat noisy ones, whose orientation is
+random), no tolerance to rotation or scale. The 1 px frame of both chips is set to
+zero (the gradient is unreliable there) and the gradient magnitude is floored at
+$10^{-3}$ of the chip maximum.
+
+### 3.2 Preprocessing (`preprocess`)
+
+Applied to both chips before the similarity (8-bit grey levels assumed). The
+template is cut with a margin of context pixels, preprocessed with the search
+window's statistics in mind, and cropped, so its borders are not biased.
+
+- `wallis`: local contrast normalisation
+  $(I-\mu)/(\sigma+c)$ with $\mu,\sigma$ the Gaussian-weighted (5 px) local mean and
+  standard deviation and $c=4$ grey levels to limit the amplification of flat
+  areas (Wallis 1976). Removes slowly varying illumination and contrast.
+- `clahe`: contrast limited adaptive histogram equalisation (Zuiderveld 1994,
+  OpenCV `createCLAHE`, clip limit 2, tiles of about 16 px). The tile grids of the
+  template and the search window are not aligned, which is a weakness here.
+
+### 3.3 Choosing between ZNCC and orientation correlation (`similarity="auto"`)
+
+Both surfaces are computed and the one whose peak has the larger **peak ratio**
+(section 4) is kept. The peak ratio was the best single indicator of a wrong
+match on the evaluation dataset (section 7), and the two measures fail in
+different situations (OC under rotation, ZNCC under shadows).
+
 ## 4. Peak and quality measures
 
 The integer peak $(i^*, j^*)$ is the maximum of $\rho$. Reported with every match:
@@ -135,7 +187,7 @@ peak (parabola, Gaussian, bicubic interpolation) and the alternative of
 interpolating the images before matching are compared for NCC in
 Debella-Gilo & Kääb (2011) (see references).
 
-### 5.3 `ecc`: enhanced correlation coefficient alignment
+### 5.3 `ecc_translation`, `ecc_affine`: enhanced correlation coefficient alignment
 
 ECC ([Evangelidis & Psarakis 2008](https://doi.org/10.1109/TPAMI.2008.113)) does not
 interpolate the surface: it maximises the same correlation coefficient over
@@ -167,32 +219,46 @@ Our use (`ecc_offset`, OpenCV `findTransformECC`,
 5. If the iteration does not converge, or ends more than 2 px from the parabola
    estimate, the parabola estimate is returned and the flag `ecc_failed` is set.
 
-The two motion models, `ecc_motion`:
+The two motion models, the two ECC values of `subpixel`:
 
-| | `translation` (default) | `affine` |
+| | `ecc_translation` | `ecc_affine` |
 |---|---|---|
 | Warp $\varphi(x;\mathbf p)$ | $x+t$ | $Ax+t$, $A$ a $2\times2$ matrix |
 | Parameters | 2 | 6 |
 | Absorbs | a shift | shift, rotation, scale, shear (a locally planar surface seen from another direction) |
 | Risk | none beyond ZNCC's | the extra 4 parameters also fit non-geometric differences (a shadow edge), which then move the estimated centre |
 
-`translation` is the continuous version of the ZNCC peak search. It is more
+`ecc_translation` is the continuous version of the ZNCC peak search. It is more
 accurate than the parabola on clean data because it maximises $\rho$ itself instead
-of fitting a model to its samples. `affine` is meant for templates whose geometry
+of fitting a model to its samples. `ecc_affine` is meant for templates whose geometry
 really differs (oblique views in an aerial block, or a rotated camera); section 7
 measures its gain on warped images and its cost under shadows.
+
+### 5.4 Second stage (`refine`)
+
+`refine` is a second `MatchParams` applied around the position found by the first
+stage, normally with a small `search_radius`. It combines a robust locator with a
+precise estimator: e.g. orientation correlation (or `auto`) to find the point
+among a wide window, then ZNCC on Wallis-normalised chips in a 3 px window to
+place it precisely. If the second stage finds nothing, the first-stage position is
+kept and the flag `refine_failed` is set. The quality values (`score`,
+`peak_ratio`, `snr`) are those of the first stage.
+
+`ROBUST_PARAMS = MatchParams(similarity="auto", refine=MatchParams(search_radius=3,
+preprocess="wallis"))` is the combination evaluated in section 7 as `robust`.
 
 ## 6. Choosing a method
 
 | situation | use | why (section 7) |
 |---|---|---|
-| default, unknown conditions | `parabola` | robust, 0.2 ms; ECC is not better under shadows |
-| same camera, stable light, sharp target | `ecc` + `translation` | inlier NMAD 0.016 vs 0.024 px on the `easy` condition |
-| strong shadows or lighting change | `parabola` | median 0.67 px vs 1.04 (ECC translation) and 1.30 (ECC affine) |
-| the target is rotated / scaled / sheared between images | `ecc` + `affine` | inlier NMAD 0.029 vs 0.216 px on the `affine` condition |
+| default, unknown conditions | `parabola` (ZNCC) | simplest, 0.24 ms |
+| shadows or changing light (series of a fixed camera) | `ROBUST_PARAMS` | shadow: 2.5 % outliers and median 0.13 px, against 37.5 % and 0.67 px |
+| same camera, stable light, sharp target | `ecc_translation` | inlier NMAD 0.016 vs 0.024 px on the `easy` condition |
+| the target is rotated / scaled / sheared between images | ZNCC + `ecc_affine` | inlier NMAD 0.029 vs 0.216 px on `affine`; OC and `auto` fail more often there |
 
-None of the three changes *whether* the point is found: that is decided by the
-integer ZNCC peak (section 7).
+`ROBUST_PARAMS` is not better everywhere: on clean images it costs 0.007 px of
+precision (median 0.036 vs 0.029 px), with blur it has more outliers (3.8 vs
+1.2 %) and with large rotations slightly more (45.6 vs 43.8 %).
 
 ## 7. Evaluation
 
@@ -257,8 +323,14 @@ gross errors do not hide the precision of the matches that worked:
   size-normalised distance of AI_GCP; their exact definition is not in the
   repository).
 
-The report ends with box plots (log axis) of all errors per condition and per
-scene.
+The report (`eval_out/matching*/report.html`) is organised as: the parameters of
+every method; an "at a glance" part with a ranking and methods x conditions tables
+of outliers, median error and inlier NMAD; the effect of each choice (first stage,
+preprocessing, final step, averaged over the methods that share it); scene x
+condition tables, error distributions, capture range and error vectors of the
+plotted methods; the quality-value AUC table; examples; box plots (log axis) of all
+errors per condition and per scene; and the full table. `methods.csv` lists the
+parameters of every method.
 
 **Results.** Pooled over the four scenes, 40 pairs per case (160 per row), template
 31 px, search radius 40 px. Median error [px] / inlier NMAD [px] / outliers [%]
@@ -296,6 +368,64 @@ What it shows:
 - **`hard` and `extreme` break every method** (about 44 % and 84 % outliers); they
   are the benchmark for more robust algorithms.
 
+**First-stage and preprocessing options.** Same data and metrics (median error [px]
+/ inlier NMAD [px] / outliers [%]); `python scripts/eval_matching.py --methods
+none,parabola,oc,auto,robust`. A method is a preset alias (`none, parabola,
+ecc_translation, ecc_affine, oc, wallis, clahe, oc-wallis, auto, robust`) or a spec
+`first stage / preprocessing / sub-pixel [/ second stage]` such as
+`oc/wallis/ecc_translation` or `auto/none/parabola/wallis3`; `--grid` runs all
+combinations of first stage (zncc, oc, auto) x preprocessing (none, wallis, clahe)
+x final step (parabola, ecc_translation, second stage `wallis3`) plus the
+integer-peak baseline (28 methods, 40 s). Up to four methods are drawn in the
+figures (`--plot`, default the four best); the report lists the parameters of every
+method and compares all of them in tables:
+
+| condition | parabola (ZNCC) | oc | auto | robust |
+|---|---|---|---|---|
+| easy | 0.029 / 0.024 / 1.9 | 0.087 / 0.076 / 0 | 0.079 / 0.072 / 0 | 0.036 / 0.031 / 0 |
+| noisy | 0.192 / 0.143 / 18.1 | 0.505 / 0.369 / 13.8 | 0.322 / 0.234 / 15.6 | 0.205 / 0.148 / 15.6 |
+| lowcontrast | 0.250 / 0.165 / 16.9 | 0.586 / 0.412 / 19.4 | 0.388 / 0.246 / 17.5 | 0.254 / 0.174 / 17.5 |
+| haze | 0.131 / 0.102 / 8.1 | 0.346 / 0.258 / 6.9 | 0.268 / 0.207 / 6.2 | 0.118 / 0.097 / 6.2 |
+| blur | 0.173 / 0.143 / 1.2 | 0.587 / 0.515 / 5.6 | 0.398 / 0.276 / 3.8 | 0.275 / 0.215 / 3.8 |
+| shadow | 0.673 / 0.400 / 37.5 | 0.161 / 0.129 / 2.5 | 0.161 / 0.127 / 2.5 | **0.133 / 0.109 / 2.5** |
+| affine | 1.337 / 0.216 / 43.8 | 13.7 / 0.565 / 57.5 | 1.405 / 0.301 / 45.6 | 1.753 / 0.267 / 45.6 |
+| perspective | 0.371 / 0.265 / 14.4 | 0.439 / 0.363 / 6.9 | 0.366 / 0.327 / 4.4 | 0.355 / 0.308 / 4.4 |
+| hard | 1.617 / 0.558 / 43.8 | 2.356 / 0.916 / 45.0 | 1.617 / 0.626 / 41.9 | 1.618 / 0.587 / 42.5 |
+| extreme | 23.9 / 1.58 / 83.8 | 18.8 / 1.31 / 73.1 | 19.4 / 1.37 / 73.1 | 19.0 / 1.20 / 72.5 |
+| mean outliers over the 10 conditions | 27.0 | 23.1 | 21.1 | 21.1 |
+
+- **Orientation correlation removes most shadow failures** (37.5 → 2.5 %, median
+  0.67 → 0.16 px) and some of the noise / haze / perspective ones, at the price of
+  a 3x lower precision on clean images, more outliers with blur (5.6 %) and a
+  collapse under large rotations (57.5 %).
+- **`auto` keeps the shadow gain** (2.5 %) and mostly avoids the rotation loss
+  (45.6 %), because the ZNCC peak is chosen when it is more unique; the precision
+  stays between the two (0.08 px on `easy`).
+- **`robust` (auto + Wallis refinement) restores the precision**: 0.036 px median on
+  `easy` (ZNCC 0.029), and the best shadow result (0.133 px).
+- **Variants** (`--methods none,parabola,wallis,clahe,oc-wallis`): `wallis` alone
+  lowers the shadow outliers to 24.4 % (precision 0.17 px) but has more outliers
+  under rotation (53.8 %) and blur (4.4 %); `clahe` reduces the outliers in some
+  conditions (shadow 27.5 %, noisy 15.0 %) but is 2-3x less precise on clean images
+  (median 0.075 px) and worse with blur (7.5 %), rotation (50.0 %) and `hard`
+  (51.2 %); `oc-wallis` (OC without the ZNCC alternative) behaves like `robust` on
+  shadows (2.5 %) but loses more under rotation (56.2 %).
+- **Per scene** (report heat maps): the `repeated` lattice fails with every method
+  under heavy noise or low contrast (median error about 21 px: a neighbouring
+  cell is chosen), and the textures under rotation / `hard` fail everywhere;
+  orientation correlation helps most on isolated targets under shadow.
+- **Full grid** (`--grid`, mean over the 10 conditions, 28 methods; report section
+  "Effect of each choice"): the *first stage* decides the outliers (ZNCC 27 %,
+  orientation correlation 26 %, `auto` 23 %), the *preprocessing* of the first stage
+  does not help on average (none 24 %, CLAHE 25 %, Wallis 27 %), and the *final
+  step* (parabola, ECC translation, Wallis second stage) leaves the outlier rate
+  unchanged (26, 25, 26 %) and only moves the precision (geometric-mean median
+  0.80, 0.66, 0.58 px; the Wallis second stage is the best of the three). The best
+  three methods are `auto/none/ecc_translation`, `auto/none/parabola/wallis3` (the
+  `robust` preset) and `auto/none/parabola`, all at 21.1 % mean outliers.
+- None of this changes the conclusion that what no method here can do (`hard`,
+  `extreme`, large rotations) needs the template warp or other algorithms.
+
 **Quality values and rejection.** `discrimination.csv` gives, per condition, the
 AUC of `score`, `peak_ratio` and `snr` (parabola method) for telling good matches
 (error up to the outlier threshold) from outliers (1 = perfect, 0.5 = chance);
@@ -331,9 +461,9 @@ Median time per match (31 px template, 40 px search radius, 111 x 111 px window)
 - **Lighting that varies inside the template** (shadow edges), **large
   geometric change** and **extreme noise or low contrast** produce complete
   errors in the first (integer) stage; the plain correlation methods here do not
-  handle them. Planned: orientation correlation (phase 3, as in ImGRAFT,
-  [Messerli & Grinsted 2015](https://doi.org/10.5194/gi-4-23-2015)) and the
-  template warp from the camera poses (phase 4).
+  handle them completely. Orientation correlation and the Wallis refinement
+  (section 3, 5.4) remove most shadow failures; large geometric change needs the
+  template warp from the camera poses (phase 4 of the plan).
 - **Repetitive patterns** (a lattice of identical targets) give rival peaks.
 - **The evaluation is synthetic.** The warps are exact and smooth, the noise is
   Gaussian / signal dependent, shadows are smooth edges; compression, vegetation
@@ -359,6 +489,19 @@ Median time per match (31 px template, 40 px search radius, 111 x 111 px window)
 - Höhle, J., & Höhle, M. (2009). Accuracy assessment of digital elevation models
   by means of robust statistical methods. *ISPRS Journal of Photogrammetry and
   Remote Sensing*, 64(4), 398-406. (NMAD; cited from memory, DOI not verified.)
+- Fitch, A. J., Kadyrov, A., Christmas, W. J., & Kittler, J. (2002). Orientation
+  correlation. *Proceedings of the British Machine Vision Conference*, 11.1-11.10.
+  <https://doi.org/10.5244/C.16.11>
+- Heid, T., & Kääb, A. (2012). Evaluation of existing image matching methods for
+  deriving glacier surface displacements globally from optical satellite imagery.
+  *Remote Sensing of Environment*, 118, 339-355. (Compares normalised
+  cross-correlation, phase and orientation-based correlation methods; DOI not
+  verified here.)
+- Wallis, R. (1976). An approach for the space variant restoration and enhancement
+  of images. *Proc. Symposium on Current Mathematical Problems in Image Science*,
+  Monterey. (Cited from secondary sources; not accessed.)
+- Zuiderveld, K. (1994). Contrast limited adaptive histogram equalization. In P. S.
+  Heckbert (Ed.), *Graphics Gems IV* (pp. 474-485). Academic Press.
 - Messerli, A., & Grinsted, A. (2015). Image georectification and feature tracking
   toolbox: ImGRAFT. *Geoscientific Instrumentation, Methods and Data Systems*, 4,
   23-34. <https://doi.org/10.5194/gi-4-23-2015>
