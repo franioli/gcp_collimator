@@ -215,7 +215,7 @@ class AcceptPolicy:  # implemented in refine.py
     max_pred_px: float = 5.0  # distance from the triangulated / world prediction
     max_epipolar_px: float = 5.0  # distance from the epipolar curve (one measurement)
     on_fail: str = "pending"  # auto mode: "pending" | "rejected"
-    # to come: max_consensus_px (series, drift model), re-triangulation residual
+    # to come: re-triangulation residual (max_consensus_px, max_back_px: in refine.py)
 ```
 
 - `manual`: every match is `pending`; the review list (sorted by score; Space
@@ -348,6 +348,30 @@ parameter panel) is not.
    and the series template bank (`bank`, best score) are implemented; progress and
    cancel (`progress`, `cancel`, `/api/match/cancel`, Ctrl-C in the CLI) as well.
    The review UI is still not.
+
+### Still to do (state of 2026-12-09)
+
+Engine of phases 1-4 is done and tested. Open, in order of priority:
+
+1. **Review UI and options panel** (phases 1 and 4): key `R`, review list of pending
+   matches, panel with preset, `warp`, `band_px`, `bank`, masks folder, policy,
+   cancel button (the endpoint `/api/match/cancel` exists; the `progress` callback is
+   not connected to the server or the app).
+2. **Server: masks.** `/api/match` does not take `masks_dir`; masks work only from the
+   CLI and Python.
+3. **Choosing the plane per point.** `warp` is global; a wrong plane fails like no
+   warp. Per-point choice (or trying several and keeping the best peak).
+4. **Wide-baseline single click** (Belvedere: 0-2 of 7 within 5 px). Needs several
+   measurements or a feature matcher (section 9).
+5. **Re-triangulation with all matches** (`AcceptPolicy`: residual check) and the
+   series `max_consensus_px` refinements noted in section 5.
+6. **Not validated:** `bank` and masks only on synthetic tests, not on real series;
+   `max_back_px` has no calibrated default (off); `max_epipolar_px` is an initial
+   value. Real-data evaluation is one aerial block (enrich nadir 2) and one stereo pair.
+7. **Docs:** `--masks`, `--bank`, `--band-px`, `--max-back-px` are missing from
+   `docs/matching_guide.md` and the README.
+8. **`border` failures** (3 % of synthetic pairs) stay failures: a spurious peak on an
+   unmatchable case, not a window too small.
 
 ## 9. Future (not implemented now)
 
