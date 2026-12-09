@@ -208,13 +208,13 @@ next to the observations.)
 
 ```python
 @dataclass
-class AcceptPolicy:                 # implemented in refine.py
-    mode: str = "manual"            # "manual" | "auto"
-    min_peak_ratio: float = 1.3     # calibrated on the synthetic dataset, see below
-    min_score: float = 0.0          # off: inverted under shadows
-    max_pred_px: float = 5.0        # distance from the triangulated / world prediction
-    max_epipolar_px: float = 5.0    # distance from the epipolar curve (one measurement)
-    on_fail: str = "pending"        # auto mode: "pending" | "rejected"
+class AcceptPolicy:  # implemented in refine.py
+    mode: str = "manual"  # "manual" | "auto"
+    min_peak_ratio: float = 1.3  # calibrated on the synthetic dataset, see below
+    min_score: float = 0.0  # off: inverted under shadows
+    max_pred_px: float = 5.0  # distance from the triangulated / world prediction
+    max_epipolar_px: float = 5.0  # distance from the epipolar curve (one measurement)
+    on_fail: str = "pending"  # auto mode: "pending" | "rejected"
     # to come: max_consensus_px (series, drift model), re-triangulation residual
 ```
 
@@ -306,13 +306,48 @@ parameter panel) is not.
    synthetic dataset (`docs/matching_methods.md`, sec. 3, 5.4, 7): shadow outliers
    37.5 -> 2.5 %, mean outlier rate over the conditions 27.0 -> 21.1 %. Masks and
    the template bank are still to do.
-4. Block: warping, epipolar band, re-triangulation check; evaluated on enrich.
-   **Not implemented.** With one measurement the point is searched in a window
-   around the `depth_hint` guess; the epipolar curve (`ImageStatus.epipolar`, sampled
-   over the depth range) is only used after the match, to send a result that is more
-   than `max_epipolar_px` from it to review. The search itself has to run along the
-   curve: a band of a few pixels around the sampled curve, the best peak over the
-   band, then the sub-pixel refinement, and the template warp of this section.
+4. Block: warping, epipolar band, back check; evaluated on enrich and Belvedere.
+   **Done** (`block.py`, `matching.match_band`, `matching.warp`): with a single
+   measurement the point is searched along the epipolar curve (band of `band_px`,
+   correlation computed per piece of the curve, best peak over the band, peak ratio
+   against the best peak elsewhere), the template is warped with the homography of a
+   local plane (`warp = facing | bisector | vertical`; one warp per depth interval of
+   the curve, then a second pass with the plane through the point the two rays now
+   intersect in), and `AcceptPolicy.max_back_px` adds the forward-backward check.
+   Re-triangulation with all matches is not done. Real data
+   (`scripts/eval_block_real.py`, one measurement kept, the others hidden and
+   compared with the manual clicks):
+   - enrich nadir-2 (39 aerial images, nearly pure translation; world coordinates
+     ignored, so one click means the depth guess + band, two or more the
+     triangulated prediction; `eval_out/enrich_block_refs`, band 8 px): within 5 px
+     with 1 / 2 / 3 clicks kept: 76 / 83 / 80 % without warp, 90 / 96 / 95 % with
+     `vertical`; median error 0.06-0.08 px; wrong accepted: 0 except 1 with a single
+     click (the true point on the image edge, a wrong peak along the curve with
+     ratio 1.58; `max_back_px=1` does not catch it). An easy case: it shows the
+     machinery works, not its limits. (Earlier figures for this project, 74 vs
+     86-89 %, came from the georeferenced world coordinates used as prediction
+     instead of the band search; the script now ignores them unless `--use-world`.)
+   - Belvedere 16/10 stereo pair (7 points, two different cameras 10 m apart): **fails**,
+     0-2 of 7 within 5 px for every warp, band (4-45 px), template (31-101 px) and
+     direction tried; with narrow bands or large templates some wrong matches pass
+     the automatic policy (1-3 of 7). Causes measured: the true point is up to 41 px
+     from the epipolar curve of the reference click (orientation / click error, so
+     `band_px` must be 15+), and even with the exact depth the score at the true
+     position is 0.0-0.2 for 4 of 7 points (different viewpoint and sensor, rock
+     texture), 0.4-0.9 for the others, which are then lost among the thousands of
+     candidate positions of a long curve. Single-click wide-baseline matching needs
+     more than a template (several measurements, or a feature matcher: section 9).
+   Synthetic oblique views (70 degrees apart, `tests/test_block.py`): the unwarped
+   template misses by hundreds of px; with the right plane (`vertical`, world up) the
+   error is 0.01-0.05 px; a wrong plane assumption fails as the unwarped one does.
+   **`border`** was investigated on the synthetic dataset: 3 % of the pairs, and the
+   true point is well inside the window (median guess error 6 px, radius 40); taking
+   the best interior peak instead recovers 1 of 48. It is a spurious peak on the
+   edge of an unmatchable case, not a window too small, so it stays a failure.
+   Masks (`masks_dir`, template mask, parabola only: OpenCV's ECC mask did not fit)
+   and the series template bank (`bank`, best score) are implemented; progress and
+   cancel (`progress`, `cancel`, `/api/match/cancel`, Ctrl-C in the CLI) as well.
+   The review UI is still not.
 
 ## 9. Future (not implemented now)
 

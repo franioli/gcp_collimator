@@ -71,7 +71,7 @@ where $S_{ij}(x)=S(x+(j,i))$ and bars are means over the window. It is the cosin
 of the angle between the two mean-subtracted vectors, hence **invariant to a gain
 and an offset of the whole window** ($S\to aS+b$, $a>0$), and **not** invariant to
 a change that varies inside the window, such as a shadow edge crossing the
-template (section 8).
+template (section 9).
 
 Implementation: OpenCV `matchTemplate` with `TM_CCOEFF_NORMED`
 ([OpenCV docs](https://docs.opencv.org/5.0/py_tutorials/py_imgproc/py_template_matching/py_template_matching.html)),
@@ -456,14 +456,135 @@ Median time per match (31 px template, 40 px search radius, 111 x 111 px window)
 0.24 ms parabola, 0.40 ms ECC translation, 0.59 ms ECC affine (1.1 ms on the
 `hard` and `extreme` pairs, 95th percentile 2 ms).
 
-## 8. Limitations
+## 8. One measurement in an oriented block: search along the epipolar curve
+
+Code: `match_band` (`matching/core.py`), `match_block_point`, `plane_homography`,
+`depth_curves` (`block.py`). Used by `match_points(mode="block")` when the point has
+a **single** oriented measurement and `warp`, `band_px` say how.
+
+### 8.1 Why the window search is not enough
+
+With two or more measurements the point is triangulated and projected into the
+other images: the prediction is good to a few pixels and a window of radius $r$
+around it is searched (sections 1-5). With one measurement $x_r$ in the reference
+image the 3D point is only known to lie on the ray
+$X(d)=C_r+d\,\mathbf{r}$, $d\in[d_{\min},d_{\max}]$ ($C_r$ the camera centre,
+$\mathbf r$ the unit direction of $x_r$). The app guesses a depth $\hat d$ (median distance of the
+nearby tie points) and projects $X(\hat d)$; if $\hat d$ is wrong by 20 % in a
+10 m baseline the prediction is hundreds of pixels off, and no window around it
+contains the point (Belvedere: 20-2600 px off).
+
+### 8.2 The epipolar curve
+
+The image of the ray in the target camera, $\ell=\{\pi_t(X(d))\}$, is the
+epipolar line (Hartley & Zisserman 2nd ed., ch. 9); it is a straight line for a
+pinhole camera and a slightly curved one with lens distortion, which is why the
+app samples it through the orientation (`project`, so distortion is included)
+instead of using $F$. The sampling is by depth, geometrically spaced between the
+depth range of the scene, and gives a polyline. **The point is on this curve; its
+position along it (the depth) is the unknown**: the search is one-dimensional
+plus a tolerance across.
+
+### 8.3 Search
+
+1. The polyline is cut into pieces of about 300 px of length.
+2. For each piece the target is cropped around its bounding box, enlarged by
+   `band_px` and the template half size, and the similarity surface $\rho(i,j)$
+   of section 3 is computed over the crop (one `matchTemplate`).
+3. A **band mask** is drawn: the piece rasterised with a thickness of
+   $2\,\text{band\_px}+1$. Only positions of $\rho$ under the mask compete for the peak
+   (the others are set to $-1$, below any similarity). So the search covers the
+   curve $\pm$ `band_px` and nothing else. Pieces are processed separately only
+   to bound the size of the surface (a curve across a 6000 px image would
+   otherwise need a surface of the whole image).
+4. The best peak over all pieces wins; it gets the sub-pixel refinement of
+   section 5 as usual. A peak on the edge of a crop is not a `border` failure
+   here (the mask, not the crop, defines the search area), it only loses the
+   parabola step.
+5. **Peak ratio**: first peak over the best peak of the other pieces that is not in
+   its $\pm3$ px neighbourhood, and over the second peak inside its own piece.
+   Thousands of positions compete, so a unique peak is much more demanding than in
+   a window of radius 40: noise alone reaches $\rho\approx0.3$ on a smooth texture.
+
+`band_px` must cover the error of the orientation and of the click, not only the
+sub-pixel noise: on Belvedere the true point was up to 41 px from the curve of the
+reference click, and a band of 4 px cannot find it. A wider band costs
+discrimination (more positions) and time.
+
+### 8.4 Warping the template
+
+A view from another direction changes the appearance of the template, by a
+projective transformation if the surface around the point is locally a plane
+$\Pi$ with unit normal $n$ at distance $\delta$ from the reference camera:
+
+$$ H = K_t\Big(R - \frac{t\,n^{\top}}{\delta}\Big)K_r^{-1} $$
+
+(Hartley & Zisserman, 2nd ed., sec. 13.1; $R,t$ the relative pose). Instead of
+this closed form the code builds $H$ numerically: a $5\times5$ grid of points of
+$\Pi$ covering the template footprint is projected into both images through the
+orientation (lens distortion included) and $H$ is fitted by DLT
+(`homography_dlt`). The reference image is then resampled with $H$, translated so
+that the chip centre is exactly $H(x_r)$; the chip is the template, now in the
+target's geometry (including its scale, e.g. two different lenses). A warp that
+squeezes or stretches the template by more than 8x (a plane seen edge-on) is
+dropped.
+
+What is not known is the plane. `warp` chooses it: `facing` (normal towards the
+reference camera), `bisector` (halfway between the two cameras), `vertical`
+(world up; needs a georeferenced orientation, otherwise it becomes `bisector`).
+**A wrong plane fails like no warp at all**: in the synthetic test the horizontal
+ground seen at 70 degrees is matched to 0.01-0.05 px with `vertical` and missed by
+hundreds of pixels with a plane that is 20-30 degrees off.
+
+### 8.5 The depth also changes the warp
+
+$H$ depends on the depth $\delta$, and along the curve the depth is the unknown.
+A single warp, made at the guessed depth, is wrong for most of the curve (a 20 %
+error in the depth is a 20 % error in scale, enough to decorrelate a 31 px
+template). So:
+
+1. The depth range is divided into intervals with a ratio of 1.3 between the ends
+   (`depth_curves`); each interval is the part of the curve between its two
+   depths, warped with the plane through the point of the ray at the geometric
+   mean depth. Each part is searched with its own template
+   (`match_band(..., warps=[...])`); the best peak over all parts wins.
+2. With the position found, the two rays $(x_r, x_t)$ are intersected
+   (`triangulate_rays`; skipped if they are within 1 degree of parallel, which
+   fixes no depth), the plane is moved to that point and the match is repeated in
+   a window of 6 px around the result with the new warp. This second pass is the
+   one that gives the final position and sub-pixel precision.
+
+### 8.6 Checks
+
+- `max_epipolar_px`: distance from the curve (the band makes it small by
+  construction, so it mostly flags a second-pass move).
+- `max_back_px` (off by default): the target template, warped with $H^{-1}$, is
+  matched back into the reference around $H^{-1}(x_t)$; the result must be within
+  that many pixels of $x_r$ (forward-backward check; it catches matches on a
+  repetitive structure whose reverse match goes elsewhere). Costs one more match.
+- `peak_ratio` as always (section 4); the automatic policy needs
+  $\ge1.3$.
+
+### 8.7 Measured behaviour
+
+Real aerial block (enrich nadir 2, 121 hidden measurements, almost pure
+translation): within 5 px 74 % without warp, 86-89 % with it, median error
+0.06-0.09 px, no wrong match accepted. Belvedere stereo pair (7 points, two
+different cameras 10 m apart): 0-2 of 7 within 5 px for every setting tried. With the
+exact depth, 4 of 7 points score only 0.0-0.2 at the true position (viewpoint and
+sensor differences on a rock face), and the others, 0.4-0.9, are lost among the
+candidate positions of a long curve. Template matching, even warped, does not
+replace several measurements or a feature matcher for such pairs
+(`scripts/eval_block_real.py` reproduces the numbers).
+
+## 9. Limitations
 
 - **Lighting that varies inside the template** (shadow edges), **large
   geometric change** and **extreme noise or low contrast** produce complete
   errors in the first (integer) stage; the plain correlation methods here do not
   handle them completely. Orientation correlation and the Wallis refinement
   (section 3, 5.4) remove most shadow failures; large geometric change needs the
-  template warp from the camera poses (phase 4 of the plan).
+  template warp from the camera poses (section 8).
 - **Repetitive patterns** (a lattice of identical targets) give rival peaks.
 - **The evaluation is synthetic.** The warps are exact and smooth, the noise is
   Gaussian / signal dependent, shadows are smooth edges; compression, vegetation

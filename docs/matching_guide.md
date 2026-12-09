@@ -127,8 +127,13 @@ than 5 px from the `triangulated` / `world` prediction; with `depth`, it is more
   measurement hidden, no georeferencing) the guess was 20 to 2600 px off and no point was
   found. With georeferenced world coordinates (enrich nadir 2: six hidden projections)
   every match was within 0.6 px of the original manual measurement.
-- The template is **not warped**: strongly oblique or rotated views of the point do not
-  match well. A warped template is planned.
+- With **one** measurement the point is searched along the epipolar curve (`band_px`,
+  default 4 px: raise it to 15-40 px if the orientation is rough) and the template can be
+  warped with a local plane (`--warp facing|bisector|vertical`). The plane must be a good
+  assumption (`vertical` for the ground in a georeferenced block): a wrong one fails like
+  no warp. Details: `docs/matching_methods.md`, section 8. On a wide-baseline pair of two
+  different cameras (Belvedere) it still finds almost nothing: measure the point in a
+  second image.
 
 ---
 
@@ -312,7 +317,7 @@ Lines after the drift list the matches that were not accepted, with the reason.
 | `skipped: N no measurement` (block) / `no measurement in series X` | The point is not measured in any image (of that series): measure it by hand first. |
 | `skipped: N no prediction` | Block mode: the point is not predicted in that image (outside the frame, or no orientation loaded). Load the reconstruction; for one measurement set *georeferenced* if the world coordinates fit. |
 | `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--retry-rejected`. In the app, R always does; *Match series…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
-| `not found` (`border`, `outside`, `flat`) | The best place is at the edge of the search window, the window leaves the image, or the template has no texture. Increase the search radius or measure that point by hand. |
+| `not found` (`border`, `outside`, `flat`) | The best place is at the edge of the search window (usually a spurious peak: a larger radius rarely helps; a better guess or the epipolar search does), the window leaves the image, or the template has no texture. Measure that point by hand. |
 | Matches pending but nothing drawn | Rings are drawn for the **active** point only; select it. The *Pend.* column shows where matches wait. |
 | **R** says *select a point first* / *not in a series folder* | Select a point; in a series project the image must be inside a camera folder. |
 | The *Series* panel is missing | Project type is *block*, or no folder holds two or more images: see [Set up](#set-up-1). |
