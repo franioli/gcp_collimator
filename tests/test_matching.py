@@ -1,7 +1,13 @@
 import numpy as np
 import pytest
 
-from gcp_collimator.matching import ROBUST_PARAMS, MatchParams, match_point
+from gcp_collimator.matching import (
+    ROBUST_PARAMS,
+    MatchParams,
+    apply_homography,
+    match_band,
+    match_point,
+)
 
 pytest.importorskip("cv2")
 
@@ -134,3 +140,52 @@ def test_invalid_options_are_rejected():
     for kwargs in ({"similarity": "x"}, {"preprocess": "x"}):
         with pytest.raises(ValueError):
             MatchParams(**kwargs)
+
+
+def test_warped_template_follows_a_rotation_and_scale(ref):
+    import cv2
+
+    uv = (150.5, 140.5)
+    m = cv2.getRotationMatrix2D((uv[0] - 0.5, uv[1] - 0.5), 35.0, 1.25)  # index coords
+    m[:, 2] += (6.0, -4.0)
+    target = cv2.warpAffine(ref, m, ref.shape[::-1], flags=cv2.INTER_CUBIC)
+    h = np.vstack([m, [0, 0, 1]])  # index -> index; as colmap coords add 0.5 each side
+    shift = np.array([[1, 0, 0.5], [0, 1, 0.5], [0, 0, 1.0]])
+    h = shift @ h @ np.linalg.inv(shift)
+    true = apply_homography(h, uv)
+    guess = (true[0] + 3, true[1] - 2)
+    params = MatchParams(search_radius=8)
+    plain = match_point(ref, uv, target, guess, params)
+    warped = match_point(ref, uv, target, guess, params, warp=h)
+    assert warped.ok and warped.score > 0.9
+    assert np.allclose(warped.uv, true, atol=0.2)
+    assert not plain.ok or np.hypot(*(np.array(plain.uv) - true)) > 1.0
+
+
+def test_mask_leaves_out_an_occluded_part_of_the_template(ref):
+    uv = (150.5, 160.5)
+    target = shifted(ref, 5.0, -3.0)
+    true = (uv[0] + 5.0, uv[1] - 3.0)
+    target[140:181, 160:185] = 255.0  # something bright covers the right of the point
+    mask = np.ones(ref.shape, bool)
+    mask[:, 155:] = False  # reference pixels at the same place ignored
+    params = MatchParams(search_radius=10, subpixel="none")
+    plain = match_point(ref, uv, target, uv, params)
+    masked = match_point(ref, uv, target, uv, params, mask=mask)
+    assert masked.uv == pytest.approx(true, abs=1.0)
+    assert not plain.ok or np.hypot(*(np.array(plain.uv) - true)) > 3.0
+
+
+def test_band_search_finds_a_far_point_only_along_the_curve(ref):
+    uv = (120.5, 150.5)
+    target = shifted(ref, 61.0, 23.0)
+    true = (uv[0] + 61.0, uv[1] + 23.0)
+    curve = [[(x, true[1] + 0.05 * (x - true[0]) + 1.0) for x in range(10, 290, 7)]]
+    found = match_band(ref, uv, target, curve, band_px=3.0)
+    assert found.ok and np.allclose(found.uv, true, atol=0.2)
+    assert found.peak_ratio > 1.3
+    off_curve = [[(x, true[1] + 40.0) for x in range(10, 290, 7)]]  # misses the point
+    assert match_band(ref, uv, target, off_curve, band_px=3.0).peak_ratio < 1.3
+    assert match_band(
+        ref, uv, target, [[(5000.0, 5000.0), (5100.0, 5000.0)]]
+    ).flags == ("outside",)

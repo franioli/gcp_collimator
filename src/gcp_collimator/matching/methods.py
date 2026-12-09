@@ -9,7 +9,42 @@ from ._cv import require_cv2
 _MIN_REL_STD = 1e-3  # windows flatter than this (relative to the chip) score 0
 
 
-def zncc_surface(search: np.ndarray, template: np.ndarray) -> np.ndarray:
+def _masked_zncc(
+    search: np.ndarray, template: np.ndarray, mask: np.ndarray
+) -> np.ndarray:
+    """`zncc_surface` over the template pixels where `mask` is set only.
+
+    With `tc` the template minus its mean over the mask, zeroed outside it, the
+    numerator is the plain correlation of the window with `tc` (the window mean
+    drops out because `tc` sums to zero), and the window variance over the mask
+    footprint comes from two correlations with the mask itself (Padfield 2012,
+    "Masked object registration in the Fourier domain", reduced to the spatial
+    domain for a mask on the template only).
+    """
+    cv2 = require_cv2()
+    m = mask.astype(np.float32)
+    n = float(m.sum())
+    if n < 2:
+        shape = (
+            search.shape[0] - template.shape[0] + 1,
+            search.shape[1] - template.shape[1] + 1,
+        )
+        return np.zeros(shape, dtype=np.float32)
+    tc = (template - float((template * m).sum()) / n) * m
+    centred = search - search.mean()
+    num = cv2.matchTemplate(centred, tc, cv2.TM_CCORR)
+    s1 = cv2.matchTemplate(centred, m, cv2.TM_CCORR)
+    s2 = cv2.matchTemplate(centred * centred, m, cv2.TM_CCORR)
+    var = np.maximum(s2 - s1 * s1 / n, 0.0)
+    den = np.sqrt(var * float((tc * tc).sum()))
+    flat = var < n * (_MIN_REL_STD * max(float(search.std()), 1e-12)) ** 2
+    surface = np.where(flat | (den < 1e-12), 0.0, num / np.maximum(den, 1e-12))
+    return np.asarray(np.clip(surface, -1, 1), dtype=np.float32)
+
+
+def zncc_surface(
+    search: np.ndarray, template: np.ndarray, mask: np.ndarray | None = None
+) -> np.ndarray:
     """Zero-mean normalised cross-correlation of `template` at every position.
 
     Lewis (1995), "Fast normalized cross-correlation". Entry `(i, j)` is the
@@ -21,7 +56,10 @@ def zncc_surface(search: np.ndarray, template: np.ndarray) -> np.ndarray:
     Args:
         search: Search window, float32, 2D.
         template: Template, float32, 2D, smaller than `search`.
+        mask: Optional boolean array like `template`: the pixels to use.
     """
+    if mask is not None:
+        return _masked_zncc(search, template, mask)
     cv2 = require_cv2()
     surface = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
     surface = np.clip(np.nan_to_num(surface, nan=0.0, posinf=0.0, neginf=0.0), -1, 1)
@@ -50,7 +88,9 @@ def _orientation(chip: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ox, oy
 
 
-def oc_surface(search: np.ndarray, template: np.ndarray) -> np.ndarray:
+def oc_surface(
+    search: np.ndarray, template: np.ndarray, mask: np.ndarray | None = None
+) -> np.ndarray:
     """Orientation correlation of `template` at every position of `search`.
 
     Fitch, Kadyrov, Christmas & Kittler (2002): every pixel is replaced by the
@@ -58,10 +98,12 @@ def oc_surface(search: np.ndarray, template: np.ndarray) -> np.ndarray:
     complex correlation is taken. Entry `(i, j)` is the mean over the template of
     `cos(orientation difference)`, in [-1, 1]; a gain, an offset or a smooth
     illumination change do not move it (they leave the orientations unchanged).
-    Same layout as `zncc_surface`.
+    Same layout as `zncc_surface`; `mask` removes template pixels from the mean.
     """
     cv2 = require_cv2()
     tx, ty = _orientation(template)
+    if mask is not None:
+        tx, ty = tx * mask, ty * mask
     sx, sy = _orientation(search)
     num = cv2.matchTemplate(sx, tx, cv2.TM_CCORR) + cv2.matchTemplate(
         sy, ty, cv2.TM_CCORR
@@ -71,12 +113,15 @@ def oc_surface(search: np.ndarray, template: np.ndarray) -> np.ndarray:
 
 
 def similarity_surface(
-    search: np.ndarray, template: np.ndarray, name: str
+    search: np.ndarray,
+    template: np.ndarray,
+    name: str,
+    mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """Surface of the similarity measure `name` (`zncc` or `oc`)."""
-    return (
-        oc_surface(search, template) if name == "oc" else zncc_surface(search, template)
-    )
+    if name == "oc":
+        return oc_surface(search, template, mask)
+    return zncc_surface(search, template, mask)
 
 
 WALLIS_SIGMA = 5.0  # px, scale of the local statistics

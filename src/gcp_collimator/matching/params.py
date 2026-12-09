@@ -28,6 +28,7 @@ class MatchParams:
             images ECC is the most precise, but with a shadow edge across the
             template it is not better than the parabola and the affine model can
             add outliers, hence `parabola` by default (docs/matching_methods.md).
+            With a template mask ECC is skipped (the parabola is used).
         similarity: Measure evaluated at every integer position: `zncc`
             (zero-mean normalised cross-correlation of the intensities) or
             `oc` (orientation correlation: mean cosine of the gradient
