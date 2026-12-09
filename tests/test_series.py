@@ -448,3 +448,42 @@ def test_match_command_logs_to_stderr_and_prints_the_result_to_stdout(
         ]
     )
     assert capsys.readouterr().err == ""
+
+
+def test_template_bank_uses_the_epoch_that_looks_most_like_the_target(tmp_path):
+    from gcp_collimator.matching import MatchParams
+
+    (tmp_path / "cam").mkdir()
+    base = _texture(1)
+
+    def epoch(m: np.ndarray, shadow: bool) -> Image.Image:
+        img = cv2.warpAffine(
+            base.astype(np.float32), m, (SIZE, SIZE), flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT,
+        )  # fmt: skip
+        if shadow:
+            img[:, 290:] *= 0.3  # the shadow edge crosses the template
+        return Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+
+    m1, m2 = _motion(6, -4, 0.3), _motion(6.8, -3.6, 0.3)
+    epoch(_motion(0, 0), False).save(tmp_path / "cam/e0.png")
+    epoch(m1, True).save(tmp_path / "cam/e1.png")
+    epoch(m2, True).save(tmp_path / "cam/e2.png")
+    uv = (290.5, 110.5)
+
+    def run(bank: int):
+        project = Project()
+        project.sources.image_dir = tmp_path
+        project.points["P"] = Point(
+            "P", observations={"cam/e0.png": uv, "cam/e1.png": _moved(uv, m1)}
+        )
+        match_points(
+            project, mode="series", images=["cam/e2.png"], bank=bank,
+            params=MatchParams(),  # plain ZNCC: the shadow edge matters
+            policy=AcceptPolicy(mode="manual"),
+        )  # fmt: skip
+        return project.points["P"].matches["cam/e2.png"]
+
+    alone, banked = run(0), run(1)
+    assert alone.reference == "cam/e0.png" and banked.reference == "cam/e1.png"
+    assert banked.score > alone.score

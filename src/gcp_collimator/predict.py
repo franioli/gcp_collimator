@@ -16,6 +16,8 @@ Sources, in order of preference:
 
 from __future__ import annotations
 
+import itertools
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -24,7 +26,10 @@ import numpy as np
 from .orientation import Orientation
 from .project import Drift, Point
 
-_EPIPOLAR_SAMPLES = 256
+_EPIPOLAR_SAMPLES = 256  # a quarter of them are the start, the rest refine it
+_MAX_GAP_PX = 20.0  # largest distance between neighbouring samples of the curve
+_MAX_SPLITS = 12
+_MAX_SAMPLES = 6000
 
 
 @dataclass
@@ -56,6 +61,64 @@ def triangulate_rays(centres: np.ndarray, directions: np.ndarray) -> np.ndarray:
     return np.linalg.lstsq(a, b, rcond=None)[0]
 
 
+def epipolar_samples(
+    orientation: Orientation,
+    target: str,
+    centre: np.ndarray,
+    direction: np.ndarray,
+    depth_range: tuple[float, float],
+    extra: Iterable[float] = (),
+    max_gap_px: float = _MAX_GAP_PX,
+) -> list[tuple[float, tuple[float, float] | None]]:
+    """`(depth, pixel)` samples of a ray in `target`, `None` where it is not visible.
+
+    Depths start geometrically spaced (plus `extra`), then every pair of
+    neighbours that are more than `max_gap_px` apart, or one visible and the other
+    not, is split at its geometric mean, repeatedly. Close to the target camera's
+    image plane the projection sweeps across the whole frame within a tiny depth
+    step, which a fixed sampling by depth misses.
+    """
+
+    def project(d: float) -> tuple[float, float] | None:
+        uv = orientation.project(target, centre + d * direction)
+        return None if uv is None else (float(uv[0]), float(uv[1]))
+
+    depths = sorted({*np.geomspace(*depth_range, _EPIPOLAR_SAMPLES // 4), *extra})
+    samples = [(d, project(d)) for d in depths]
+    for _ in range(_MAX_SPLITS):
+        out = [samples[0]]
+        for (d0, u0), (d1, u1) in itertools.pairwise(samples):
+            split = (u0 is None) != (u1 is None) or (
+                u0 is not None and u1 is not None and math.dist(u0, u1) > max_gap_px
+            )
+            if split and d1 / d0 > 1 + 1e-6 and len(samples) < _MAX_SAMPLES:
+                mid = math.sqrt(d0 * d1)
+                out.append((mid, project(mid)))
+            out.append((d1, u1))
+        if len(out) == len(samples):
+            break
+        samples = out
+    return samples
+
+
+def polylines(
+    samples: Iterable[tuple[float, tuple[float, float] | None]],
+) -> list[list[tuple[float, float]]]:
+    """Polylines of the visible runs of `epipolar_samples`."""
+    lines: list[list[tuple[float, float]]] = []
+    current: list[tuple[float, float]] = []
+    for _, uv in samples:
+        if uv is None:
+            if len(current) > 1:
+                lines.append(current)
+            current = []
+        else:
+            current.append(uv)
+    if len(current) > 1:
+        lines.append(current)
+    return lines
+
+
 def _epipolar(
     orientation: Orientation,
     target: str,
@@ -64,19 +127,9 @@ def _epipolar(
     depth_range: tuple[float, float],
 ) -> list[list[tuple[float, float]]]:
     """Image of a 3D ray segment in `target`, split where it leaves the frame."""
-    lines: list[list[tuple[float, float]]] = []
-    current: list[tuple[float, float]] = []
-    for d in np.geomspace(*depth_range, _EPIPOLAR_SAMPLES):
-        uv = orientation.project(target, centre + d * direction)
-        if uv is None:
-            if len(current) > 1:
-                lines.append(current)
-            current = []
-        else:
-            current.append((float(uv[0]), float(uv[1])))
-    if len(current) > 1:
-        lines.append(current)
-    return lines
+    return polylines(
+        epipolar_samples(orientation, target, centre, direction, depth_range)
+    )
 
 
 def _collect_rays(
@@ -207,6 +260,29 @@ def summarize(stats: Iterable[PointStats]) -> GroupStats:
     )
 
 
+def locate_point(
+    orientation: Orientation, point: Point, use_world: bool = False
+) -> tuple[np.ndarray | None, str | None, dict[str, tuple[np.ndarray, np.ndarray]]]:
+    """3D position of a point, where it comes from, and the rays of its measurements.
+
+    The source is `triangulated` (>= 2 oriented measurements), `world`
+    (`use_world` and known coordinates), `depth` (one measurement: the ray at the
+    depth of the nearby tie points, a guess) or `None`.
+    """
+    rays = _collect_rays(orientation, point)
+    if len(rays) >= 2:
+        centres, dirs = zip(*rays.values(), strict=True)
+        return triangulate_rays(np.array(centres), np.array(dirs)), "triangulated", rays
+    if use_world and point.world is not None:
+        return np.asarray(point.world, float), "world", rays
+    if len(rays) == 1:
+        ((name, (c, d)),) = rays.items()
+        hint = orientation.depth_hint(name, np.asarray(point.observations[name]))
+        if hint is not None:
+            return c + hint * d, "depth", rays
+    return None, None, rays
+
+
 def predict_point(
     orientation: Orientation,
     point: Point,
@@ -229,22 +305,7 @@ def predict_point(
     Returns:
         `ImageStatus` per image name.
     """
-    rays = _collect_rays(orientation, point)
-
-    xyz, source = None, None
-    if len(rays) >= 2:
-        centres, dirs = zip(*rays.values(), strict=True)
-        xyz, source = (
-            triangulate_rays(np.array(centres), np.array(dirs)),
-            "triangulated",
-        )
-    elif use_world and point.world is not None:
-        xyz, source = np.asarray(point.world, float), "world"
-    elif len(rays) == 1:
-        ((name, (c, d)),) = rays.items()
-        hint = orientation.depth_hint(name, np.asarray(point.observations[name]))
-        if hint is not None:
-            xyz, source = c + hint * d, "depth"
+    xyz, source, rays = locate_point(orientation, point, use_world)
 
     single = next(iter(rays.items())) if len(rays) == 1 else None
     depth_range = orientation.depth_range(single[0]) if single else None

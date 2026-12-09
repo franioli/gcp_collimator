@@ -14,7 +14,7 @@ import functools
 import logging
 import math
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ import numpy as np
 from PIL import Image
 
 from .api import list_images, load_orientation
+from .block import WARPS, match_block_point
 from .matching import (
     DEFAULT_PARAMS,
     ROBUST_PARAMS,
@@ -31,7 +32,7 @@ from .matching import (
     match_point,
 )
 from .orientation import Orientation
-from .predict import ImageStatus, predict_point
+from .predict import ImageStatus, locate_point, predict_point
 from .project import Drift, Match, Point, Project
 from .series import Pair, fit_drift, group_series
 
@@ -68,6 +69,10 @@ class AcceptPolicy:
         max_epipolar_px: Largest distance [px] from the epipolar curve when
             the point has a single measurement (the position along the curve is
             not known). Initial value, not calibrated.
+        max_back_px: Block mode: largest distance [px] between the reference
+            point and where the match of the target template falls in the
+            reference image (forward-backward check, a strong test for a single
+            measurement); 0 disables it and skips the extra matching.
         max_consensus_px: Series: largest distance [px] of the match from the
             position the drift of the other points predicts; also the tolerance
             of the drift fit. Initial value, not calibrated.
@@ -83,6 +88,7 @@ class AcceptPolicy:
     min_score: float = 0.0
     max_pred_px: float = 5.0
     max_epipolar_px: float = 5.0
+    max_back_px: float = 0.0
     max_consensus_px: float = 3.0
     min_drift_points: int = 1
     on_fail: str = "pending"
@@ -150,6 +156,7 @@ class MatchReport:
     drifts: list[tuple[str, str, Drift]] = field(
         default_factory=list
     )  # target image, reference image, drift (series mode)
+    cancelled: bool = False
 
     def count(self, status: str) -> int:
         """Number of outcomes with this status."""
@@ -162,6 +169,8 @@ class MatchReport:
             f"{self.count('pending')} pending, {self.count('rejected')} rejected, "
             f"{self.count('failed')} not found"
         ]
+        if self.cancelled:
+            lines.append("cancelled before the end")
         if self.skipped:
             why: dict[str, int] = {}
             for _, _, reason in self.skipped:
@@ -190,6 +199,7 @@ class MatchReport:
                 }
                 for t, r, d in self.drifts
             ],
+            "cancelled": self.cancelled,
             "summary": self.summary(),
         }
 
@@ -199,6 +209,58 @@ def _load_gray(path: str) -> np.ndarray:
     """Image as a 2D uint8 array (a few images are kept, large blocks do not fit)."""
     with Image.open(path) as im:
         return np.asarray(im.convert("L"))
+
+
+@functools.lru_cache(maxsize=8)
+def _load_mask(path: str) -> np.ndarray:
+    """Mask image as a boolean array: True where it is not black."""
+    with Image.open(path) as im:
+        return np.asarray(im.convert("L")) > 0
+
+
+def _mask_for(masks_dir: Path | None, name: str, shape: tuple[int, ...]) -> Any:
+    """Mask of image `name` (`masks_dir/<name without extension>.png`), if any."""
+    if masks_dir is None:
+        return None
+    path = (masks_dir / name).with_suffix(".png")
+    if not path.is_file():
+        return None
+    mask = _load_mask(str(path))
+    if mask.shape != shape:
+        logger.warning("mask %s is %s, the image %s: ignored", path, mask.shape, shape)
+        return None
+    return mask
+
+
+class _Run:
+    """Progress logging and cancellation of one `match_points` call."""
+
+    def __init__(
+        self,
+        total: int,
+        progress: Callable[[int, int], None] | None,
+        cancel: Callable[[], bool] | None,
+        report: MatchReport,
+    ) -> None:
+        self.total, self.done = max(total, 1), 0
+        self.progress, self.cancel, self.report = progress, cancel, report
+        self._logged = 0
+
+    def stopped(self) -> bool:
+        """Whether the caller asked to stop; recorded in the report."""
+        if self.cancel is not None and self.cancel():
+            self.report.cancelled = True
+        return self.report.cancelled
+
+    def step(self, n: int = 1) -> None:
+        """Count `n` finished units of work."""
+        self.done += n
+        if self.progress is not None:
+            self.progress(self.done, self.total)
+        tenth = 10 * self.done // self.total
+        if tenth > self._logged and self.total >= 20:
+            self._logged = tenth
+            logger.info("matching: %d of %d (%d %%)", self.done, self.total, 10 * tenth)
 
 
 def _polyline_distance(
@@ -223,10 +285,13 @@ def _decide(
     policy: AcceptPolicy,
     status: ImageStatus,
     n_drift: int | None = None,
+    back_px: float | None = None,
 ) -> tuple[str, str]:
     """Status and reasons (hints) of a successful match.
 
-    `n_drift` is the number of points the drift agreed with (series mode).
+    `n_drift` is the number of points the drift agreed with (series mode),
+    `back_px` the distance of the back match from the reference point (block
+    mode, if computed).
     """
     reasons = []
     if not result.peak_ratio >= policy.min_peak_ratio:
@@ -254,6 +319,14 @@ def _decide(
             reasons.append(
                 f"{d:.1f} px from the drift of the other points "
                 f"(limit {policy.max_consensus_px:g})"
+            )
+    if policy.max_back_px > 0:
+        if back_px is None:
+            reasons.append("back match failed")
+        elif back_px > policy.max_back_px:
+            reasons.append(
+                f"back match {back_px:.1f} px from the reference point "
+                f"(limit {policy.max_back_px:g})"
             )
     if n_drift is not None and n_drift < policy.min_drift_points:
         reasons.append(
@@ -344,6 +417,12 @@ def match_points(
     local_radius: int = 8,
     references: Mapping[str, str] | None = None,
     masters: Iterable[str] | None = None,
+    warp: str = "none",
+    band_px: float = 4.0,
+    masks_dir: Path | str | None = None,
+    bank: int = 0,
+    progress: Callable[[int, int], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> MatchReport:
     """Find the measured points of `project` in the images that lack them.
 
@@ -382,6 +461,26 @@ def match_points(
             from, for the points measured in them; for a point measured in
             several epochs of a series this replaces the default, the earliest
             manual measurement. Several masters can be given (one per camera).
+        warp: Block mode: resample the template with the homography of a local
+            plane before matching: `none`, `facing` (towards the reference
+            camera), `bisector` (halfway between the two cameras) or `vertical`
+            (needs a georeferenced orientation, else `bisector`). Needs the
+            oriented block; recommended for oblique or wide-baseline views.
+        band_px: Block mode, a single measurement: the point is searched along
+            the epipolar curve, within this many pixels of it.
+        masks_dir: Folder of mask images, one per image with the same relative
+            path and a `.png` extension (`a/b.jpg` -> `a/b.png`): black pixels
+            of a reference image are left out of the template (sky, snow,
+            vegetation, things that move).
+        bank: Series: template bank. Besides the reference, the templates of
+            up to this many other epochs with the point (the nearest in the
+            series order) are tried around the same position and the one with the
+            highest correlation score is kept (snow / no snow, shadows at another
+            time of day). 0: reference only.
+        progress: Called as `progress(done, total)` after each point-image pair
+            (block) or target image (series).
+        cancel: Polled between pairs; when it returns True the run stops and the
+            report is flagged `cancelled` (what was matched is kept).
 
     Returns:
         The report (per point and image: result, status, reason; the drifts).
@@ -391,6 +490,8 @@ def match_points(
     """
     if mode not in ("block", "series"):
         raise ValueError("mode must be 'block' or 'series'")
+    if warp not in WARPS:
+        raise ValueError(f"warp must be one of {WARPS}")
     folder = project.sources.image_dir
     if folder is None or not folder.is_dir():
         raise ValueError("the project has no image folder")
@@ -400,6 +501,7 @@ def match_points(
     wanted = list(images) if images is not None else names
     selected = list(labels) if labels is not None else list(project.points)
     report = MatchReport()
+    masks_path = Path(masks_dir) if masks_dir is not None else None
     started = time.perf_counter()
     logger.info(
         "matching, %s mode: %d point(s), %d image(s) searched, method %s, policy %s",
@@ -411,12 +513,17 @@ def match_points(
         _match_series(
             project, folder, selected, wanted, params, policy, retry_rejected,
             series_radius, local_radius, references, masters, report,
+            masks_path, bank, progress, cancel,
         )  # fmt: skip
         _log_report(report, started)
         return report
     if orientation is None:
         orientation = load_orientation(project)[0]
+    run = _Run(len(selected) * len(wanted), progress, cancel, report)
+    up = np.array([0.0, 0.0, 1.0]) if project.sources.georeferenced else None
     for label in selected:
+        if run.stopped():
+            break
         point = project.points[label]
         status = predict_point(
             orientation, point, names, project.sources.georeferenced, project.drift
@@ -425,11 +532,17 @@ def match_points(
         if reference is None:
             report.skipped.append((label, "", "no measurement"))
             logger.info("%s: no measurement, skipped", label)
+            run.step(len(wanted))
             continue
         logger.debug("%s: template from %s", label, reference)
         ref_img = _load_gray(str(folder / reference))
         ref_uv = point.observations[reference]
+        ref_mask = _mask_for(masks_path, reference, ref_img.shape)
+        xyz = locate_point(orientation, point, project.sources.georeferenced)[0]
         for name in wanted:
+            if run.stopped():
+                break
+            run.step()
             if name in point.observations:
                 continue  # measured by hand or already accepted
             old = point.matches.get(name)
@@ -437,19 +550,25 @@ def match_points(
                 report.skipped.append((label, name, "rejected before"))
                 continue
             st = status.get(name)
-            if st is None or st.predicted is None:
+            if st is None or (st.predicted is None and not st.epipolar):
                 report.skipped.append((label, name, "no prediction"))
                 continue
-            guess = (float(st.predicted[0]), float(st.predicted[1]))
-            result = match_point(
-                ref_img, ref_uv, _load_gray(str(folder / name)), guess, params
-            )
+            guess = st.predicted or (math.nan, math.nan)
+            found = match_block_point(
+                orientation, ref_img, _load_gray(str(folder / name)),
+                reference, name, ref_uv, st, xyz, params, warp, band_px,
+                ref_mask, up, back_check=policy.max_back_px > 0,
+            )  # fmt: skip
+            result = found.result
             decision, reason = (
-                _decide(result, policy, st) if result.uv is not None else ("failed", "")
+                _decide(result, policy, st, back_px=found.back_px)
+                if result.uv is not None
+                else ("failed", "")
             )
+            method = _method_name(params) + ("+warp" if found.warped else "")
             _record(
                 report, point, label, name, reference, guess, result,
-                decision, reason, st.source or "", _method_name(params),
+                decision, reason, st.source or "", method,
             )  # fmt: skip
     _log_report(report, started)
     return report
@@ -497,6 +616,21 @@ def _series_reference(
     return pool[0] if pool else None
 
 
+def _bank_members(
+    point: Point, members: list[str], target: str, ref: str, size: int
+) -> list[str]:
+    """Other images of the series with the point, nearest to `target` in the order."""
+    if size <= 0:
+        return []
+    at = members.index(target)
+    have = [
+        (abs(i - at), m)
+        for i, m in enumerate(members)
+        if m in point.observations and m not in (ref, target)
+    ]
+    return [m for _, m in sorted(have)[:size]]
+
+
 def _match_series(
     project: Project,
     folder: Path,
@@ -510,6 +644,10 @@ def _match_series(
     references: Mapping[str, str] | None,
     masters: set[str],
     report: MatchReport,
+    masks_dir: Path | None = None,
+    bank: int = 0,
+    progress: Callable[[int, int], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> None:
     """Series mode of `match_points`."""
     names = [im.name for im in list_images(project)]
@@ -518,7 +656,14 @@ def _match_series(
     method = "series/" + _method_name(params)
     no_reference: set[tuple[str, str]] = set()
     wanted_set = set(wanted)
-    for key, members in group_series(names).items():
+    groups = group_series(names)
+    run = _Run(
+        sum(m in wanted_set for ms in groups.values() for m in ms),
+        progress,
+        cancel,
+        report,
+    )
+    for key, members in groups.items():
         targets = [m for m in members if m in wanted_set]
         logger.info(
             "series %s: %d image(s), %d selected",
@@ -527,6 +672,9 @@ def _match_series(
             len(members),
         )
         for index, target in enumerate(targets):
+            if run.stopped():
+                return
+            run.step()
             if index and index % 25 == 0:
                 logger.info("series %s: %d of %d images", key, index, len(targets))
             by_ref: dict[str, list[str]] = {}
@@ -561,10 +709,11 @@ def _match_series(
             for ref, group in by_ref.items():
                 ref_img = _load_gray(str(folder / ref))
                 tgt_img = _load_gray(str(folder / target))
+                ref_mask = _mask_for(masks_dir, ref, ref_img.shape)
                 first = {}
                 for label in group:
                     uv = project.points[label].observations[ref]
-                    first[label] = match_point(ref_img, uv, tgt_img, uv, wide)
+                    first[label] = match_point(ref_img, uv, tgt_img, uv, wide, ref_mask)
                     got = first[label]
                     if got.uv is not None and got.peak_ratio >= policy.min_peak_ratio:
                         pairs.setdefault(ref, []).append((uv, got.uv))
@@ -586,7 +735,18 @@ def _match_series(
                     uv = point.observations[ref]
                     predicted = drift.apply(uv) if drift is not None else None
                     guess = predicted or first[label].uv or uv
-                    result = match_point(ref_img, uv, tgt_img, guess, local)
+                    result = match_point(ref_img, uv, tgt_img, guess, local, ref_mask)
+                    used = ref
+                    for other in _bank_members(point, members, target, ref, bank):
+                        other_img = _load_gray(str(folder / other))
+                        alt = match_point(
+                            other_img, point.observations[other], tgt_img, guess,
+                            local, _mask_for(masks_dir, other, other_img.shape),
+                        )  # fmt: skip
+                        if alt.uv is not None and (
+                            result.uv is None or alt.score > result.score
+                        ):
+                            result, used = alt, other
                     status = ImageStatus(
                         predicted=predicted, source="series" if predicted else None
                     )
@@ -597,7 +757,7 @@ def _match_series(
                         else ("failed", "")
                     )
                     _record(
-                        report, point, label, target, ref, guess, result,
+                        report, point, label, target, used, guess, result,
                         decision, reason, "series" if predicted else "", method,
                     )  # fmt: skip
 

@@ -183,3 +183,13 @@ def test_match_command_runs_and_reports_missing_predictions(tmp_path, capsys):
     assert (tmp_path / "p.json.bak").exists()
     with pytest.raises(SystemExit):
         main(["match", str(tmp_path / "missing.json")])
+
+
+def test_server_matching_can_be_cancelled(tmp_path):
+    project, cameras = _scene(tmp_path)
+    app = create_app(Session(project, tmp_path / "p.json", cameras))
+    client = app.test_client()
+    assert client.post("/api/match/cancel").status_code == 200
+    # the next run clears the flag, so a stale cancel does not stop it
+    r = client.post("/api/match", json={"labels": ["P"]})
+    assert r.get_json()["cancelled"] is False and len(r.get_json()["outcomes"]) == 2

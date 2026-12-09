@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 import threading
 import webbrowser
@@ -145,6 +146,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _match_command(argv: list[str]) -> None:
     """`gcp-collimator match PROJECT`: find measured points in the other images."""
+    from .block import WARPS
     from .refine import PRESETS, AcceptPolicy, match_points, params_from_preset
 
     p = argparse.ArgumentParser(
@@ -199,6 +201,42 @@ def _match_command(argv: list[str]) -> None:
         help="series: points the drift must agree with (1: no consensus needed)",
     )
     p.add_argument(
+        "--warp",
+        choices=WARPS,
+        default="none",
+        help="block: resample the template with the homography of a local plane "
+        "(facing the reference camera, halfway between the cameras, or vertical "
+        "in a georeferenced orientation); for oblique or wide-baseline views",
+    )
+    p.add_argument(
+        "--band-px",
+        type=float,
+        default=4.0,
+        help="block, one measurement: search within this distance of the epipolar "
+        "curve [px] (default: 4)",
+    )
+    p.add_argument(
+        "--max-back-px",
+        type=float,
+        default=AcceptPolicy.max_back_px,
+        help="block: largest distance of the back match from the reference point "
+        "[px]; 0: do not check",
+    )
+    p.add_argument(
+        "--masks",
+        type=Path,
+        metavar="DIR",
+        help="folder of masks, one .png per image with the same relative path "
+        "(a/b.jpg -> a/b.png); black pixels of the reference are not used",
+    )
+    p.add_argument(
+        "--bank",
+        type=int,
+        default=0,
+        help="series: also try the templates of this many nearest epochs and keep "
+        "the best score (default: 0, reference only)",
+    )
+    p.add_argument(
         "--policy",
         choices=("auto", "manual"),
         default="auto",
@@ -227,6 +265,7 @@ def _match_command(argv: list[str]) -> None:
         mode=args.policy,
         min_peak_ratio=args.min_peak_ratio,
         max_pred_px=args.max_pred_px,
+        max_back_px=args.max_back_px,
         max_consensus_px=args.max_consensus_px,
         min_drift_points=args.min_drift_points,
         on_fail="rejected" if args.reject_failed else "pending",
@@ -246,6 +285,8 @@ def _match_command(argv: list[str]) -> None:
         if args.images
         else None
     )
+    stop = threading.Event()  # Ctrl-C: finish the current match and keep the results
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
     try:
         report = match_points(
             project,
@@ -258,6 +299,11 @@ def _match_command(argv: list[str]) -> None:
             local_radius=args.local_radius,
             images=images,
             masters=masters,
+            warp=args.warp,
+            band_px=args.band_px,
+            masks_dir=args.masks,
+            bank=args.bank,
+            cancel=stop.is_set,
         )
     except (ImportError, ValueError, KeyError) as err:
         sys.exit(str(err))

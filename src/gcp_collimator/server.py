@@ -68,6 +68,7 @@ class Session:
     ) -> None:
         """Load the images and orientation the project points to."""
         self.lock = threading.RLock()
+        self.match_cancel = threading.Event()  # set by /api/match/cancel
         self.native_dialog = native_dialog.available()
         self.images: list[dict[str, Any]] = []
         self.names: list[str] = []
@@ -633,8 +634,10 @@ def create_app(session: Session) -> Flask:
         Body: `labels` and `images` (default all), `mode` (`block`, default, or
         `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
         `series_radius`, `local_radius`, `masters` (series: images to cut the
-        templates from), `policy` (`AcceptPolicy` fields; default manual
-        review) and `retry_rejected`.
+        templates from), `warp`, `band_px`, `bank` (see `match_points`),
+        `policy` (`AcceptPolicy` fields; default manual review) and
+        `retry_rejected`. Stoppable with `/api/match/cancel`; the response then
+        has `cancelled` set and keeps what was matched.
         """
         body = request.get_json(force=True)
         policy = AcceptPolicy.from_dict({"mode": "manual", **body.get("policy", {})})
@@ -648,6 +651,7 @@ def create_app(session: Session) -> Flask:
             len(body["images"]) if body.get("images") is not None else "all",
             body.get("preset", "robust"), policy.mode,
         )  # fmt: skip
+        session.match_cancel.clear()
         with session.lock:
             try:
                 report = match_points(
@@ -662,6 +666,10 @@ def create_app(session: Session) -> Flask:
                     series_radius=int(body.get("series_radius", 60)),
                     local_radius=int(body.get("local_radius", 8)),
                     masters=body.get("masters"),
+                    warp=str(body.get("warp", "none")),
+                    band_px=float(body.get("band_px", 4.0)),
+                    bank=int(body.get("bank", 0)),
+                    cancel=session.match_cancel.is_set,
                 )
             except ImportError as err:
                 logger.error("%s", err)
@@ -671,6 +679,13 @@ def create_app(session: Session) -> Flask:
                 raise
             session.save()
             return jsonify(report.to_dict())
+
+    @app.post("/api/match/cancel")
+    def cancel_match() -> Response:
+        """Stop the running matching after the current point (no session lock)."""
+        session.match_cancel.set()
+        logger.info("matching: cancel requested")
+        return jsonify(ok=True)
 
     @app.post("/api/project/series")
     def set_series_mode() -> Response:
