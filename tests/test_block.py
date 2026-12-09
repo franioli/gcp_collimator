@@ -5,6 +5,7 @@ origin from different directions; the images are the exact plane homographies of
 the texture, so the true position of every point is known.
 """
 
+import itertools
 import math
 
 import numpy as np
@@ -177,7 +178,5 @@ def test_epipolar_curve_is_sampled_densely_in_pixels(tmp_path):
     cams = PlaneCameras({"a.png": (0.0, -1.0, 5.0), "b.png": (0.5, -1.0, 4.9)})
     centre, direction = cams.ray("a.png", np.array([W / 2, H / 2]))
     lines = _epipolar(cams, "b.png", centre, direction, cams.depth_range("a.png"))
-    gaps = [
-        math.dist(p, q) for line in lines for p, q in zip(line, line[1:], strict=False)
-    ]
+    gaps = [math.dist(p, q) for line in lines for p, q in itertools.pairwise(line)]
     assert gaps and max(gaps) <= 20.0 + 1e-6

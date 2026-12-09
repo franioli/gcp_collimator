@@ -303,7 +303,7 @@ def match_block_point(
             elif h2 is None:
                 h = None
     back_px = None
-    if back_check:
+    if back_check and result.uv is not None:
         back_px = _back_distance(ref_img, tgt_img, ref_uv, result.uv, params, h)
     return BlockMatch(result, back_px, h is not None)
 

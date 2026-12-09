@@ -567,9 +567,13 @@ template). So:
 
 ### 8.7 Measured behaviour
 
-Real aerial block (enrich nadir 2, 121 hidden measurements, almost pure
-translation): within 5 px 74 % without warp, 86-89 % with it, median error
-0.06-0.09 px, no wrong match accepted. Belvedere stereo pair (7 points, two
+Real aerial block (enrich nadir 2, 39 images, almost pure translation; world
+coordinates ignored, band 8 px): with 1 / 2 / 3 manual clicks kept per point
+(117 / 100 / 83 hidden measurements), within 5 px 76 / 83 / 80 % without warp and
+90 / 96 / 95 % with `vertical`, median error 0.06-0.08 px. One wrong match was
+accepted, with a single click and `vertical` (the true point on the image edge);
+none otherwise. Earlier figures (74 vs 86-89 %) used the georeferenced world
+coordinates as the prediction instead of the band search. Belvedere stereo pair (7 points, two
 different cameras 10 m apart): 0-2 of 7 within 5 px for every setting tried. With the
 exact depth, 4 of 7 points score only 0.0-0.2 at the true position (viewpoint and
 sensor differences on a rock face), and the others, 0.4-0.9, are lost among the

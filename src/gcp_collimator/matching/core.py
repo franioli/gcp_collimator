@@ -317,11 +317,11 @@ def match_band(
         the curve does not enter the target, `border`-less (see `match_chip`).
     """
     pieces = _chunks(curves, BAND_CHUNK_PX)
-    chips = {
+    all_chips = {
         i: _chips(reference, ref_uv, params, mask, None if warps is None else warps[i])
         for i in {i for i, _ in pieces}
     }
-    chips = {i: c for i, c in chips.items() if c is not None}
+    chips = {i: c for i, c in all_chips.items() if c is not None}
     pieces = [(i, p) for i, p in pieces if i in chips]
     if not pieces:
         return MatchResult(flags=("outside",))
