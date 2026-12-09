@@ -157,6 +157,48 @@ the full path. Click opens the image in the active window; **Ctrl+click** and
 4. To find points automatically in the other images, see the
    [matching guide, block project](matching_guide.md#3-block-project-oriented-images).
 
+### B2. Oriented images from Metashape (COLMAP export)
+
+The app reads COLMAP models only, so an aligned Metashape block is used through a
+COLMAP export of its cameras. The Metashape XML camera file is not read.
+
+1. **Export the cameras.** In Metashape: *File > Export > Export Cameras*, format
+   **COLMAP**, file `colmap/cameras.txt` in a new folder. Metashape writes
+   `colmap/sparse/0/` (`cameras.txt`, `images.txt`, `points3D.txt`) and copies the
+   images to `colmap/images/`. Only aligned cameras are exported. The sparse tie
+   points give the depth range that single-measurement predictions need.
+2. **Restore the image names.** Metashape names the exported images
+   `<name>_<N>.jpg` (for example `01_Camera1_0.jpg`), while the project uses
+   `01_Camera1.jpg`. The app matches names exactly, so without this step no image
+   is oriented. Run the script from the repository, with the folder that contains
+   `sparse/0` and the project's image folder:
+
+   ```bash
+   uv run python scripts/metashape_colmap_names.py colmap/ path/to/images
+   ```
+
+   It rewrites `colmap/sparse/0/images.txt` only. It renames a name only when the
+   name without `_<N>` exists in the image folder, so other names are left alone.
+   Run it again after every new export, because the export overwrites the file.
+3. **Load the orientation.** *Reconstruction…* (or `--reconstruction colmap/sparse/0`),
+   with the **original** image folder, not `colmap/images/`. The app reports how many
+   images are oriented; it should be all of them.
+4. **Georeferenced.** Tick *georeferenced* (or `--georeferenced`) only if the world
+   coordinates are in the same frame as the Metashape chunk: then points are
+   predicted from their world coordinates before any measurement. Check it: for
+   points measured in several images, **Reproj px** should be a few pixels or less.
+   If it is large, the frames differ: untick the option.
+
+Notes:
+
+- **Camera model.** The model written to `cameras.txt` is what Metashape could
+  express in COLMAP form (see the `MODEL` column). Metashape's frame model can carry
+  parameters that COLMAP's models do not (for example the skew terms B1 and B2 and
+  the higher-order distortion coefficients). Judge the export by the reprojection
+  residuals, not by the file alone.
+- **Changing the alignment** in Metashape means exporting again and running step 2
+  again.
+
 ### C. A fixed camera over time (series)
 
 Images in one folder per camera (`p2/…`). Measure the points in one epoch, then find
@@ -289,6 +331,7 @@ Paths are relative to the project file when the data is within two folders up.
 
 | Problem | Cause and fix |
 |---|---|
+| Metashape orientation loaded but no image is oriented | The image names do not match the project's: the export names images `<name>_<N>.jpg`. Run `scripts/metashape_colmap_names.py` (section B2). |
 | No predictions (orange circle) | No reconstruction loaded, or its stored path no longer exists: re-import it with *Reconstruction…*. Single measurements without `georeferenced` give only a depth guess. |
 | *Reconstruction not found* warning | The folder moved. Re-point it with *Reconstruction…*. |
 | Markers import says rows were skipped | Their images are not loaded, or the names differ: use the same names or `--match-regex`. |

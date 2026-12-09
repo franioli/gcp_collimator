@@ -149,6 +149,35 @@ file.
 The folder browser lists directory names of the server machine: keep the
 default `--host 127.0.0.1` unless the network is trusted.
 
+### Metashape orientation (through a COLMAP export)
+
+The app reads COLMAP models only. To use an aligned Metashape block, export its
+cameras in COLMAP format and load that folder as the reconstruction. The
+Metashape XML camera file is not read.
+
+1. **Export** in Metashape: *File > Export > Export Cameras*, format **COLMAP**,
+   file `colmap/cameras.txt` in a new folder. It writes `colmap/sparse/0/`
+   (cameras, images, points3D) and copies the images to `colmap/images/`. Only
+   aligned cameras are exported; the tie points give the depth range for
+   one-measurement predictions.
+2. **Restore the image names.** Metashape names the exported images
+   `01_Camera1_0.jpg` and so on; the project has `01_Camera1.jpg`. The app
+   matches names exactly, so without this step no image is oriented:
+   ```bash
+   uv run python scripts/metashape_colmap_names.py colmap/ path/to/images
+   ```
+   It edits `colmap/sparse/0/images.txt` only. Run it again after every new export.
+3. **Load it:** *Reconstruction…* (or `--reconstruction colmap/sparse/0`) with
+   the **original** image folder, not `colmap/images/`. Tick *georeferenced* only
+   if the world coordinates are in the same frame as the Metashape chunk; then
+   check that the **Reproj px** column is small (a few px) for points measured in
+   several images. If it is large, untick it.
+
+Metashape's frame camera model can carry parameters that COLMAP's models do not
+(for example the skew terms B1 and B2); check the exported model in
+`cameras.txt` and the reprojection residuals. Details and troubleshooting:
+[docs/usage.md](docs/usage.md#b2-oriented-images-from-metashape-colmap-export).
+
 ## Tables
 
 - **Points**: label, number of images with a measurement, **Reproj px** (mean
