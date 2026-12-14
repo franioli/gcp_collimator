@@ -317,8 +317,8 @@ input:focus-visible, select:focus-visible { outline-offset: 0; }
 .grid tbody tr:focus-visible { outline-offset: -2px; }
 kbd { font: 10px ui-monospace, Menlo, Consolas, monospace; padding: 0 4px; border: 1px solid #666; border-bottom-width: 2px; border-radius: 3px; background: #2f2f31; color: #ddd; }
 details.advanced { margin: 4px 0; }
-details.advanced > summary, #sidebar details[data-block="help"] > summary { cursor: pointer; color: #aaa; font-size: 12px; user-select: none; }
-details.advanced > summary:hover, #sidebar details[data-block="help"] > summary:hover { color: #fff; }
+details.advanced > summary { cursor: pointer; color: #aaa; font-size: 12px; user-select: none; }
+details.advanced > summary:hover { color: #fff; }
 details.advanced[open] > summary { margin-bottom: 4px; }
 button.layout[aria-pressed="true"] { background: #0e639c; }
 
@@ -341,4 +341,46 @@ button.layout[aria-pressed="true"] { background: #0e639c; }
   #panes[data-layout="4"] { grid-template: 1fr 1fr 1fr 1fr / 1fr; }
   .buttons button { flex: 1 1 auto; }
   .grid td.name { max-width: 110px; }
+}
+
+/* ------------------------------------------------------------ help dialog */
+.ico { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#dlg-help { width: min(980px, 94vw); height: min(680px, 88vh); padding: 0; overflow: hidden; }
+#dlg-help[open] { display: block; }
+.help-shell { display: flex; height: 100%; }
+.help-nav { flex: none; width: 210px; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: #1f1f22; border-right: 1px solid #38383c; }
+.help-nav h3 { margin: 0 6px 10px; font-size: 20px; }
+.help-nav [data-tab] { display: flex; align-items: center; gap: 9px; text-align: left; background: none; color: #bbb; padding: 7px 8px; font-size: 13px; }
+.help-nav [data-tab] svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.help-nav [data-tab]:hover { background: #2c2c30; color: #fff; }
+.help-nav [data-tab][aria-selected="true"] { background: #0e639c; color: #fff; }
+.help-nav #help-close { margin-top: auto; }
+.help-body { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 26px 24px; font-size: 14px; line-height: 1.5; }
+.help-body h4 { margin: 0 0 12px; font-size: 20px; }
+.help-body h5 { margin: 16px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8aa; }
+.help-body kbd { font-size: 12px; padding: 1px 6px; }
+.help-body code { background: #1e1e1e; padding: 0 4px; border-radius: 3px; }
+.steps { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.steps li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; background: #1e1e1e; border: 1px solid #38383c; border-radius: 8px; }
+.steps .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #0e639c; color: #fff; display: grid; place-items: center; font-weight: 700; }
+.tip { padding: 8px 12px; border-left: 3px solid #0e639c; background: #1e2a33; border-radius: 0 6px 6px 0; }
+.c-pred { color: #f0a030; font-weight: 600; }
+.c-epi { color: #3cc8e6; font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.card { padding: 10px 12px; background: #1e1e1e; border: 1px solid #38383c; border-radius: 8px; }
+.card svg { width: 30px; height: 30px; fill: none; stroke: #4fc1ff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; margin-bottom: 4px; }
+.card p { margin: 4px 0 0; font-size: 13px; color: #ccc; }
+.bullets { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.legend { border-collapse: collapse; width: 100%; }
+.legend td { padding: 6px 8px; border-bottom: 1px solid #2f2f34; vertical-align: middle; }
+.legend td:first-child { width: 56px; }
+.legend svg { width: 40px; height: 40px; display: block; background: #000; border-radius: 6px; fill: none; stroke-width: 2; }
+#help-search { width: 100%; padding: 7px 10px; margin-bottom: 4px; font-size: 14px; }
+.shortcuts { width: 100%; border-collapse: collapse; }
+.shortcuts td { padding: 4px 6px; border-bottom: 1px solid #2a2a2e; vertical-align: top; }
+.shortcuts td:first-child { width: 190px; white-space: nowrap; }
+@media (max-width: 720px) {
+  .help-shell { flex-direction: column; }
+  .help-nav { width: auto; flex-direction: row; flex-wrap: wrap; padding: 8px; }
+  .help-nav h3, .help-nav #help-close { display: none; }
 }

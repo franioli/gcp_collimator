@@ -1327,19 +1327,96 @@ window.addEventListener("mouseup", (e) => {
   Promise.resolve(handleClick(pane, sx, sy, x, y)).catch((err) => msgError(err));
 });
 
-function showKeys() {
-  const help = $("help");
-  help.open = true;
-  help.scrollIntoView({ block: "start" });
-  help.querySelector("summary").focus();
+// ------------------------------------------------------------- help dialog
+const SHORTCUTS = [
+  ["Points and measurements", [
+    [["click"], "place the active point (when not yet measured in this image); on a measured marker: pick it"],
+    [["drag"], "with a picked marker: move it (drop to save); otherwise pan"],
+    [["M"], "pick / release the active point's marker in this window"],
+    [["Esc", "right-click"], "release the picked marker, cancel a drag, clear the selection"],
+    [["Space"], "accept the prediction as the measurement"],
+    [["arrows"], "nudge the measurement 0.1 px (Shift: 1 px)"],
+    [["Del"], "delete the measurement in this image (in a table: the selected points / images, after asking)"],
+    [["Shift", "Del"], "delete the selected points, or the active one (asks first)"],
+    [["T"], "toggle the active point between control and check"],
+    [["J", "K"], "next / previous point (follows the filter)"],
+  ]],
+  ["Images and windows", [
+    [["N", "P"], "next / previous image in the active window (also PgDn / PgUp)"],
+    [["Tab", "Shift+Tab"], "next / previous window (when no button or field has the focus)"],
+    [["L"], "cycle the number of windows (1 to 4)"],
+    [["wheel"], "zoom"],
+    [["F"], "fit the image"],
+    [["1"], "zoom 1:1"],
+    [["C"], "centre on the active point"],
+    [[",", "."], "rotate the active image (display only)"],
+    [["A"], "auto tone (display only)"],
+  ]],
+  ["Tables", [
+    [["Ctrl+click", "Shift+click"], "select several points (toggle one / a range); in the Images table, open the selected images in the windows, in table order"],
+    [["Ctrl+A"], "select all the points shown (or all images, in the Images table)"],
+  ]],
+  ["Matching", [
+    [["R"], "find the active point in the current image by template matching"],
+    [["Y", "X"], "accept / reject the pending match, then show the next image to review"],
+    [["]", "["], "next / previous image with a pending match (no decision)"],
+  ]],
+  ["Help", [[["?"], "open / close this help"]]],
+];
+
+function renderShortcuts(filter) {
+  const q = (filter || "").trim().toLowerCase();
+  const box = $("help-keys");
+  box.textContent = "";
+  for (const [title, rows] of SHORTCUTS) {
+    const shown = rows.filter(([keys, text]) => !q || (keys.join(" ") + " " + text + " " + title).toLowerCase().includes(q));
+    if (!shown.length) continue;
+    const h = document.createElement("h5");
+    h.textContent = title;
+    const table = document.createElement("table");
+    table.className = "shortcuts";
+    for (const [keys, text] of shown) {
+      const tr = table.insertRow();
+      const k = tr.insertCell();
+      keys.forEach((key, i) => {
+        if (i) k.append(" ");
+        const kbd = document.createElement("kbd");
+        kbd.textContent = key;
+        k.append(kbd);
+      });
+      tr.insertCell().textContent = text;
+    }
+    box.append(h, table);
+  }
+  if (!box.firstChild) box.textContent = "No shortcut matches.";
 }
-$("btn-keys").onclick = showKeys;
+
+function helpTab(name) {
+  for (const b of document.querySelectorAll("#dlg-help [data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  for (const sec of document.querySelectorAll("#dlg-help [data-panel]")) sec.hidden = sec.dataset.panel !== name;
+  document.querySelector("#dlg-help .help-body").scrollTop = 0;
+  if (name === "keys") $("help-search").focus();
+}
+
+function showHelp(tab) {
+  const dlg = $("dlg-help");
+  if (!dlg.open) dlg.showModal();
+  if (tab) helpTab(tab);
+}
+
+renderShortcuts("");
+for (const b of document.querySelectorAll("#dlg-help [data-tab]")) b.onclick = () => helpTab(b.dataset.tab);
+$("help-search").oninput = (e) => renderShortcuts(e.target.value);
+$("help-close").onclick = () => $("dlg-help").close();
+$("dlg-help").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // backdrop
+$("btn-help").onclick = () => showHelp("start");
 
 window.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
   // Keep native keyboard use of focused controls: Space activates a button, Tab moves the focus.
   if (["BUTTON", "SUMMARY", "A"].includes(e.target.tagName) && (e.key === " " || e.key === "Tab")) return;
-  if (e.key === "?") { showKeys(); e.preventDefault(); return; }
+  if (e.key === "?") { if ($("dlg-help").open) $("dlg-help").close(); else showHelp("keys"); e.preventDefault(); return; }
+  if ($("dlg-help").open) return; // the dialog is modal: the viewer shortcuts stay off
   const labels = sortedPoints().map((p) => p.label);
   const pane = activePane();
   const st = statusOf(pane.name);
