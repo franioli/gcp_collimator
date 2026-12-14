@@ -11,7 +11,9 @@ Nothing is sent anywhere and nothing is saved by the demo itself.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -130,6 +132,15 @@ def build(out: Path) -> None:
     html = html.replace(marker, marker + "\n" + NOTICE, 1)
     html = html.replace("</head>", BANNER_CSS + "</head>", 1)
     html = html.replace("<body>", "<body>\n" + BANNER, 1)
+    # GitHub Pages lets browsers cache the files for minutes: a version in each URL
+    # makes a new page load its own scripts and styles, never older cached copies
+    digest = hashlib.sha256()
+    for f in sorted((out / "static").iterdir()):
+        digest.update(f.read_bytes())
+    version = digest.hexdigest()[:10]
+    html = re.sub(
+        r'((?:src|href)="static/[^"]+\.(?:js|css))"', rf'\1?v={version}"', html
+    )
     (out / "index.html").write_text(html)
     (out / ".nojekyll").write_text("")
 
