@@ -102,8 +102,8 @@ be repeated. Options given on the command line override what the project remembe
 | `--export FILE` `--export-format NAME` | Write the project in the format of other software and exit |
 | `--crs STRING` | CRS of the world coordinates (WKT, `EPSG:xxxx` or PROJ), stored in the project |
 
-All inputs can also be loaded from the **Open project…**, **Images…**,
-**Reconstruction…** and **Markers…** buttons of the app. Images are read in place from
+All inputs can also be loaded from the **Open project…**, **Load images…**,
+**Load reconstruction…** and **Import markers…** buttons of the app. Images are read in place from
 the server machine; nothing is uploaded.
 
 ## Using the app
@@ -111,9 +111,15 @@ the server machine; nothing is uploaded.
 Press **?** in the app for the help window (quick start, colours, searchable shortcuts).
 Full description: [usage guide](docs/usage.md).
 
+- **Layout**: a left bar switches the side panel between **Points** (points and their
+  images), **Match** (template matching, only when installed) and **Export**;
+  **Settings** and **Help** at the bottom. The **Project ▾** menu opens a project and
+  loads images, a reconstruction or markers; with nothing loaded, a start screen offers
+  the same and the recent projects.
 - **Click** places the active point; once measured, click *on its marker* (or press
-  **M**) to pick it, then **drag** to move it. **Space** accepts the prediction, **Del**
-  deletes a measurement, arrows nudge by 0.1 px (Shift: 1 px).
+  **M**) to pick it, then **drag** to move it. **+** adds a new point with the next
+  number, **Space** accepts the prediction, **Del** deletes a measurement, arrows nudge
+  by 0.1 px (Shift: 1 px). A hint line over the images says what to do next.
 - **1 to 4 windows** with linked zoom; **N / P** change the image, **J / K** the point,
   **T** toggles control / check point.
 - **Predictions** (oriented mode): *triangulated* from two or more measurements,
@@ -127,7 +133,7 @@ Full description: [usage guide](docs/usage.md).
 ## Formats (other software)
 
 The **Export** section of the sidebar (or `--export FILE --export-format NAME`) writes
-the points for other software; *Markers…* (or `--import FILE --import-format NAME`)
+the points for other software; *Import markers…* (or `--import FILE --import-format NAME`)
 reads them. List: `gcp-collimator --help`, or `gc.formats()` in Python.
 
 | Format | File | Carries | Notes |
@@ -172,8 +178,8 @@ automatically by a policy. Two modes:
   reconstruction needed.
 
 In the app: set the master image, select points, press **R** (active point, current
-image) or *Match series…*; the *Template matching* panel has the options, progress and a
-Cancel button. From a shell or Python:
+image) or *Match series…*, in the **Match** panel (progress and a Cancel button; options in
+Settings → Matching). From a shell or Python:
 
 ```bash
 gcp-collimator match collimation.json --policy auto

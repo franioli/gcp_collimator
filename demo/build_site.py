@@ -124,7 +124,10 @@ def build(out: Path) -> None:
         '  <script src="static/app.js"></script>',
     )
     # fixed bar: <body> is a flex row, so an in-flow banner would squeeze the layout
-    html = html.replace("</aside>", NOTICE + "</aside>", 1)
+    # the sample-data notice goes at the end of the Export panel
+    marker = '      <p id="export-hint" class="muted small hint"></p>\n    </section>'
+    assert marker in html, "export panel not found in index.html"
+    html = html.replace(marker, marker + "\n" + NOTICE, 1)
     html = html.replace("</head>", BANNER_CSS + "</head>", 1)
     html = html.replace("<body>", "<body>\n" + BANNER, 1)
     (out / "index.html").write_text(html)

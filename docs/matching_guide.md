@@ -76,7 +76,7 @@ series. The command line does not read the project type: you choose with `--mode
 
 ### Set up
 
-1. Load the images and the reconstruction (*Images…*, *Reconstruction…*, or
+1. Load the images and the reconstruction (*Load images…*, *Load reconstruction…*, or
    `--reconstruction`). Set **georeferenced** only if the world coordinates are in the
    reconstruction's frame.
 2. Measure the point by hand in at least one image; **two or more** give a much better
@@ -94,7 +94,7 @@ The search starts at the **predicted position**:
 
 1. Select the point. Open an image where it is not measured (the orange circle is the
    prediction).
-2. Optionally open *Template matching → Matching options* (see [the options](#the-options-panel)).
+2. Optionally set the options in *Settings → Matching* (see [the options](#the-options-panel)).
    Press **R**. The search window is ±40 px around the prediction; the result is a
    yellow dashed ring with its peak ratio, and appears in the *Review* panel. **R** is
    always manual: nothing is accepted without your decision.
@@ -104,10 +104,10 @@ To process many points and images at once use the command line.
 
 ### The options panel
 
-The *Template matching* section of the side panel holds the options of **R** and
-*Match series…*; they are kept for the session. While a matching runs, the section shows
-how many point-image pairs are done and a **Cancel** button: it stops after the current
-point and keeps what was matched.
+*Settings → Matching* (rail at the bottom left) holds the options of **R** and
+*Match series…*; they are kept for the session. While a matching runs, the **Match**
+panel shows how many point-image pairs are done and a **Cancel** button: it stops after
+the current point and keeps what was matched.
 
 | Option | Meaning | Command line |
 |---|---|---|
@@ -171,7 +171,7 @@ than 5 px from the `triangulated` / `world` prediction; with `depth`, it is more
    ```
 
    The series of an image is the **first folder of its name**, so choose
-   `belvedere/` as the image folder (*Images…*, or the command-line argument): the
+   `belvedere/` as the image folder (*Load images…*, or the command-line argument): the
    names are then `p2/images/…`. If you choose `belvedere/p2` the first folder becomes
    `images`, which is not what you want. Images at the top level belong to no series.
    Images are ordered by name, so names should carry the date.
@@ -185,7 +185,7 @@ than 5 px from the `triangulated` / `world` prediction; with `depth`, it is more
    **Master = this image** in the *Series* panel (again: *Clear master*). It is saved
    in the project and is used by the app, the command line and Python. Without a
    master, the earliest measured image of each point is used.
-5. Existing measurements of the same images can be loaded from *Markers…*; names are
+5. Existing measurements of the same images can be loaded from *Import markers…*; names are
    matched by file stem, so `p2_2026…JPG` finds `p2/images/p2_2026….JPG`.
 
 ### Run it in the GUI

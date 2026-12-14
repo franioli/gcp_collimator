@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import os
@@ -52,6 +53,9 @@ from .series import group_series, series_key
 
 logger = logging.getLogger(__name__)
 
+
+# Template matching needs the optional `match` extra (OpenCV).
+_HAS_CV2 = importlib.util.find_spec("cv2") is not None
 
 class Session:
     """State shared by the request handlers.
@@ -356,6 +360,7 @@ def create_app(session: Session) -> Flask:
                 project_path=str(session.project_path.resolve()),
                 crs=session.project.crs,
                 native_dialog=session.native_dialog,
+                matching=_HAS_CV2,
             )
 
     # ------------------------------------------------------------ sources
