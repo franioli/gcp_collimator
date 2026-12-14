@@ -20,70 +20,7 @@ const json = (data, status = 200) =>
 const fail = (message, status = 400) => json({ error: message }, status);
 const dec = (s) => decodeURIComponent(s);
 
-// ------------------------------------------------------------- CSV import
-// Same rules as the server: delimiter sniffed (, ; tab), column names
-// case-insensitive, label/image columns with the usual aliases.
-const LABEL_KEYS = ["label", "marker_label", "marker_name", "marker", "name", "id"];
-const IMAGE_KEYS = ["image_name", "image_label", "image", "photo", "camera"];
-function parseTable(text) {
-  text = text.replace(/^﻿/, "").trim();
-  if (!text) return [];
-  const first = text.split(/\r?\n/)[0];
-  const delim = [";", "\t", ","].find((d) => first.includes(d)) || ",";
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  const head = lines[0].split(delim).map((h) => h.trim().toLowerCase());
-  return lines.slice(1).map((l) => {
-    const cells = l.split(delim);
-    return Object.fromEntries(head.map((h, i) => [h, (cells[i] || "").trim()]));
-  });
-}
-const pick = (row, keys) => keys.map((k) => row[k]).find((v) => v !== undefined && v !== "") ?? null;
 const stem = (n) => n.replace(/\.[^.]+$/, "").split("/").pop();
-
-function importCsv(text, world, observations) {
-  const r = { world: 0, imported: 0, kept: 0, skipped: 0, unmatched: [], warnings: [] };
-  const rows = parseTable(text);
-  if (world) {
-    for (const row of rows) {
-      const label = pick(row, LABEL_KEYS);
-      if (!label || row.x === undefined) { r.warnings.push("a world row without label or X,Y,Z was ignored"); continue; }
-      const p = DEMO.points.get(label) || newPoint(label);
-      p.world = [Number(row.x), Number(row.y), Number(row.z)];
-      DEMO.points.set(label, p);
-      r.world++;
-    }
-  } else {
-    for (const row of rows) {
-      const image = pick(row, IMAGE_KEYS), label = pick(row, LABEL_KEYS);
-      const x = row.x ?? row.u, y = row.y ?? row.v;
-      if (!image || !label || x === undefined || y === undefined) { r.warnings.push("an observation row was ignored"); continue; }
-      const name = DEMO.images.find((im) => im.name === image || stem(im.name) === stem(image))?.name;
-      if (!name) { r.skipped++; r.unmatched.push(image); continue; }
-      const p = DEMO.points.get(label) || newPoint(label);
-      if (p.observations[name] && !observations.overwrite) { r.kept++; continue; }
-      p.observations[name] = { x: Number(x), y: Number(y) };
-      DEMO.points.set(label, p);
-      r.imported++;
-    }
-  }
-  r.unmatched = [...new Set(r.unmatched)].sort();
-  return r;
-}
-
-// Same wording as the app's ImportReport.summary()
-function summarize(r) {
-  const level = r.skipped && !(r.world || r.imported || r.kept) ? "problem" : r.skipped || r.warnings.length ? "note" : "ok";
-  const names = (ns) => "e.g. " + ns.slice(0, 4).join(", ") + (ns.length > 4 ? ` and ${ns.length - 4} more` : "");
-  let lines;
-  if (level === "problem") {
-    lines = [`Nothing imported: none of the ${r.skipped} image coordinates belongs to a loaded image (${names(r.unmatched)}). Load the images first, and check that the names match.`];
-  } else {
-    lines = [`${r.world} world coordinates set, ${r.imported} image coordinates added.`];
-    if (r.kept) lines.push(`${r.kept} image coordinates were already in the project and left unchanged (use replace to overwrite them).`);
-    if (r.skipped) lines.push(`${r.skipped} image coordinates skipped: their ${r.unmatched.length} images are not loaded (${names(r.unmatched)}).`);
-  }
-  return { ...r, level, summary: [...lines, ...r.warnings] };
-}
 
 function newPoint(label) {
   return { label, world: null, check: false, observations: {} };
@@ -91,8 +28,7 @@ function newPoint(label) {
 
 // ------------------------------------------------------------- orientation
 // Port of orientation.py (SIMPLE_PINHOLE) and predict.py (triangulation, world
-// prediction, residuals, stats). Not ported: epipolar curves and depth guesses,
-// so a point measured in one image only gets no prediction elsewhere.
+// prediction, residuals, stats, epipolar lines for a point measured in one image).
 const RECON = window.DEMO_RECON || null; // from build_demo.py --reconstruction
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -147,6 +83,47 @@ function triangulate(rays) {
   return x;
 }
 
+// orientation.depth_hint: median distance of the 15 tie points nearest to uv
+function depthHint(name, uv) {
+  const tie = RECON.images[name].tie;
+  if (!tie || !tie.length) return null;
+  const d = tie.map((t) => [Math.hypot(t[0] - uv[0], t[1] - uv[1]), t[2]]).sort((a, b) => a[0] - b[0]);
+  const m = d.slice(0, 15).map((t) => t[1]).sort((a, b) => a - b);
+  return m.length % 2 ? m[(m.length - 1) / 2] : (m[m.length / 2 - 1] + m[m.length / 2]) / 2;
+}
+
+// predict.epipolar_samples + polylines: image of the ray segment in `target`
+function epipolar(target, ray0, range) {
+  const MAX_GAP = 20, MAX_SPLITS = 12, MAX_SAMPLES = 6000, N = 64;
+  const at = (d) => project(target, [0, 1, 2].map((i) => ray0.c[i] + d * ray0.d[i]));
+  let s = [];
+  for (let i = 0; i < N; i++) {
+    const d = range[0] * Math.pow(range[1] / range[0], i / (N - 1));
+    s.push([d, at(d)]);
+  }
+  for (let k = 0; k < MAX_SPLITS; k++) {
+    const out = [s[0]];
+    for (let i = 1; i < s.length; i++) {
+      const [d0, u0] = s[i - 1], [d1, u1] = s[i];
+      const split = (!u0) !== (!u1) || (u0 && u1 && Math.hypot(u0[0] - u1[0], u0[1] - u1[1]) > MAX_GAP);
+      if (split && d1 / d0 > 1 + 1e-6 && s.length < MAX_SAMPLES) {
+        const mid = Math.sqrt(d0 * d1);
+        out.push([mid, at(mid)]);
+      }
+      out.push(s[i]);
+    }
+    if (out.length === s.length) break;
+    s = out;
+  }
+  const lines = [];
+  let cur = [];
+  for (const [, uv] of s) {
+    if (!uv) { if (cur.length > 1) lines.push(cur); cur = []; } else cur.push(uv);
+  }
+  if (cur.length > 1) lines.push(cur);
+  return lines;
+}
+
 function rayObservations(point) {
   const out = {};
   for (const [name, o] of Object.entries(point.observations)) {
@@ -164,6 +141,13 @@ function predictPoint(point) {
   const rs = Object.values(rays);
   if (rs.length >= 2) { xyz = triangulate(rs); source = "triangulated"; }
   if (!xyz && useWorld && point.world) { xyz = point.world; source = "world"; }
+  const names = Object.keys(rays);
+  const single = names.length === 1 ? names[0] : null;
+  if (!xyz && single) { // one measurement: the ray at the depth of nearby tie points (a guess)
+    const o = point.observations[single], h = depthHint(single, [o.x, o.y]);
+    if (h != null) { xyz = [0, 1, 2].map((i) => rays[single].c[i] + h * rays[single].d[i]); source = "depth"; }
+  }
+  const range = single && RECON.images[single].range;
   const status = {};
   for (const im of DEMO.images) {
     const o = point.observations[im.name];
@@ -172,7 +156,11 @@ function predictPoint(point) {
     const uv = xyz && project(im.name, xyz);
     if (uv) {
       if (!measured) { st.predicted = uv; st.source = source; }
-      else { st.residual_px = Math.hypot(uv[0] - measured[0], uv[1] - measured[1]); }
+      else if (source !== "depth") { st.residual_px = Math.hypot(uv[0] - measured[0], uv[1] - measured[1]); }
+    }
+    if (single && range && !measured && RECON.images[im.name]) {
+      const lines = epipolar(im.name, rays[single], range);
+      if (lines.length) st.epipolar = lines;
     }
     status[im.name] = st;
   }
@@ -270,21 +258,7 @@ async function route(method, url, body, form) {
     for (const l of body.labels) removed += DEMO.points.delete(l) ? 1 : 0;
     return json({ removed });
   }
-  if (method === "POST" && path === "/api/import/markers") {
-    const text = async (k) => { const f = form.get(k); return f && f.name ? await f.text() : null; };
-    const world = await text("world"), obs = await text("observations"), other = await text("other");
-    if (await text("project")) return fail("project files cannot be imported in the demo (use a CSV)");
-    if (other) return fail("other-software formats are not available in the demo (use a CSV)");
-    if (!world && !obs) return fail("choose at least one file");
-    const overwrite = form.get("overwrite") === "true";
-    const total = { world: 0, imported: 0, kept: 0, skipped: 0, unmatched: [], warnings: [] };
-    for (const r of [world ? importCsv(world, true, {}) : null, obs ? importCsv(obs, false, { overwrite }) : null].filter(Boolean)) {
-      for (const k of ["world", "imported", "kept", "skipped"]) total[k] += r[k];
-      total.unmatched.push(...r.unmatched); total.warnings.push(...r.warnings);
-    }
-    total.unmatched = [...new Set(total.unmatched)].sort();
-    return json(summarize(total));
-  }
+  if (method === "POST" && path === "/api/import/markers") return fail("imports are disabled in the demo", 403);
   if (path.startsWith("/api/points/")) {
     const parts = path.split("/").slice(3).map(dec);
     const label = parts[0];
@@ -397,9 +371,14 @@ function download(name, text) {
 
 // Buttons that would touch the server's file system or save anything.
 window.addEventListener("DOMContentLoaded", () => {
-  for (const id of ["btn-open", "btn-images", "btn-reconstruction"]) {
+  // keep the fixed banner (it wraps on narrow windows) from covering the app
+  const banner = document.getElementById("demo-banner");
+  const fit = () => { if (banner) document.body.style.paddingTop = banner.offsetHeight + "px"; };
+  fit();
+  window.addEventListener("resize", fit);
+  for (const id of ["btn-open", "btn-images", "btn-reconstruction", "btn-markers"]) {
     const b = document.getElementById(id);
-    if (b) { b.disabled = true; b.title = "not available in the demo"; }
+    if (b) { b.disabled = true; b.title = "not available in the demo: the images and the reconstruction are already loaded, and imports are disabled"; }
   }
   // replace the app's export handler (it asks the server) with a browser download
   const old = document.getElementById("btn-export");

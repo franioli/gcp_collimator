@@ -8,7 +8,10 @@ by this repository's MIT license.
 
 Export works in the demo: the CSV, Metashape XML and Metashape text files are
 built in your browser and downloaded to your computer. Nothing is stored on the
-site. Opening a project file is not available in the demo (use a local run).
+site. Importing is disabled in the demo (images, reconstruction, project file and
+markers): the images and the reconstruction are already loaded in the
+background, and users can only create new markers, collimate them and export
+them. Use a local run to import your own data.
 
 ## Source and modifications
 
@@ -23,10 +26,12 @@ site. Opening a project file is not available in the demo (use a local run).
   dataset.
 - **Reconstruction:** the demo uses the **`sparse_georef/`** model, a bundle
   adjustment of the downscaled images with the GCPs as constraints (see below), so
-  predictions and world errors are shown. Only the poses and the camera
-  intrinsics are used by the static demo; they are stored in
-  `reconstruction.json`. Points that are measured in only one image get
-  no prediction in the demo (the epipolar curves of the full app are not in it).
+  predictions and world errors are shown. The static demo uses the poses, the
+  camera intrinsics and, per image, a subsample of the tie points (pixel and
+  distance from the camera); they are stored in `reconstruction.json`
+  (`export_reconstruction.py`). A new point shows predictions in the other
+  images once it is measured in two images; with one measurement it shows the
+  epipolar lines and a depth-based guess, as the full app does.
 
 ## Camera and GCPs
 
@@ -99,11 +104,11 @@ to the original dataset above for any reference, accuracy or evaluation work.
 - `images/`: the 21 downscaled images (the subset used).
 - `collimation.json`: the GCP project (open it with `gcp-collimator demo/collimation.json`).
 - `sparse_georef/`: the reconstruction the project points to.
-- `reconstruction.json`: the poses used by the static demo (exported from `sparse_georef/`).
+- `reconstruction.json`: the poses and tie points used by the static demo (made from `sparse_georef/` by `export_reconstruction.py`).
 - `demo.js`: the in-browser stand-in for the server API.
 - `gcp_world.csv` and `gcp_observations.csv`: sample CSV files to learn the import
-  format: GCP survey coordinates and their image measurements in the demo images. Only the GCPs visible in the demo images are included. In the
-  app use *Markers…* to import them (world first, then observations).
+  format: GCP survey coordinates and their image measurements in the demo images. Only the GCPs visible in the demo images are included. In a local run
+  use *Markers…* to import them (world first, then observations); the static demo has imports disabled.
 - `build_site.py`: builds the static site (see the main README).
 
 The tools that prepared the dataset (downscaling, exports, GCP rescaling) and the

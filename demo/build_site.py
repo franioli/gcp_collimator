@@ -26,8 +26,9 @@ BANNER = (
     '<div id="demo-banner">DEMO: this is a static demo of gcp-collimator. '
     "Nothing you do is saved or sent anywhere, and reloading the page resets "
     "everything. The images are a downscaled subset of the ENRICH dataset (see "
-    "demo/README.md). Use Markers… to try your own CSV files "
-    "(kept in this tab only).</div>"
+    "demo/README.md). Importing images, a reconstruction or markers is "
+    "disabled: the images and the reconstruction are already loaded in the "
+    "background. Create new markers, collimate them and export them.</div>"
 )
 
 BANNER_CSS = (
