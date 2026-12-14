@@ -350,25 +350,32 @@ parameter panel) is not.
    The review UI, the options panel (method, policy, warp, band, bank, back check,
    masks folder), progress and the cancel button are in the app.
 
-### Still to do (state of 2026-12-09)
+### Status and what is still to do (state of 2026-12-14)
 
-Engine of phases 1-4 is done and tested. Open, in order of priority:
+**Done, in the app, on the command line and in Python, tested (94 tests) and
+documented (`docs/matching_guide.md`):** series and block engines, epipolar band
+search, template warp, masks, template bank, back check, acceptance policy, review
+UI (`R`, `Y` / `X`, `]` / `[`, review list), options panel (method, policy, warp,
+band, bank, back check, masks folder), progress and cancel, `--masks` / `--bank` /
+`--band-px` / `--max-back-px` documented. The static demo has no matching.
 
-1. ~~Review UI and options panel~~ and 2. ~~server masks~~: **done** (side-panel
-   *Template matching* section, `/api/match/progress`, `masks_dir` in `/api/match`).
-3. **Choosing the plane per point.** `warp` is global; a wrong plane fails like no
-   warp. Per-point choice (or trying several and keeping the best peak).
-4. **Wide-baseline single click** (Belvedere: 0-2 of 7 within 5 px). Needs several
-   measurements or a feature matcher (section 9).
-5. **Re-triangulation with all matches** (`AcceptPolicy`: residual check) and the
-   series `max_consensus_px` refinements noted in section 5.
-6. **Not validated:** `bank` and masks only on synthetic tests, not on real series;
-   `max_back_px` has no calibrated default (off); `max_epipolar_px` is an initial
-   value. Real-data evaluation is one aerial block (enrich nadir 2) and one stereo pair.
-7. ~~Docs of `--masks`, `--bank`, `--band-px`, `--max-back-px`~~: **done**
-   (`docs/matching_guide.md`, README).
-8. **`border` failures** (3 % of synthetic pairs) stay failures: a spurious peak on an
-   unmatchable case, not a window too small.
+**Still to do** (all of it can be done after the first merge to `main`; nothing here
+breaks what is merged):
+
+| # | What | Kind | Notes |
+|---|---|---|---|
+| 1 | **Check the options panel in a real browser** | check | Written and covered by a server test (`test_server_matching_options_and_progress`), but never clicked through: layout, the progress line, Cancel during a long series run, the options reaching `/api/match`. Add a browser test if one is wanted. |
+| 2 | **Choose the plane per point** | feature | `warp` is global; a wrong plane fails like no warp. Per-point choice in the UI, or try several planes and keep the best peak. |
+| 3 | **Re-triangulation with all matches** | feature | `AcceptPolicy` residual check: after matching in several images, triangulate and reject the matches that disagree. Also the series `max_consensus_px` refinements of section 5. |
+| 4 | **Wide-baseline single click** | open problem | Belvedere stereo pair: 0-2 of 7 within 5 px for every warp, band and template size. Needs several measurements or a feature matcher (section 9). Decide whether to attempt it or to document it as a limit (the guide already does). |
+| 5 | **Validation on real data** | measurement | `bank` and masks were only tested on synthetic data; `max_back_px` has no calibrated default (off); `max_epipolar_px` and the 1.3 peak ratio are initial values from synthetic images; sub-pixel accuracy needs manual measurements at a second epoch as ground truth. Real data so far: one aerial block (enrich nadir 2) and one stereo pair. |
+| 6 | **"not found (border)"** | investigate | Belvedere p2 series: 9-14 of 248 images give no match (3 % of synthetic pairs). Synthetic study says a spurious peak on an unmatchable case, not a small window; not yet checked on the real series. |
+| 7 | **Review aid** | idea | Show the template and the match crops side by side in the review list. |
+| 8 | **Long-run job model** | later | Progress is a poll of `/api/match/progress` and Cancel a flag; a proper job model shared with the bundle adjustment (`PLAN.md` A.3) is not built. |
+| 9 | **Docs: API section** | docs | `docs/matching_guide.md` section 7 (Python API, HTTP endpoints) is still a placeholder. |
+
+**Known limits, not planned to change:** the masks folder is a path on the machine
+running the app (no upload from the browser); `border` failures stay failures.
 
 ## 9. Future (not implemented now)
 

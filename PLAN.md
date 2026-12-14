@@ -36,28 +36,20 @@ In order. The first four are in `TODO.md`.
 
 ### 1. Template matching: finish and validate (see PLAN_MATCHING.md)
 
-It saves the most manual work, and only the fixed-camera series case is validated on
-real data. Open:
+It saves the most manual work. The engine, the review UI, the options panel, progress
+and cancel are done (epipolar band search, plane warp, masks, template bank, back
+check). What is left is listed, with its status, in PLAN_MATCHING.md ("Status and what
+is still to do"). In short:
 
-1. **Oriented block with one measurement: search along the epipolar band (not
-   implemented).** Today the point is searched only in a window around the `depth_hint`
-   guess, and the epipolar curve is used afterwards, to check the result
-   (`max_epipolar_px`). It must become the search area: sample the curve over the
-   depth range (the prediction already builds it), match along a band of a few pixels
-   around it, take the best peak and refine; then the template warp by the plane
-   homography and the re-triangulation check (PLAN_MATCHING phase 4). The real-data
-   check (Belvedere stereo pair, 10 m baseline) never found the point because the guess
-   was 20 to 2600 px off; this is what it needs.
-2. **Masks and template bank** (what is left of phase 3).
-3. **Real-data validation:** manual measurements at a second epoch as ground truth for
-   the sub-pixel accuracy; more datasets. The synthetic evaluation
-   (`docs/matching_methods.md`) stays as the regression check.
-4. **"not found (border)":** 9 to 14 images of 248 in the Belvedere p2 series runs
-   give no match; find out whether the search window or the data is at fault.
-5. **Long runs:** progress and cancel in the app (a series over 248 images blocks the
-   request for ~30 s); a job model shared with the bundle adjustment (A.3).
-6. **Review aid (idea):** show the template and the match crops side by side in the
-   review list.
+1. Click through the options panel in a browser (it is tested only at the server).
+2. Choose the warp plane per point.
+3. Re-triangulate with all matches and check their residuals.
+4. Validate on real data (bank, masks, calibrated thresholds, sub-pixel accuracy, the
+   "not found (border)" cases of the Belvedere series).
+5. Single-click wide-baseline pairs: several measurements or a feature matcher, or
+   document it as a limit.
+6. Review aid (template and match crops side by side) and a job model shared with the
+   bundle adjustment (A.3).
 
 ### 2. Interoperability with other software (see PLAN_FORMATS.md)
 
