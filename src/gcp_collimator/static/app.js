@@ -401,7 +401,7 @@ class Pane {
       ctx.fillStyle = "#777";
       ctx.font = "16px system-ui, sans-serif";
       ctx.textAlign = "center";
-      const hint = S.images.length ? "Select an image" : "Import images to start: Import → Images…";
+      const hint = S.images.length ? "Select an image" : "";
       ctx.fillText(this.index === 0 || S.images.length ? hint : "", w / 2, h / 2);
       ctx.textAlign = "start";
     }
@@ -667,7 +667,35 @@ function updateStatus() {
   const canNavigate = !!pane.name && navList().length > 1;
   $("btn-prev-image").disabled = !canNavigate;
   $("btn-next-image").disabled = !canNavigate;
+  updateHintChip(pane);
 }
+
+// One line over the windows: the state of the active point in the active window
+// and what to do next.
+function updateHintChip(pane) {
+  const chip = $("hint-chip");
+  let text = "";
+  if (S.images.length && pane.name) {
+    if (!S.points.length) text = "Press <kbd>+</kbd> to add a point (or type a label in the Points panel)";
+    else if (!S.label) text = "Select a point in the Points panel";
+    else {
+      const st = statusOf(pane.name);
+      const match = pendingOf()[pane.name];
+      const k = (key) => `<kbd>${key}</kbd>`;
+      const name = `<b>${escapeHtml(S.label)}</b>`;
+      if (W.pick && W.pick.pane === pane) text = `${name} picked: drag it to move · ${k("Esc")} release`;
+      else if (match && match.status === "pending") text = `${name} match to review: ${k("Y")} accept · ${k("X")} reject`;
+      else if (st.measured) text = `${name} measured · click its marker or ${k("M")} to move · ${k("Del")} delete · ${k("J")} next point`;
+      else if (st.predicted && st.source === "depth") text = `${name} rough guess from one measurement · click the point on the cyan line`;
+      else if (st.predicted) text = `${name} predicted (${escapeHtml(st.source || "")}) · ${k("Space")} accept or click the point`;
+      else if (st.epipolar && st.epipolar.length) text = `${name} lies on the cyan line · click it to measure`;
+      else text = `${name} · click the point to measure it · ${k("N")} next image`;
+    }
+  }
+  chip.hidden = !text;
+  chip.innerHTML = text;
+}
+const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 // -------------------------------------------------------------------- lists
 function statusOf(name) {
@@ -897,9 +925,11 @@ function renderPoints() {
   for (const label of [...S.sel]) if (!S.points.some((p) => p.label === label)) S.sel.delete(label);
   $("point-counts").textContent = S.points.length
     ? `${S.points.length - nCheck} control, ${nCheck} check` + (S.sel.size > 1 ? `, ${S.sel.size} selected` : "") : "";
+  $("new-label").placeholder = `new point label (empty: ${nextLabel()}, or key +)`;
   const del = $("btn-delete-sel");
   del.hidden = S.sel.size < 1;
-  del.textContent = `Delete ${S.sel.size} selected…`;
+  del.textContent = S.sel.size > 1 ? `Delete ${S.sel.size} selected…` : "Delete point…";
+  del.className = S.sel.size > 1 ? "danger" : "secondary";
   renderSummary();
   const body = $("points").tBodies[0];
   body.replaceChildren();
@@ -1340,6 +1370,7 @@ const SHORTCUTS = [
     [["Shift", "Del"], "delete the selected points, or the active one (asks first)"],
     [["T"], "toggle the active point between control and check"],
     [["J", "K"], "next / previous point (follows the filter)"],
+    [["+", "Insert"], "add a new point, numbered after the highest label of the active point's series (gcp.026 → gcp.027)"],
   ]],
   ["Images and windows", [
     [["N", "P"], "next / previous image in the active window (also PgDn / PgUp)"],
@@ -1391,10 +1422,15 @@ function renderShortcuts(filter) {
   if (!box.firstChild) box.textContent = "No shortcut matches.";
 }
 
+// Tabs of a dialog with a side list (help, settings): [data-tab] buttons, [data-panel] sections.
+function dialogTab(dlg, name) {
+  for (const b of dlg.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  for (const sec of dlg.querySelectorAll("[data-panel]")) sec.hidden = sec.dataset.panel !== name;
+  dlg.querySelector(".help-body").scrollTop = 0;
+}
+
 function helpTab(name) {
-  for (const b of document.querySelectorAll("#dlg-help [data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
-  for (const sec of document.querySelectorAll("#dlg-help [data-panel]")) sec.hidden = sec.dataset.panel !== name;
-  document.querySelector("#dlg-help .help-body").scrollTop = 0;
+  dialogTab($("dlg-help"), name);
   if (name === "keys") $("help-search").focus();
 }
 
@@ -1409,14 +1445,32 @@ for (const b of document.querySelectorAll("#dlg-help [data-tab]")) b.onclick = (
 $("help-search").oninput = (e) => renderShortcuts(e.target.value);
 $("help-close").onclick = () => $("dlg-help").close();
 $("dlg-help").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // backdrop
-$("btn-help").onclick = () => showHelp("start");
+$("btn-help").onclick = (e) => { e.currentTarget.blur(); showHelp("start"); };
+
+// ---------------------------------------------------------------- settings dialog
+function showSettings(tab) {
+  syncToneUi();
+  const dlg = $("dlg-settings");
+  if (!dlg.open) dlg.showModal();
+  if (tab) dialogTab(dlg, tab);
+}
+for (const b of document.querySelectorAll("#dlg-settings [data-tab]")) b.onclick = () => dialogTab($("dlg-settings"), b.dataset.tab);
+$("settings-close").onclick = () => $("dlg-settings").close();
+$("dlg-settings").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("btn-settings").onclick = (e) => { e.currentTarget.blur(); showSettings(); };
+$("link-match-options").onclick = (e) => { e.preventDefault(); showSettings("matching"); };
 
 window.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
   // Keep native keyboard use of focused controls: Space activates a button, Tab moves the focus.
   if (["BUTTON", "SUMMARY", "A"].includes(e.target.tagName) && (e.key === " " || e.key === "Tab")) return;
-  if (e.key === "?") { if ($("dlg-help").open) $("dlg-help").close(); else showHelp("keys"); e.preventDefault(); return; }
-  if ($("dlg-help").open) return; // the dialog is modal: the viewer shortcuts stay off
+  const openDialog = document.querySelector("dialog[open]");
+  if (e.key === "?" && (!openDialog || openDialog === $("dlg-help"))) {
+    if (openDialog) openDialog.close(); else showHelp("keys");
+    e.preventDefault();
+    return;
+  }
+  if (openDialog) return; // dialogs are modal: the viewer shortcuts stay off
   const labels = sortedPoints().map((p) => p.label);
   const pane = activePane();
   const st = statusOf(pane.name);
@@ -1472,6 +1526,7 @@ window.addEventListener("keydown", (e) => {
     }
     case "c": case "C": { const t = pane.name && targetIn(pane.name); if (t) pane.centerOn(t[0], t[1]); break; }
     case "r": case "R": run(matchActive()); break;
+    case "+": case "Insert": run(addPoint(nextLabel())); break;
     case "]": run(jumpPending(+1)); break;
     case "[": run(jumpPending(-1)); break;
     case "y": case "Y": run(reviewActive("accepted")); break;
@@ -1530,7 +1585,7 @@ function rotateActive(delta) {
 }
 
 $("btn-auto-tone").onclick = (e) => { e.currentTarget.blur(); toggleAutoTone(); };
-$("btn-tone").onclick = (e) => { e.currentTarget.blur(); syncToneUi(); $("dlg-tone").showModal(); };
+$("btn-tone").onclick = (e) => { e.currentTarget.blur(); showSettings("display"); };
 $("btn-rot-ccw").onclick = (e) => { e.currentTarget.blur(); rotateActive(-1); };
 $("btn-rot-cw").onclick = (e) => { e.currentTarget.blur(); rotateActive(+1); };
 $("tone-brightness").oninput = (e) => changeTone({ brightness: Number(e.target.value) / 200 });
@@ -1538,20 +1593,40 @@ $("tone-contrast").oninput = (e) => changeTone({ contrast: Number(e.target.value
 $("tone-gamma").oninput = (e) => changeTone({ gamma: Number(e.target.value) / 100 });
 $("tone-stretch").onchange = (e) => changeTone({ stretch: e.target.checked });
 $("tone-reset").onclick = () => changeTone({ brightness: 0, contrast: 0, gamma: 1, stretch: false });
-$("tone-close").onclick = () => $("dlg-tone").close();
 syncToneUi();
 
-$("btn-viewer-settings").onclick = (e) => { e.currentTarget.blur(); $("dlg-viewer-settings").showModal(); };
-$("vs-close").onclick = () => $("dlg-viewer-settings").close();
+
+
+// Next label in the numbering of the active point: highest number + 1 (gcp.026 -> gcp.027, zero
+// padding kept), else of the last numbered point; P1 when no label ends in a number.
+function nextLabel() {
+  const labels = S.points.map((p) => p.label);
+  const numbered = (l) => /^(.*?)(\d+)$/.exec(l || "");
+  const base = numbered(S.label) || numbered([...labels].reverse().find((l) => numbered(l)));
+  const prefix = base ? base[1] : "P";
+  const width = base ? base[2].length : 1;
+  let n = 0;
+  for (const l of labels) {
+    const m = numbered(l);
+    if (m && m[1] === prefix) n = Math.max(n, Number(m[2]));
+  }
+  let label;
+  do { n += 1; label = prefix + String(n).padStart(width, "0"); } while (labels.includes(label));
+  return label;
+}
+
+async function addPoint(label) {
+  await api("POST", "/api/points", { label });
+  await refreshPoints();
+  await selectPoint(label);
+  msg(`point ${label} added: click it in the images`, { level: "ok" });
+}
 
 $("add-point").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const label = $("new-label").value.trim();
-  if (!label) return;
-  await api("POST", "/api/points", { label });
+  const label = $("new-label").value.trim() || nextLabel();
   $("new-label").value = "";
-  await refreshPoints();
-  await selectPoint(label);
+  await addPoint(label).catch((err) => msgError(err));
 });
 
 $("only-visible").addEventListener("change", renderImages);
@@ -1582,13 +1657,13 @@ function renderWorkflowHints() {
   const measuredTotal = S.points.reduce((n, p) => n + Object.keys(p.observations || {}).length, 0);
 
   $("import-hint").textContent = !hasImages
-    ? "Next: load an image folder with Images…"
+    ? "Next: Load images…"
     : !hasReconstruction
-      ? "Optional next: load Reconstruction… to show predictions and epipolar guides."
-      : "Optional: use Markers… to merge points from files or another project.";
+      ? "Optional: Load reconstruction… for predictions and epipolar lines."
+      : "Optional: Import markers… merges points from files or another project.";
 
   $("points-hint").textContent = !hasPoints
-    ? "Next: add points here or import them with Markers…"
+    ? "Next: add a point above, or Project ▾ → Import markers…"
     : S.label
       ? "Tip: Ctrl/Cmd-click selects multiple points; Shift-click selects a range."
       : "Next: select a point to start measuring in images.";
@@ -1598,7 +1673,7 @@ function renderWorkflowHints() {
     : !S.label
       ? "Select a point in Points to focus this image list."
       : !hasReconstruction
-        ? "Tip: load Reconstruction… for stronger guidance while measuring."
+        ? "Tip: Project ▾ → Load reconstruction… shows where the point should be."
         : "Tip: Ctrl-click toggles images and Shift-click selects a range.";
 
   $("series-hint").textContent = !S.seriesMode
@@ -1636,7 +1711,9 @@ async function reloadState() {
   S.sources = st.sources;
   S.native = st.native_dialog;
   S.projectPath = st.project_path;
+  S.matching = !!st.matching;
   $("project-path").textContent = st.project_path;
+  renderProjectBar();
   $("project-crs-row").hidden = !st.sources.georeferenced;
   $("filter-row").hidden = $("scale-row").hidden = !S.oriented;
   renderSources(st.sources);
@@ -1646,6 +1723,7 @@ async function reloadState() {
   if (S.label && !S.points.some((p) => p.label === S.label)) { S.label = null; S.detail = null; }
   renderPoints();
   renderSeries();
+  $("welcome").hidden = S.images.length > 0;
   const label = S.label || labels[0];
   if (label) await selectPoint(label);
   else { renderImages(); renderReview(); }
@@ -1980,6 +2058,54 @@ $("btn-export").onclick = async () => {
   }
 };
 
+// ------------------------------------------------------- rail, panels, project menu
+const VIEW_KEY = "gcp-collimator.view";
+
+function showView(name) {
+  if (name === "matching" && !S.matching) name = "points";
+  for (const v of document.querySelectorAll("#sidebar .view")) v.hidden = v.dataset.view !== name;
+  for (const b of document.querySelectorAll("#rail [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === name));
+  try { localStorage.setItem(VIEW_KEY, name); } catch (err) { /* ignore */ }
+}
+for (const b of document.querySelectorAll("#rail [data-view]")) b.onclick = () => { b.blur(); showView(b.dataset.view); };
+
+function renderProjectBar() {
+  const path = S.projectPath || "";
+  $("project-name").textContent = path ? path.split("/").pop().replace(/\.json$/i, "") : "no project";
+  $("project-name").title = path;
+  const src = S.sources || {};
+  $("project-sub").textContent = [
+    `${S.images.length} image${S.images.length === 1 ? "" : "s"}`,
+    src.reconstruction ? (src.georeferenced ? "oriented, georeferenced" : "oriented") : "no orientation",
+  ].join(" · ");
+  $("rail-matching").hidden = !S.matching;
+  $("settings-tab-matching").hidden = !S.matching;
+  if (!S.matching && $("rail-matching").getAttribute("aria-pressed") === "true") showView("points");
+}
+
+function toggleProjectMenu(open) {
+  const menu = $("project-menu");
+  const show = open ?? menu.hidden;
+  menu.hidden = !show;
+  $("btn-project-menu").setAttribute("aria-expanded", String(show));
+}
+$("btn-project-menu").onclick = (e) => { e.stopPropagation(); e.currentTarget.blur(); toggleProjectMenu(); };
+$("project-menu").addEventListener("click", (e) => { if (e.target.closest("button")) toggleProjectMenu(false); });
+document.addEventListener("click", (e) => {
+  if (!$("project-menu").hidden && !e.target.closest("#project-menu")) toggleProjectMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("project-menu").hidden) { toggleProjectMenu(false); e.stopPropagation(); }
+}, true);
+$("wl-open").onclick = () => openFolderDialog("project");
+$("wl-images").onclick = () => openFolderDialog("images");
+
+{
+  let saved = "points";
+  try { saved = localStorage.getItem(VIEW_KEY) || "points"; } catch (err) { /* ignore */ }
+  showView(saved === "matching" ? "points" : saved); // matching: once the state says it is available
+}
+
 // --------------------------------------------------------------------- init
 setLayout(Number(localStorage.getItem("layout")) || 1);
 loadFormats().then(reloadState).catch((e) => msgError(e));
@@ -2225,6 +2351,8 @@ function renderReview() {
   $("btn-accept-sel").textContent = `Accept ${S.revSel.size || ""} selected`.replace("  ", " ");
   $("btn-reject-sel").textContent = `Reject ${S.revSel.size || ""} selected`.replace("  ", " ");
   const total = S.points.reduce((n, p) => n + (p.pending || 0), 0);
+  $("rail-pending").hidden = !total;
+  $("rail-pending").textContent = total > 99 ? "99+" : String(total);
   $("review-count").textContent = S.label
     ? `${pending.length} for ${S.label}, ${total} in all points`
     : `${total} in all points`;
@@ -2274,7 +2402,7 @@ $("btn-reject-all").onclick = () => withBusy("btn-reject-all", "Rejecting…", (
 // ------------------------------------------------------------- side panel width
 // Drag the bar between the side panel and the windows; the width is kept per browser.
 const SIDEBAR_KEY = "gcp-collimator.sidebar-width";
-const SIDEBAR_DEFAULT = 360;
+const SIDEBAR_DEFAULT = 400;
 function setSidebarWidth(px) {
   const w = Math.min(Math.max(px, 240), Math.floor(window.innerWidth * 0.8));
   document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
@@ -2316,7 +2444,11 @@ try {
   const saved = Number(localStorage.getItem(LOG_KEY));
   if (saved) setLogHeight(saved);
 } catch (e) { /* storage unavailable: keep the default */ }
-$("log-panel").addEventListener("toggle", () => { $("log-resizer").hidden = !$("log-panel").open; });
+$("log-panel").addEventListener("toggle", () => {
+  $("log-resizer").hidden = !$("log-panel").open;
+  $("btn-log").setAttribute("aria-pressed", String($("log-panel").open));
+});
+$("btn-log").onclick = (e) => { e.currentTarget.blur(); $("log-panel").open = !$("log-panel").open; };
 $("log-resizer").hidden = !$("log-panel").open;
 $("log-resizer").addEventListener("pointerdown", (e) => {
   e.preventDefault();
@@ -2378,7 +2510,8 @@ function updateLogBadge() {
   const { WARNING, ERROR } = LOG.counts;
   const badge = $("log-badge");
   badge.className = ERROR ? "log-badge-error" : WARNING ? "log-badge-warn" : "muted small";
-  badge.textContent = ERROR || WARNING ? `${WARNING} warning(s), ${ERROR} error(s)` : "";
+  badge.textContent = ERROR || WARNING ? `⚠ ${WARNING + ERROR}` : "";
+  badge.title = `${WARNING} warning(s), ${ERROR} error(s)`;
 }
 
 function addLogRecords(records) {

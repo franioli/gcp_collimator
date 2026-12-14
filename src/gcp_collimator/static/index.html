@@ -7,43 +7,37 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <nav id="rail" data-block="rail" aria-label="Panels">
+    <button type="button" class="rail-btn" data-view="points" aria-pressed="true" title="Points and images: measure the points"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Points</span></button>
+    <button type="button" class="rail-btn" data-view="matching" id="rail-matching" aria-pressed="false" title="Template matching: find points in other images, review the matches" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg><span>Match</span><span id="rail-pending" class="rail-badge" hidden></span></button>
+    <button type="button" class="rail-btn" data-view="export" aria-pressed="false" title="Export points, quality report and images"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>Export</span></button>
+    <div class="rail-spacer"></div>
+    <button type="button" class="rail-btn" id="btn-settings" title="Settings: project, viewer, display, matching"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
+    <button type="button" class="rail-btn" id="btn-help" title="Help: quick start, colours and keyboard shortcuts (?)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg><span>Help</span></button>
+  </nav>
   <aside id="sidebar" data-block="side-panel" aria-label="Side panel">
-    <section data-block="project" aria-labelledby="h-project">
-      <h2 id="h-project">Project</h2>
-      <div class="buttons">
-        <button id="btn-open" type="button" title="Open a collimation project (.json) and restore images, reconstruction, and markers">Open project…</button>
+    <header id="project-bar" data-block="project">
+      <div class="project-title">
+        <span id="project-name" class="project-name">no project</span>
+        <span id="project-sub" class="muted small">autosaved</span>
       </div>
-      <details class="advanced" data-block="project-advanced">
-      <summary>Advanced settings</summary>
-      <div class="project-settings">
-        <label class="project-setting small" title="series project: shows the Series panel (folders of one camera at several epochs). Auto: decided from the folders.">
-          <span>Project mode</span>
-          <select id="project-type">
-            <option value="auto">auto (from the folders)</option>
-            <option value="series">series project</option>
-            <option value="block">block project (no series)</option>
-          </select>
-        </label>
-        <label id="project-crs-row" class="project-setting small" hidden>
-          <span>Project CRS</span>
-          <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
-            title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
-        </label>
+      <button type="button" id="btn-project-menu" class="secondary icon-text" aria-haspopup="menu" aria-expanded="false" title="Open a project, load images, a reconstruction or markers"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Project <span aria-hidden="true">▾</span></button>
+      <div id="project-menu" class="menu" role="menu" hidden>
+        <button id="btn-open" type="button" role="menuitem" title="Open a collimation project (.json) and restore images, reconstruction, and markers">Open project…</button>
+        <div class="menu-sep"></div>
+        <button id="btn-images" type="button" role="menuitem" title="Load the image folder">Load images…</button>
+        <button id="btn-reconstruction" type="button" role="menuitem" title="Load a COLMAP sparse model folder: predictions and epipolar lines">Load reconstruction…</button>
+        <button id="btn-markers" type="button" role="menuitem" title="Import marker coordinates from CSV, project JSON, or another software format">Import markers…</button>
+        <div class="menu-sep"></div>
+        <div class="menu-info small">
+          <div id="sources"></div>
+          <div>Autosaved to <span id="project-path"></span></div>
+          <p id="import-hint" class="hint"></p>
+        </div>
       </div>
-      <p class="muted small">Project CRS is optional: use it only for georeferenced projects, mostly when exporting to other software.</p>
-      </details>
-      <p class="muted small">Autosaved to <span id="project-path"></span></p>
-    </section>
-    <section data-block="import" aria-labelledby="h-import">
-      <h2 id="h-import">Import</h2>
-      <div class="buttons">
-        <button id="btn-images" type="button" title="Import the image folder">Images…</button>
-        <button id="btn-reconstruction" type="button" title="Import a COLMAP sparse model folder">Reconstruction…</button>
-        <button id="btn-markers" type="button" title="Import marker coordinates from CSV, project JSON, or another software format">Markers…</button>
-      </div>
-      <p id="sources" class="muted small"></p>
-      <p id="import-hint" class="muted small hint"></p>
-    </section>
+    </header>
+
+    <div class="view" data-view="points">
     <section data-block="points" aria-labelledby="h-points">
       <h2 id="h-points">Points <span id="point-counts" class="muted small"></span></h2>
       <form id="add-point">
@@ -105,19 +99,27 @@
       </div>
       <p id="images-hint" class="muted small hint"></p>
     </section>
+    </div>
+
+    <div class="view" data-view="matching" hidden>
+    <section id="match-section" data-block="match-options" aria-labelledby="h-match">
+      <h2 id="h-match">Template matching</h2>
+      <p class="muted small"><b>R</b> finds the active point in the current image. Method, policy,
+        warp and the other options are in <a href="#" id="link-match-options">Settings → Matching</a>.</p>
+      <div id="match-run" class="buttons" hidden>
+        <span id="match-progress" class="small" aria-live="polite"></span>
+        <button id="btn-match-cancel" type="button" class="danger" title="Stop after the current point; what was matched is kept">Cancel</button>
+      </div>
+    </section>
     <section id="series-section" hidden data-block="series" aria-labelledby="h-series">
       <h2 id="h-series">Series <span id="series-note" class="muted small"></span></h2>
-      <p class="muted small">Folders of the images are series of one camera at
-        different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
-        points are measured: templates are cut there and searched in the other
-        images of the series.</p>
+      <p class="muted small">One folder per camera (<code>p2/…</code>). The <b>master</b> is the
+        epoch where the points are measured: templates are cut there.</p>
       <div class="series-controls">
         <div class="series-action">
-          <span class="series-action-title small">Master image</span>
-          <button id="btn-master" type="button" title="Set the active image as the series master (press again to clear)">Master = this image</button>
+          <button id="btn-master" type="button" class="secondary" title="Set the active image as the series master (press again to clear)">Master = this image</button>
         </div>
         <div class="series-action">
-          <span class="series-action-title small">Run matching</span>
           <button id="btn-match-series" type="button" title="Run series matching for selected points (or the active point)">Match series…</button>
         </div>
       </div>
@@ -133,79 +135,26 @@
       </div>
       <p id="series-hint" class="muted small hint"></p>
     </section>
-    <section id="match-section" data-block="match-options" aria-labelledby="h-match">
-      <h2 id="h-match">Template matching</h2>
-      <p class="muted small">Options for <b>R</b> and <i>Match series…</i>. Hover a field for its meaning.</p>
-      <details class="advanced" data-block="match-advanced">
-      <summary>Matching options</summary>
-      <div class="series-controls">
-        <label class="series-setting small">Method
-          <select id="match-preset" title="robust: best of two similarity measures, refined on locally normalised intensities; zncc: plain correlation; oc: orientation correlation (lighting changes)">
-            <option value="robust">robust (default)</option>
-            <option value="zncc">zncc: plain correlation</option>
-            <option value="oc">oc: orientation correlation</option>
-          </select>
-        </label>
-        <label class="series-setting small">Match policy
-          <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted (R is always manual)">
-            <option value="manual">manual: review all</option>
-            <option value="auto">auto: accept passing</option>
-          </select>
-        </label>
-        <label class="series-setting small">Rejected before
-          <select id="match-rejected" title="what to do in the images where you rejected a match of the point in a previous run (R always proposes them again)">
-            <option value="skip">skip those images</option>
-            <option value="again">match again</option>
-          </select>
-        </label>
-        <label class="series-setting small">Template warp (oriented images)
-          <select id="match-warp" title="Resample the template with the homography of a local plane, for oblique or wide-baseline views. The plane must be a good assumption: a wrong one fails like no warp. vertical: the ground of a georeferenced block">
-            <option value="none">none</option>
-            <option value="facing">facing the reference camera</option>
-            <option value="bisector">halfway between the cameras</option>
-            <option value="vertical">vertical (georeferenced)</option>
-          </select>
-        </label>
-        <label class="series-setting small">Search band [px]
-          <input type="number" id="match-band" min="0.5" step="0.5" value="4" title="Point measured in one image only: search within this distance of its epipolar curve. Raise it to 15-40 px if the orientation is rough">
-        </label>
-        <label class="series-setting small">Template bank (series)
-          <input type="number" id="match-bank" min="0" step="1" value="0" title="Also try the templates of this many nearest epochs and keep the best score (0: the reference only)">
-        </label>
-        <label class="series-setting small">Back-check limit [px]
-          <input type="number" id="match-back" min="0" step="0.5" value="0" title="Oriented images: the match is searched back in the reference image and must land within this distance of the original point. 0: do not check">
-        </label>
-        <label class="series-setting small">Masks folder
-          <input type="text" id="match-masks" placeholder="(none)" title="Folder on the server with one .png mask per image, same relative path (a/b.jpg -> a/b.png). Black pixels of the reference are not used">
-        </label>
-      </div>
-      </details>
-      <div id="match-run" class="buttons" hidden>
-        <span id="match-progress" class="small" aria-live="polite"></span>
-        <button id="btn-match-cancel" type="button" class="danger" title="Stop after the current point; what was matched is kept">Cancel</button>
-      </div>
-    </section>
     <section id="review-section" data-block="review" aria-labelledby="h-review">
       <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>
-      <p class="muted small">Matches wait here until accepted (<b>Y</b>, or the ✓ button)
-        or rejected (<b>X</b>, or ✗). Accepted ones become measurements; <b>R</b> finds
-        the active point in the current image. <b>]</b> / <b>[</b> go to the next /
-        previous image waiting for review.</p>
+      <p class="muted small"><b>Y</b> accepts, <b>X</b> rejects, <b>]</b> / <b>[</b> jump between
+        images to review. Ctrl / Shift+click select several.</p>
       <label class="small"><input type="checkbox" id="review-advance" checked>
         after Y / X show the next image to review</label>
-      <div class="buttons">
-        <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
-        <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
-      </div>
+      <ul id="review-list" class="list" aria-label="Matches waiting for review"></ul>
       <div class="buttons">
         <button id="btn-accept-sel" type="button" title="Accept the selected matches (Y)" disabled>Accept selected</button>
         <button id="btn-reject-sel" type="button" class="danger" title="Reject the selected matches (X)" disabled>Reject selected</button>
       </div>
-      <p class="muted small">Click an entry; Ctrl+click or Shift+click to select several. With
-        several selected, <b>Y</b> / <b>X</b> decide all of them.</p>
-      <ul id="review-list" class="list" aria-label="Matches waiting for review"></ul>
+      <div class="buttons">
+        <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
+        <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
+      </div>
       <p id="review-hint" class="muted small hint"></p>
     </section>
+    </div>
+
+    <div class="view" data-view="export" hidden>
     <section data-block="export" aria-labelledby="h-export">
       <h2 id="h-export">Export</h2>
       <div class="export-card">
@@ -237,54 +186,60 @@
       </div>
       <p id="export-hint" class="muted small hint"></p>
     </section>
+    </div>
   </aside>
   <div id="resizer" title="drag to resize the side panel (double-click to reset)"></div>
   <main data-block="viewer" aria-label="Viewer">
     <div id="toolbar" data-block="viewer-toolbar" role="toolbar" aria-label="Viewer toolbar">
-      <div class="toolbar-group" data-block="image-navigation" title="Image navigation in the active window">
-        <span class="muted small">Image</span>
-        <button id="btn-prev-image" type="button" aria-label="Previous image" class="secondary" title="Previous image in the active window (P / PgUp)">‹</button>
-        <button id="btn-next-image" type="button" aria-label="Next image" class="secondary" title="Next image in the active window (N / PgDn)">›</button>
+      <div class="toolbar-group" data-block="image-navigation">
+        <button id="btn-prev-image" type="button" aria-label="Previous image" class="tool" title="Previous image in the active window (P / PgUp)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button id="btn-next-image" type="button" aria-label="Next image" class="tool" title="Next image in the active window (N / PgDn)"><svg class="ico" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
       </div>
-      <div class="toolbar-group" data-block="zoom-tools" title="Zoom tools for the active window">
-        <span class="muted small">Zoom</span>
-        <button id="btn-zoom-in" type="button" aria-label="Zoom in" class="secondary" title="Zoom in the active image window">+</button>
-        <button id="btn-zoom-out" type="button" aria-label="Zoom out" class="secondary" title="Zoom out the active image window">−</button>
-        <button id="btn-zoom-100" type="button" class="secondary" title="Set the active image window to 100% (1:1 pixels)">100%</button>
-        <button id="btn-zoom-fit" type="button" class="secondary" title="Fit the active image in the window (same as F)">Fit</button>
+      <div class="toolbar-group" data-block="zoom-tools">
+        <button id="btn-zoom-in" type="button" aria-label="Zoom in" class="tool" title="Zoom in (wheel)"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg></button>
+        <button id="btn-zoom-out" type="button" aria-label="Zoom out" class="tool" title="Zoom out (wheel)"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg></button>
+        <button id="btn-zoom-100" type="button" class="tool" title="Zoom 1:1 (key 1)">1:1</button>
+        <button id="btn-zoom-fit" type="button" aria-label="Fit" class="tool" title="Fit the image in the window (F)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
-      <div class="toolbar-group" data-block="rotate-tools" title="Turn the active window (display only: the images and the measurements are not changed)">
-        <span class="muted small">Rotate</span>
-        <button id="btn-rot-ccw" type="button" aria-label="Rotate counterclockwise" class="secondary" title="Turn the active image 90° counterclockwise (display only; ,)">⟲</button>
-        <button id="btn-rot-cw" type="button" aria-label="Rotate clockwise" class="secondary" title="Turn the active image 90° clockwise (display only; .)">⟳</button>
-      </div>
-      <div class="toolbar-group" data-block="enhance-tools" title="Tone of the windows (display only: the images are not changed)">
-        <span class="muted small">Enhance</span>
-        <button id="btn-auto-tone" type="button" class="secondary" aria-pressed="false" title="Stretch each image to its histogram (display only; A)">Auto</button>
-        <button id="btn-tone" type="button" class="secondary" title="Brightness, contrast and gamma of the windows (display only)">Tone…</button>
-      </div>
-      <div class="toolbar-group" data-block="viewer-settings" title="Global viewer and layout settings">
-        <button id="btn-viewer-settings" type="button" class="secondary" title="Open shared viewer settings (link zoom, image filtering, scale matching, layout)">Viewer settings…</button>
-        <button id="btn-help" type="button" class="secondary" aria-label="Help" title="Open the help: quick start, colours and keyboard shortcuts (?)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg> Help <kbd>?</kbd></button>
+      <div class="toolbar-group" data-block="display-tools" title="Display only: the images and the measurements are not changed">
+        <button id="btn-rot-ccw" type="button" aria-label="Rotate counterclockwise" class="tool" title="Turn the active image 90° counterclockwise (display only; ,)"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+        <button id="btn-rot-cw" type="button" aria-label="Rotate clockwise" class="tool" title="Turn the active image 90° clockwise (display only; .)"><svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+        <button id="btn-auto-tone" type="button" class="tool" aria-pressed="false" title="Stretch each image to its histogram (display only; A)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg> Auto</button>
+        <button id="btn-tone" type="button" aria-label="Brightness, contrast, gamma" class="tool" title="Brightness, contrast and gamma (display only)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
       </div>
       <div class="toolbar-spacer" aria-hidden="true"></div>
-      <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows to display">
-        <span class="muted small">Windows</span>
-        <button type="button" class="layout" data-n="1" aria-pressed="false" title="Show one image window">1</button>
-        <button type="button" class="layout" data-n="2" aria-pressed="false" title="Show two windows side by side">2</button>
-        <button type="button" class="layout" data-n="3" aria-pressed="false" title="Show three windows side by side">3</button>
-        <button type="button" class="layout" data-n="4" aria-pressed="false" title="Show four windows (2 × 2)">4</button>
+      <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows (L)">
+        <button type="button" class="layout" data-n="1" aria-pressed="false" title="One image window">1</button>
+        <button type="button" class="layout" data-n="2" aria-pressed="false" title="Two windows side by side">2</button>
+        <button type="button" class="layout" data-n="3" aria-pressed="false" title="Three windows side by side">3</button>
+        <button type="button" class="layout" data-n="4" aria-pressed="false" title="Four windows (2 × 2)">4</button>
       </div>
     </div>
-    <div id="panes" data-block="image-windows" aria-label="Image windows" data-layout="1"></div>
+    <div id="viewer-area">
+      <div id="panes" data-block="image-windows" aria-label="Image windows" data-layout="1"></div>
+      <div id="hint-chip" aria-live="polite" hidden></div>
+      <div id="welcome" hidden>
+        <div class="welcome-card">
+          <h1>GCP collimator</h1>
+          <p class="muted">Measure ground control points on images, with predictions from an oriented block.</p>
+          <div class="welcome-actions">
+            <button type="button" id="wl-open" class="welcome-btn"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><b>Open project…</b><span>restore images, reconstruction and points</span></button>
+            <button type="button" id="wl-images" class="welcome-btn"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg><b>Load images…</b><span>start a new project from an image folder</span></button>
+          </div>
+          <p class="muted small">Then, optionally, load a COLMAP reconstruction for predictions (Project ▾ → Load reconstruction…)
+            and add or import points. Press <kbd>?</kbd> for help.</p>
+        </div>
+      </div>
+    </div>
     <footer id="status" data-block="status-bar" aria-label="Status bar">
       <span id="st-cursor"></span>
       <span id="st-zoom"></span>
       <span id="st-msg" aria-live="polite"></span>
+      <button type="button" id="btn-log" class="status-btn" aria-pressed="false" title="Show the log of the computations">Log <span id="log-badge" class="muted small"></span></button>
     </footer>
     <div id="log-resizer" data-block="log-resizer" title="drag to resize the log panel (double-click to reset)" hidden></div>
     <details id="log-panel" class="log-panel" data-block="log-panel" aria-label="Log panel">
-      <summary>Log <span id="log-badge" class="muted small"></span></summary>
+      <summary>Log</summary>
       <div class="log-tools">
         <label class="small">show
           <select id="log-level" title="lowest level shown here; the terminal shows the level set when the program starts">
@@ -394,10 +349,10 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         <section data-panel="start">
           <h4>Quick start</h4>
           <ol class="steps">
-            <li><span class="n">1</span><div><b>Load your data.</b> <i>Images…</i> opens the image folder; add <i>Reconstruction…</i> (a COLMAP sparse model) to get predictions. <i>Open project…</i> restores everything from a saved project.</div></li>
-            <li><span class="n">2</span><div><b>Add points.</b> <i>Markers…</i> loads world coordinates or earlier measurements from a CSV; or type a label and add a point by hand.</div></li>
+            <li><span class="n">1</span><div><b>Load your data.</b> From the start screen or the <i>Project ▾</i> menu: <i>Load images…</i> opens the image folder; add <i>Load reconstruction…</i> (a COLMAP sparse model) to get predictions. <i>Open project…</i> restores everything from a saved project.</div></li>
+            <li><span class="n">2</span><div><b>Add points.</b> <i>Project ▾ → Import markers…</i> loads world coordinates or earlier measurements from a CSV; or type a label and add a point by hand. <kbd>+</kbd> adds one with the next free label.</div></li>
             <li><span class="n">3</span><div><b>Collimate.</b> Select a point in the list and click it in each image. With a reconstruction, an <span class="c-pred">orange circle</span> shows where it should be (<kbd>Space</kbd> accepts it) and <span class="c-epi">cyan curves</span> show where it can lie.</div></li>
-            <li><span class="n">4</span><div><b>Export.</b> Pick a format in the Export card. Your work is autosaved in the project file.</div></li>
+            <li><span class="n">4</span><div><b>Export.</b> Open the <i>Export</i> panel (left bar) and pick a format. Your work is autosaved in the project file.</div></li>
           </ol>
           <p class="tip"><b>Tip:</b> press <kbd>?</kbd> at any time to open this help, and hover a button to see what it does.</p>
         </section>
@@ -415,10 +370,10 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <h4>Several windows and images</h4>
           <p>The <b>Windows</b> buttons (1 to 4) show several images at once, each with its own zoom and position. The active window has the blue frame; it gets the clicks and <kbd>N</kbd> / <kbd>P</kbd>.</p>
           <ul class="bullets">
-            <li><b>Linked zoom</b> (Viewer settings): <i>around selected point</i> centres the other windows on the point in their image; <i>around the mouse</i> is experimental; <i>off</i> links nothing.</li>
+            <li><b>Linked zoom</b> (Settings → Viewer): <i>around selected point</i> centres the other windows on the point in their image; <i>around the mouse</i> is experimental; <i>off</i> links nothing.</li>
             <li>Choosing a point <b>centres every window</b> on it: measure it in all, then press <kbd>J</kbd> for the next point.</li>
             <li>In the <b>Images</b> table, click opens an image in the active window. <kbd>Ctrl</kbd>+click adds or removes one, <kbd>Shift</kbd>+click selects a range; the selected images fill the windows in table order (up to 4).</li>
-            <li><b>Rotate</b> and <b>Enhance</b> (Auto / Tone…) change only how an image is displayed, never the measurements.</li>
+            <li><b>Rotate</b>, <b>Auto</b> tone and the brightness / contrast / gamma sliders (Settings → Display) change only how an image is displayed, never the measurements.</li>
           </ul>
         </section>
         <section data-panel="predict" hidden>
@@ -460,64 +415,123 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
       </div>
     </div>
   </dialog>
-  <dialog id="dlg-tone">
-    <h3>Tone (display only)</h3>
-    <p class="help">Changes how the image windows look. The images, the measurements and the exports are not changed.</p>
-    <div class="viewer-settings-form">
-      <label class="field small">Brightness <span id="tone-brightness-v" class="muted"></span>
-        <input type="range" id="tone-brightness" min="-100" max="100" step="1" value="0">
-      </label>
-      <label class="field small">Contrast <span id="tone-contrast-v" class="muted"></span>
-        <input type="range" id="tone-contrast" min="-100" max="100" step="1" value="0">
-      </label>
-      <label class="field small">Gamma <span id="tone-gamma-v" class="muted"></span>
-        <input type="range" id="tone-gamma" min="50" max="250" step="1" value="100">
-      </label>
-      <label class="option small">
-        <input type="checkbox" id="tone-stretch"> stretch each image to its histogram (its darkest and brightest 0.5 % become black and white)
-      </label>
-    </div>
-    <div class="buttons right">
-      <button id="tone-reset" type="button" class="secondary">Reset</button>
-      <button id="tone-close" type="button">Close</button>
-    </div>
-  </dialog>
-  <dialog id="dlg-viewer-settings">
-    <h3>Viewer settings</h3>
-    <p class="help">Global options for how all image windows behave and what images are shown in the list.</p>
-    <div class="viewer-settings-form">
-      <div class="viewer-settings-block">
-        <p class="viewer-settings-title" title="Control if zoom/pan updates are mirrored to the other windows">Linked zoom</p>
-        <label class="field small" for="link-mode" title="Choose where linked zoom is centred in the other windows">Center linked zoom around
-          <select id="link-mode">
-            <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">selected point</option>
-            <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">mouse offset (experimental)</option>
-            <option value="off">off</option>
-          </select>
-        </label>
-        <p class="muted small">Tip: use <code>off</code> for fully independent per-window zoom.</p>
-        <p id="link-info" class="muted small" aria-live="polite"></p>
-      </div>
-
-      <div class="viewer-settings-block">
-        <p class="viewer-settings-title" title="These options depend on having oriented/georeferenced camera poses">Visibility and scale (orientation only)</p>
-        <div id="filter-row" class="viewer-setting-toggle" hidden>
-          <label class="option small" title="Limit the image list to cameras that can plausibly see the active point">
-            <input type="checkbox" id="only-visible" checked> show only images that may see the point
+  <dialog id="dlg-settings" aria-labelledby="settings-title">
+    <div class="help-shell">
+      <nav class="help-nav" role="tablist" aria-label="Settings">
+        <h3 id="settings-title">Settings</h3>
+        <button type="button" role="tab" data-tab="project" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Project</button>
+        <button type="button" role="tab" data-tab="viewer"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7"/><rect x="13" y="4" width="8" height="7"/><rect x="3" y="13" width="8" height="7"/><rect x="13" y="13" width="8" height="7"/></svg>Viewer</button>
+        <button type="button" role="tab" data-tab="display"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>Display</button>
+        <button type="button" role="tab" data-tab="matching" id="settings-tab-matching" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg>Matching</button>
+        <button type="button" id="settings-close" class="secondary">Close</button>
+      </nav>
+      <div class="help-body settings-body">
+        <section data-panel="project">
+          <h4>Project</h4>
+          <label class="setting">
+            <span class="setting-label">Project type</span>
+            <select id="project-type">
+              <option value="auto">auto (from the folders)</option>
+              <option value="series">series project</option>
+              <option value="block">block project (no series)</option>
+            </select>
+            <span class="setting-help">A <b>series</b> project is one or more fixed cameras over time, one folder per camera (<code>p2/…</code>): it shows the Series tools in the Match panel. <i>Auto</i> decides from the folders.</span>
           </label>
-          <p class="muted small">Keeps the Images table and keyboard navigation focused on relevant views.</p>
-        </div>
-        <div id="scale-row" class="viewer-setting-toggle" hidden>
-          <label class="option small" title="Adjust zoom so different focal lengths show similar ground footprint">
-            <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
+          <label id="project-crs-row" class="setting" hidden>
+            <span class="setting-label">Project CRS</span>
+            <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false">
+            <span class="setting-help">Optional, for georeferenced projects: written by the formats that carry it. Metashape XML takes WKT only; without it, importing in Metashape resets the chunk CRS to Local.</span>
           </label>
-          <p class="muted small">Useful when comparing the same point across cameras with different focal lengths.</p>
-        </div>
-        <p class="muted small">These options become available after loading orientation data.</p>
+        </section>
+        <section data-panel="viewer" hidden>
+          <h4>Viewer</h4>
+          <label class="setting">
+            <span class="setting-label">Linked zoom</span>
+            <select id="link-mode">
+              <option value="point">around the selected point</option>
+              <option value="mouse">around the mouse offset (experimental)</option>
+              <option value="off">off: each window zooms on its own</option>
+            </select>
+            <span class="setting-help">When you zoom one window, the others get the same scale and are centred on the selected point in their image (its measurement, else its prediction). <i>Mouse offset</i> follows the mouse as the same offset from the point, so it is only right near the point.</span>
+            <span id="link-info" class="setting-help" aria-live="polite"></span>
+          </label>
+          <div id="filter-row" class="setting" hidden>
+            <label class="option"><input type="checkbox" id="only-visible" checked> show only the images that may see the point</label>
+            <span class="setting-help">Keeps the Images table and N / P on the relevant views (needs a reconstruction).</span>
+          </div>
+          <div id="scale-row" class="setting" hidden>
+            <label class="option"><input type="checkbox" id="match-scale"> keep ground scale across focal lengths</label>
+            <span class="setting-help">Linked zoom and N / P scale by the focal-length ratio, so the target keeps its size on screen across lenses.</span>
+          </div>
+        </section>
+        <section data-panel="display" hidden>
+          <h4>Display <span class="muted small">(the images and the measurements are not changed)</span></h4>
+          <label class="setting">Brightness <span id="tone-brightness-v" class="muted"></span>
+            <input type="range" id="tone-brightness" min="-100" max="100" step="1" value="0">
+          </label>
+          <label class="setting">Contrast <span id="tone-contrast-v" class="muted"></span>
+            <input type="range" id="tone-contrast" min="-100" max="100" step="1" value="0">
+          </label>
+          <label class="setting">Gamma <span id="tone-gamma-v" class="muted"></span>
+            <input type="range" id="tone-gamma" min="50" max="250" step="1" value="100">
+          </label>
+          <label class="option"><input type="checkbox" id="tone-stretch"> stretch each image to its histogram (Auto, key A)</label>
+          <div class="buttons"><button id="tone-reset" type="button" class="secondary">Reset display</button></div>
+        </section>
+        <section data-panel="matching" hidden>
+          <h4>Template matching</h4>
+          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session. Defaults suit most cases.</p>
+          <div class="settings-grid">
+            <label class="setting"><span class="setting-label">Method</span>
+              <select id="match-preset">
+                <option value="robust">robust (default)</option>
+                <option value="zncc">zncc: plain correlation</option>
+                <option value="oc">oc: orientation correlation</option>
+              </select>
+              <span class="setting-help">robust: best of two similarity measures, refined on locally normalised intensities; oc copes with lighting changes.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Match policy</span>
+              <select id="match-policy">
+                <option value="manual">manual: review all</option>
+                <option value="auto">auto: accept passing</option>
+              </select>
+              <span class="setting-help">For <i>Match series…</i>; <b>R</b> is always manual.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Rejected before</span>
+              <select id="match-rejected">
+                <option value="skip">skip those images</option>
+                <option value="again">match again</option>
+              </select>
+              <span class="setting-help">Images where you rejected a match of the point in an earlier run.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Template warp</span>
+              <select id="match-warp">
+                <option value="none">none</option>
+                <option value="facing">facing the reference camera</option>
+                <option value="bisector">halfway between the cameras</option>
+                <option value="vertical">vertical (georeferenced)</option>
+              </select>
+              <span class="setting-help">Oriented images, oblique or wide-baseline views: resample the template with a local plane. A wrong plane fails like no warp.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Search band [px]</span>
+              <input type="number" id="match-band" min="0.5" step="0.5" value="4">
+              <span class="setting-help">One measurement only: distance from the epipolar curve. 15-40 px if the orientation is rough.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Back-check limit [px]</span>
+              <input type="number" id="match-back" min="0" step="0.5" value="0">
+              <span class="setting-help">The match is searched back in the reference image and must land this close to the original point. 0: off.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Template bank (series)</span>
+              <input type="number" id="match-bank" min="0" step="1" value="0">
+              <span class="setting-help">Also try the templates of this many nearest epochs and keep the best score.</span>
+            </label>
+            <label class="setting"><span class="setting-label">Masks folder</span>
+              <input type="text" id="match-masks" placeholder="(none)">
+              <span class="setting-help">On the machine running the app: one .png per image, same relative path; black pixels are not used.</span>
+            </label>
+          </div>
+        </section>
       </div>
-    </div>
-    <div class="buttons right">
-      <button id="vs-close" type="button" class="secondary" title="Close viewer settings">Close</button>
     </div>
   </dialog>
 
