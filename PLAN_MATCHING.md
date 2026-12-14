@@ -347,18 +347,15 @@ parameter panel) is not.
    Masks (`masks_dir`, template mask, parabola only: OpenCV's ECC mask did not fit)
    and the series template bank (`bank`, best score) are implemented; progress and
    cancel (`progress`, `cancel`, `/api/match/cancel`, Ctrl-C in the CLI) as well.
-   The review UI is still not.
+   The review UI, the options panel (method, policy, warp, band, bank, back check,
+   masks folder), progress and the cancel button are in the app.
 
 ### Still to do (state of 2026-12-09)
 
 Engine of phases 1-4 is done and tested. Open, in order of priority:
 
-1. **Review UI and options panel** (phases 1 and 4): key `R`, review list of pending
-   matches, panel with preset, `warp`, `band_px`, `bank`, masks folder, policy,
-   cancel button (the endpoint `/api/match/cancel` exists; the `progress` callback is
-   not connected to the server or the app).
-2. **Server: masks.** `/api/match` does not take `masks_dir`; masks work only from the
-   CLI and Python.
+1. ~~Review UI and options panel~~ and 2. ~~server masks~~: **done** (side-panel
+   *Template matching* section, `/api/match/progress`, `masks_dir` in `/api/match`).
 3. **Choosing the plane per point.** `warp` is global; a wrong plane fails like no
    warp. Per-point choice (or trying several and keeping the best peak).
 4. **Wide-baseline single click** (Belvedere: 0-2 of 7 within 5 px). Needs several
@@ -368,8 +365,8 @@ Engine of phases 1-4 is done and tested. Open, in order of priority:
 6. **Not validated:** `bank` and masks only on synthetic tests, not on real series;
    `max_back_px` has no calibrated default (off); `max_epipolar_px` is an initial
    value. Real-data evaluation is one aerial block (enrich nadir 2) and one stereo pair.
-7. **Docs:** `--masks`, `--bank`, `--band-px`, `--max-back-px` are missing from
-   `docs/matching_guide.md` and the README.
+7. ~~Docs of `--masks`, `--bank`, `--band-px`, `--max-back-px`~~: **done**
+   (`docs/matching_guide.md`, README).
 8. **`border` failures** (3 % of synthetic pairs) stay failures: a spurious peak on an
    unmatchable case, not a window too small.
 

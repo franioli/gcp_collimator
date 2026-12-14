@@ -69,6 +69,8 @@ class Session:
         """Load the images and orientation the project points to."""
         self.lock = threading.RLock()
         self.match_cancel = threading.Event()  # set by /api/match/cancel
+        # (done, total) while a matching runs
+        self.match_progress: tuple[int, int] | None = None
         self.native_dialog = native_dialog.available()
         self.images: list[dict[str, Any]] = []
         self.names: list[str] = []
@@ -634,7 +636,7 @@ def create_app(session: Session) -> Flask:
         Body: `labels` and `images` (default all), `mode` (`block`, default, or
         `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
         `series_radius`, `local_radius`, `masters` (series: images to cut the
-        templates from), `warp`, `band_px`, `bank` (see `match_points`),
+        templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
         `policy` (`AcceptPolicy` fields; default manual review) and
         `retry_rejected`. Stoppable with `/api/match/cancel`; the response then
         has `cancelled` set and keeps what was matched.
@@ -651,7 +653,11 @@ def create_app(session: Session) -> Flask:
             len(body["images"]) if body.get("images") is not None else "all",
             body.get("preset", "robust"), policy.mode,
         )  # fmt: skip
+        masks_dir = body.get("masks_dir") or None
+        if masks_dir is not None and not Path(masks_dir).is_dir():
+            abort(400, f"masks folder not found: {masks_dir}")
         session.match_cancel.clear()
+        session.match_progress = (0, 0)
         with session.lock:
             try:
                 report = match_points(
@@ -669,6 +675,10 @@ def create_app(session: Session) -> Flask:
                     warp=str(body.get("warp", "none")),
                     band_px=float(body.get("band_px", 4.0)),
                     bank=int(body.get("bank", 0)),
+                    masks_dir=masks_dir,
+                    progress=lambda done, total: setattr(
+                        session, "match_progress", (done, total)
+                    ),
                     cancel=session.match_cancel.is_set,
                 )
             except ImportError as err:
@@ -677,8 +687,18 @@ def create_app(session: Session) -> Flask:
             except Exception:
                 logger.exception("matching failed")
                 raise
+            finally:
+                session.match_progress = None
             session.save()
             return jsonify(report.to_dict())
+
+    @app.get("/api/match/progress")
+    def match_progress() -> Response:
+        """Progress of the running matching (no session lock)."""
+        done, total = session.match_progress or (0, 0)
+        return jsonify(
+            running=session.match_progress is not None, done=done, total=total
+        )
 
     @app.post("/api/match/cancel")
     def cancel_match() -> Response:

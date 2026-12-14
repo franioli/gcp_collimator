@@ -11,7 +11,7 @@ end is plain HTML/JS, with no build step and no third-party scripts.
 
 **Guides**: [usage](docs/usage.md) (GUI, command line) and [template matching](docs/matching_guide.md) (block and series projects).
 
-**Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually.
+**Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually. Use it at your own risk, and report bugs or feature requests in the [issue tracker](https://github.com/franioli/gcp_collimator/issues).
 
 ## Online demo
 
@@ -410,7 +410,16 @@ match failing a criterion (peak ratio, distance from the prediction) stays
   `gcp-collimator match collimation.json --mode series --master 'p2/*20261016*'
   --master 'p3/*2026_10_16*' --images '*20261024*,*2026_10_24*' --policy auto`.
 
-Matching in the browser and warped templates are planned (`PLAN_MATCHING.md`).
+More options, in the app (*Template matching* panel) and on the command line:
+`--warp none|facing|bisector|vertical` (resample the template with a local plane,
+for oblique or wide-baseline views), `--band-px N` (block, one measurement:
+distance from the epipolar curve, default 4), `--max-back-px N` (block: the match
+is searched back in the reference image and must land within N px of the original
+point; 0, the default, is off), `--masks DIR` (one `.png` per image, same relative
+path; black pixels of the reference are not used) and `--bank N` (series: also try
+the templates of the N nearest epochs and keep the best score). A running matching
+can be cancelled in the app, or with Ctrl-C on the command line. See
+[the guide](docs/matching_guide.md#6-parameters).
 
 ## Limitations
 

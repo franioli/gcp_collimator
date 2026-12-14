@@ -94,12 +94,31 @@ The search starts at the **predicted position**:
 
 1. Select the point. Open an image where it is not measured (the orange circle is the
    prediction).
-2. Press **R**. The search window is ±40 px around the prediction; the result is a
+2. Optionally open *Template matching → Matching options* (see [the options](#the-options-panel)).
+   Press **R**. The search window is ±40 px around the prediction; the result is a
    yellow dashed ring with its peak ratio, and appears in the *Review* panel. **R** is
    always manual: nothing is accepted without your decision.
 3. **Y** accepts, **X** rejects ([5 Review](#5-reviewing-the-matches)).
 
 To process many points and images at once use the command line.
+
+### The options panel
+
+The *Template matching* section of the side panel holds the options of **R** and
+*Match series…*; they are kept for the session. While a matching runs, the section shows
+how many point-image pairs are done and a **Cancel** button: it stops after the current
+point and keeps what was matched.
+
+| Option | Meaning | Command line |
+|---|---|---|
+| Method | `robust` (default), `zncc`, `oc` | `--preset` |
+| Match policy | `manual` or `auto` (**R** is always manual) | `--policy` |
+| Rejected before | skip or match again the images where you rejected a match | `--retry-rejected` |
+| Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
+| Search band | block, one measurement: distance [px] from the epipolar curve (default 4; 15-40 if the orientation is rough) | `--band-px` |
+| Template bank | series: also try the templates of this many nearest epochs, keep the best score (0: reference only) | `--bank` |
+| Back-check limit | block: the match is searched back in the reference image and must land within this distance [px] of the original point (0: off) | `--max-back-px` |
+| Masks folder | folder **on the machine running the app** with one `.png` per image, same relative path (`a/b.jpg` → `a/b.png`); black pixels of the reference are not used | `--masks` |
 
 ### Run it from the command line
 
@@ -260,13 +279,13 @@ calibrated on real images**.
 
 ## 6. Parameters
 
-Defaults, and where each can be set. The GUI exposes only the master, the policy mode
-(for *Match series…*) and the points to process.
+Defaults, and where each can be set. The GUI has the options panel (section 3), the
+master and the points to process.
 
 | Parameter | Default | Meaning | GUI | Command line | Python |
 |---|---|---|---|---|---|
 | mode | block | `block` or `series` | project type, **R**, *Match series…* | `--mode` | `mode=` |
-| policy mode | manual (GUI); auto (command line, and Python when no policy is given) | accept at once or review | dropdown (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
+| policy mode | manual (GUI); auto (command line, and Python when no policy is given) | accept at once or review | Match policy (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
 | min peak ratio | 1.3 | smallest accepted peak ratio | – | `--min-peak-ratio` | `AcceptPolicy(min_peak_ratio=)` |
 | min score | 0 (off) | smallest accepted score | – | – | `AcceptPolicy(min_score=)` |
 | max distance from prediction | 5 px | block: `triangulated` / `world` | – | `--max-pred-px` | `AcceptPolicy(max_pred_px=)` |
@@ -277,11 +296,16 @@ Defaults, and where each can be set. The GUI exposes only the master, the policy
 | search radius (block) | 40 px | half range around the prediction | – | `--search-radius` | `params=` |
 | wide search (series) | 60 px | first search around the old position | – | `--series-radius` | `series_radius=` |
 | local search (series) | 8 px | around the drift prediction | – | `--local-radius` | `local_radius=` |
-| method preset | robust | `zncc`, `oc`, `robust` | – | `--preset` | `params=` |
+| method preset | robust | `zncc`, `oc`, `robust` | Method | `--preset` | `params=` |
+| template warp | none | block: `none`, `facing`, `bisector`, `vertical` | Template warp | `--warp` | `warp=` |
+| search band | 4 px | block, one measurement: distance from the epipolar curve | Search band | `--band-px` | `band_px=` |
+| back check | 0 (off) | block: largest distance [px] of the back match from the reference point | Back-check limit | `--max-back-px` | `AcceptPolicy(max_back_px=)` |
+| template bank | 0 (reference only) | series: nearest epochs whose templates are also tried | Template bank | `--bank` | `bank=` |
+| masks | none | folder of masks, one `.png` per image | Masks folder | `--masks` | `masks_dir=` |
 | points | all | which points | selection | `--labels` | `labels=` |
 | images | all lacking the point | where to search | – | `--images` | `images=` |
 | master | earliest measured image | where the templates are cut | *Master = this image* | `--master` | `masters=` |
-| match rejected again | off | | – | `--retry-rejected` | `retry_rejected=` |
+| match rejected again | off | | Rejected before | `--retry-rejected` | `retry_rejected=` |
 
 The defaults live in the `AcceptPolicy` class (`src/gcp_collimator/refine.py`) and in
 `match_points`. They are per call: only the master, the project type and the matches

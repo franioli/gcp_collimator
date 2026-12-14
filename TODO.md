@@ -4,8 +4,8 @@ The most important things to do, in order. Details, and the longer-term ideas
 (bundle adjustment, SQLite storage, per-point accuracy, ...), are in [PLAN.md](PLAN.md).
 
 - **Template matching: UI and the hard case.** Engine done (epipolar band, plane warp,
-   masks, template bank, back check, progress / cancel; PLAN_MATCHING.md, phase 4). Left:
-   the review UI and options panel (`warp`, `band_px`, masks, cancel button); single-click
+   masks, template bank, back check, progress / cancel; PLAN_MATCHING.md, phase 4). Review UI,
+   options panel and cancel button done. Left: single-click
    wide-baseline pairs such as Belvedere (0-2 of 7 found) need several measurements or a
    feature matcher; a way to choose the plane (`warp`) per point.
 - in the csv export, sort the rows by image, not by marker (or even better, create a option button for the export to choose the sorting method).

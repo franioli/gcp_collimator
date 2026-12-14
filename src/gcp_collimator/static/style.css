@@ -120,7 +120,9 @@ dialog h3 { margin: 0 0 8px; font-size: 22px; }
 .project-setting select, .project-setting input { width: 100%; }
 .series-controls { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin: 4px 0 6px; }
 .series-setting { display: flex; flex-direction: column; gap: 2px; margin: 0; min-width: 0; flex: 1 1 140px; }
-.series-setting select { width: 100%; }
+.series-setting select, .series-setting input { width: 100%; }
+#match-run[hidden] { display: none; }
+#match-run { align-items: center; }
 .series-action { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 140px; }
 .series-action-title { color: #aaa; text-transform: uppercase; letter-spacing: .03em; font-size: 10px; }
 .series-action button { width: 100%; }

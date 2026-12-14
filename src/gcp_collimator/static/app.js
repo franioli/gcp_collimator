@@ -2039,14 +2039,54 @@ async function toggleMaster() {
   await reloadState();
 }
 
-// Runs a matching request; the report goes to the status line, the new matches
-// and measurements to the lists and the images.
+// Options of the matching section, as the body of /api/match.
+function matchOptions() {
+  const num = (id, fallback) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : fallback; };
+  return {
+    preset: $("match-preset").value,
+    warp: $("match-warp").value,
+    band_px: num("match-band", 4),
+    bank: Math.max(0, Math.round(num("match-bank", 0))),
+    masks_dir: $("match-masks").value.trim() || null,
+    max_back_px: Math.max(0, num("match-back", 0)),
+  };
+}
+
+// Shows "done / total" and the Cancel button while a matching runs.
+function trackMatch() {
+  const box = $("match-run"), label = $("match-progress");
+  box.hidden = false;
+  label.textContent = "starting…";
+  const timer = setInterval(async () => {
+    try {
+      const p = await api("GET", "/api/match/progress");
+      if (p.running && p.total > 1) label.textContent = `${p.done} / ${p.total} point-image pairs`;
+    } catch { /* the request itself reports errors */ }
+  }, 500);
+  return () => { clearInterval(timer); box.hidden = true; $("btn-match-cancel").disabled = false; };
+}
+
+$("btn-match-cancel").onclick = async (e) => {
+  e.currentTarget.disabled = true;
+  $("match-progress").textContent = "stopping after the current point…";
+  await api("POST", "/api/match/cancel").catch((err) => msgError(err));
+};
+
+// Runs a matching request with the panel's options; the report goes to the
+// status line, the new matches and measurements to the lists and the images.
 async function runMatch(body, what) {
+  const { max_back_px: maxBack, ...options } = matchOptions();
+  const full = { ...options, ...body, policy: { ...body.policy, max_back_px: maxBack } };
   msg(`${what}…`, { level: "info", timeoutMs: 0 });
-  const report = await api("POST", "/api/match", body);
-  await reloadState();
-  msg(report.summary.join(" · "), { level: "ok" });
-  return report;
+  const stop = trackMatch();
+  try {
+    const report = await api("POST", "/api/match", full);
+    await reloadState();
+    msg(report.summary.join(" · "), { level: report.cancelled ? "warn" : "ok" });
+    return report;
+  } finally {
+    stop();
+  }
 }
 
 // R: the active point in the current image; in its series when there is one.

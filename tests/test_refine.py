@@ -193,3 +193,15 @@ def test_server_matching_can_be_cancelled(tmp_path):
     # the next run clears the flag, so a stale cancel does not stop it
     r = client.post("/api/match", json={"labels": ["P"]})
     assert r.get_json()["cancelled"] is False and len(r.get_json()["outcomes"]) == 2
+
+
+def test_server_matching_options_and_progress(tmp_path):
+    project, cameras = _scene(tmp_path)
+    client = create_app(Session(project, tmp_path / "p.json", cameras)).test_client()
+    assert client.get("/api/match/progress").get_json()["running"] is False
+    body = {"labels": ["P"], "warp": "facing", "band_px": 6, "preset": "zncc"}
+    r = client.post("/api/match", json={**body, "policy": {"max_back_px": 1.0}})
+    assert r.status_code == 200 and len(r.get_json()["outcomes"]) == 2
+    assert client.get("/api/match/progress").get_json()["running"] is False
+    missing = client.post("/api/match", json={"masks_dir": str(tmp_path / "nope")})
+    assert missing.status_code == 400

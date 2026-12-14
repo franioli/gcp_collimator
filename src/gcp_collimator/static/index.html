@@ -111,23 +111,6 @@
         different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
         points are measured: templates are cut there and searched in the other
         images of the series.</p>
-      <details class="advanced" data-block="series-advanced">
-      <summary>Matching options</summary>
-      <div class="series-controls">
-        <label class="series-setting small">Match policy
-          <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted">
-            <option value="manual">manual: review all</option>
-            <option value="auto">auto: accept passing</option>
-          </select>
-        </label>
-        <label class="series-setting small">Rejected before
-          <select id="match-rejected" title="what to do in the images where you rejected a match of the point in a previous run">
-            <option value="skip">skip those images</option>
-            <option value="again">match again</option>
-          </select>
-        </label>
-      </div>
-      </details>
       <div class="series-controls">
         <div class="series-action">
           <span class="series-action-title small">Master image</span>
@@ -149,6 +132,58 @@
         </table>
       </div>
       <p id="series-hint" class="muted small hint"></p>
+    </section>
+    <section id="match-section" data-block="match-options" aria-labelledby="h-match">
+      <h2 id="h-match">Template matching</h2>
+      <p class="muted small">Options for <b>R</b> and <i>Match series…</i>. Hover a field for its meaning.</p>
+      <details class="advanced" data-block="match-advanced">
+      <summary>Matching options</summary>
+      <div class="series-controls">
+        <label class="series-setting small">Method
+          <select id="match-preset" title="robust: best of two similarity measures, refined on locally normalised intensities; zncc: plain correlation; oc: orientation correlation (lighting changes)">
+            <option value="robust">robust (default)</option>
+            <option value="zncc">zncc: plain correlation</option>
+            <option value="oc">oc: orientation correlation</option>
+          </select>
+        </label>
+        <label class="series-setting small">Match policy
+          <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted (R is always manual)">
+            <option value="manual">manual: review all</option>
+            <option value="auto">auto: accept passing</option>
+          </select>
+        </label>
+        <label class="series-setting small">Rejected before
+          <select id="match-rejected" title="what to do in the images where you rejected a match of the point in a previous run (R always proposes them again)">
+            <option value="skip">skip those images</option>
+            <option value="again">match again</option>
+          </select>
+        </label>
+        <label class="series-setting small">Template warp (oriented images)
+          <select id="match-warp" title="Resample the template with the homography of a local plane, for oblique or wide-baseline views. The plane must be a good assumption: a wrong one fails like no warp. vertical: the ground of a georeferenced block">
+            <option value="none">none</option>
+            <option value="facing">facing the reference camera</option>
+            <option value="bisector">halfway between the cameras</option>
+            <option value="vertical">vertical (georeferenced)</option>
+          </select>
+        </label>
+        <label class="series-setting small">Search band [px]
+          <input type="number" id="match-band" min="0.5" step="0.5" value="4" title="Point measured in one image only: search within this distance of its epipolar curve. Raise it to 15-40 px if the orientation is rough">
+        </label>
+        <label class="series-setting small">Template bank (series)
+          <input type="number" id="match-bank" min="0" step="1" value="0" title="Also try the templates of this many nearest epochs and keep the best score (0: the reference only)">
+        </label>
+        <label class="series-setting small">Back-check limit [px]
+          <input type="number" id="match-back" min="0" step="0.5" value="0" title="Oriented images: the match is searched back in the reference image and must land within this distance of the original point. 0: do not check">
+        </label>
+        <label class="series-setting small">Masks folder
+          <input type="text" id="match-masks" placeholder="(none)" title="Folder on the server with one .png mask per image, same relative path (a/b.jpg -> a/b.png). Black pixels of the reference are not used">
+        </label>
+      </div>
+      </details>
+      <div id="match-run" class="buttons" hidden>
+        <span id="match-progress" class="small" aria-live="polite"></span>
+        <button id="btn-match-cancel" type="button" class="danger" title="Stop after the current point; what was matched is kept">Cancel</button>
+      </div>
     </section>
     <section id="review-section" data-block="review" aria-labelledby="h-review">
       <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>

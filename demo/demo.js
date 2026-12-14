@@ -373,6 +373,7 @@ function download(name, text) {
 window.addEventListener("DOMContentLoaded", () => {
   // keep the fixed banner (it wraps on narrow windows) from covering the app
   const banner = document.getElementById("demo-banner");
+  for (const id of ["match-section", "review-section"]) { const el = document.getElementById(id); if (el) el.hidden = true; }
   const start = document.querySelector('#dlg-help [data-panel="start"]');
   if (start) start.insertAdjacentHTML("afterbegin", '<p class="tip"><b>In this demo</b> the images and the reconstruction are already loaded and importing is disabled: skip steps 1 and 2, add a new point, collimate it, then export.</p>');
   const fit = () => { if (banner) document.body.style.paddingTop = banner.offsetHeight + "px"; };
