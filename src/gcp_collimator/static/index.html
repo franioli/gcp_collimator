@@ -207,6 +207,9 @@
         <button id="btn-auto-tone" type="button" class="tool" aria-pressed="false" title="Stretch each image to its histogram (display only; A)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg> Auto</button>
         <button id="btn-tone" type="button" aria-label="Brightness, contrast, gamma" class="tool" title="Brightness, contrast and gamma (display only)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
       </div>
+      <div class="toolbar-group" data-block="follow-point">
+        <button id="btn-follow" type="button" class="tool" aria-pressed="false" title="Follow the point (V): when you select another point, the windows open the images that see it (measured first, then predicted)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="8"/></svg> Follow</button>
+      </div>
       <div class="toolbar-spacer" aria-hidden="true"></div>
       <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows (L)">
         <button type="button" class="layout" data-n="1" aria-pressed="false" title="One image window">1</button>
@@ -372,7 +375,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         </section>
         <section data-panel="windows" hidden>
           <h4>Several windows and images</h4>
-          <p>The <b>Windows</b> buttons (1 to 4) show several images at once, each with its own zoom and position. The active window has the blue frame; it gets the clicks and <kbd>N</kbd> / <kbd>P</kbd>.</p>
+          <p>The <b>Windows</b> buttons (1 to 4) show several images at once, each with its own zoom and position. With <b>Follow</b> (<kbd>V</kbd>) on, selecting another point (<kbd>J</kbd> / <kbd>K</kbd>, or a click in the table) fills the windows with the images that see it. The active window has the blue frame; it gets the clicks and <kbd>N</kbd> / <kbd>P</kbd>.</p>
           <ul class="bullets">
             <li><b>Linked zoom</b> (Settings → Viewer): <i>around selected point</i> centres the other windows on the point in their image; <i>around the mouse</i> is experimental; <i>off</i> links nothing.</li>
             <li>Choosing a point <b>centres every window</b> on it: measure it in all, then press <kbd>J</kbd> for the next point.</li>

@@ -128,7 +128,7 @@ function loadImage(name) {
 // (S.label, S.detail) is shared; every pane draws it for its own image.
 const MAX_PANES = 4;
 const PANES = [];
-const W = { layout: 1, active: 0, link: "point", hover: null }; // link: point | mouse (experimental) | off
+const W = { layout: 1, active: 0, link: "point", hover: null, follow: false }; // link: point | mouse (experimental) | off
 // A measured marker moves only after being picked (click on it, or key M), then
 // a click places it. `W.pick` = { pane, label, name } of the marker being moved.
 W.pick = null;
@@ -1109,12 +1109,44 @@ async function showSelectedImages() {
   renderImages();
 }
 
+// "Follow point": the windows show the images that see the selected point. The
+// images are ranked measured, pending match, predicted, epipolar line (table
+// order inside each rank); the first W.layout of them are shown. A window that
+// already shows one of them keeps it, so only the others change. Images without
+// any information about the point are never chosen.
+async function showPointImages() {
+  const ranked = navList()
+    .map((name, i) => ({ name, i, rank: stateRank(name) }))
+    .filter((e) => e.rank < 4)
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .slice(0, W.layout)
+    .map((e) => e.name);
+  if (!ranked.length) return;
+  const panes = visiblePanes();
+  const keep = new Set(panes.map((p) => p.name).filter((n) => ranked.includes(n)));
+  const todo = ranked.filter((n) => !keep.has(n));
+  const free = panes.filter((p) => !ranked.includes(p.name));
+  for (let i = 0; i < Math.min(todo.length, free.length); i++) {
+    await openImage(todo[i], true, free[i], true);
+  }
+}
+
+function setFollow(on) {
+  W.follow = on;
+  try { localStorage.setItem("follow", on ? "1" : "0"); } catch (e) { /* ignore */ }
+  $("btn-follow").setAttribute("aria-pressed", String(on));
+  msg(on ? "following the point: the windows show the images that see it" : "follow off: the windows keep their images");
+  if (on && S.label) showPointImages().then(() => selectPoint(S.label, true)).catch((e) => msgError(e));
+}
+
 async function selectPoint(label, keepSelection = false) {
   clearPick(true);
-  if (label !== S.label) { S.revSel = new Set(); S.revAnchor = null; }
+  const changed = label !== S.label;
+  if (changed) { S.revSel = new Set(); S.revAnchor = null; }
   S.label = label;
   if (!keepSelection) { S.sel = new Set([label]); S.anchor = label; }
   S.detail = await api("GET", pointUrl(label));
+  if (W.follow && changed) await showPointImages();
   renderPoints();
   renderImages();
   renderReview();
@@ -1374,6 +1406,7 @@ const SHORTCUTS = [
     [["arrows"], "nudge the measurement 0.1 px (Shift: 1 px)"],
     [["Del"], "delete the measurement in this image (in a table: the selected points / images, after asking)"],
     [["Shift", "Del"], "delete the selected points, or the active one (asks first)"],
+    [["V"], "follow the point: the windows show the images that see the selected point"],
     [["T"], "toggle the active point between control and check"],
     [["J", "K"], "next / previous point (follows the filter)"],
     [["+", "Insert"], "add a new point, numbered after the highest label of the active point's series (gcp.026 → gcp.027)"],
@@ -1486,6 +1519,7 @@ window.addEventListener("keydown", (e) => {
     case "p": case "P": case "PageUp": run(openImage(step(navList(), pane.name, -1))); break;
     case "j": case "J": { const l = step(labels, S.label, +1); if (l) run(selectPoint(l)); break; }
     case "k": case "K": { const l = step(labels, S.label, -1); if (l) run(selectPoint(l)); break; }
+    case "v": case "V": setFollow(!W.follow); break;
     case "t": case "T": {
       const p = S.points.find((q) => q.label === S.label);
       if (p) run(setCheck(p.label, !p.check));
@@ -1590,6 +1624,8 @@ function rotateActive(delta) {
   updateStatus();
 }
 
+$("btn-follow").onclick = (e) => { e.currentTarget.blur(); setFollow(!W.follow); };
+try { if (localStorage.getItem("follow") === "1") { W.follow = true; $("btn-follow").setAttribute("aria-pressed", "true"); } } catch (e) { /* ignore */ }
 $("btn-auto-tone").onclick = (e) => { e.currentTarget.blur(); toggleAutoTone(); };
 $("btn-tone").onclick = (e) => { e.currentTarget.blur(); showSettings("display"); };
 $("btn-rot-ccw").onclick = (e) => { e.currentTarget.blur(); rotateActive(-1); };
