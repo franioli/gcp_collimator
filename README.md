@@ -9,7 +9,9 @@ prediction, and shows the reprojection residual of every measurement.
 Dependencies: Flask, NumPy, Pillow (+ pycolmap for oriented mode). The front
 end is plain HTML/JS, with no build step and no third-party scripts.
 
-**Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually.
+**Guides**: [usage](docs/usage.md) (GUI, command line) and [template matching](docs/matching_guide.md) (block and series projects).
+
+**Development**: this app was developed with strong support from Claude (Anthropic), but is tested manually. Use it at your own risk, and report bugs or feature requests in the [issue tracker](https://github.com/franioli/gcp_collimator/issues).
 
 ## Online demo
 
@@ -146,6 +148,35 @@ file.
 
 The folder browser lists directory names of the server machine: keep the
 default `--host 127.0.0.1` unless the network is trusted.
+
+### Metashape orientation (through a COLMAP export)
+
+The app reads COLMAP models only. To use an aligned Metashape block, export its
+cameras in COLMAP format and load that folder as the reconstruction. The
+Metashape XML camera file is not read.
+
+1. **Export** in Metashape: *File > Export > Export Cameras*, format **COLMAP**,
+   file `colmap/cameras.txt` in a new folder. It writes `colmap/sparse/0/`
+   (cameras, images, points3D) and copies the images to `colmap/images/`. Only
+   aligned cameras are exported; the tie points give the depth range for
+   one-measurement predictions.
+2. **Restore the image names.** Metashape names the exported images
+   `01_Camera1_0.jpg` and so on; the project has `01_Camera1.jpg`. The app
+   matches names exactly, so without this step no image is oriented:
+   ```bash
+   uv run python scripts/metashape_colmap_names.py colmap/ path/to/images
+   ```
+   It edits `colmap/sparse/0/images.txt` only. Run it again after every new export.
+3. **Load it:** *Reconstruction…* (or `--reconstruction colmap/sparse/0`) with
+   the **original** image folder, not `colmap/images/`. Tick *georeferenced* only
+   if the world coordinates are in the same frame as the Metashape chunk; then
+   check that the **Reproj px** column is small (a few px) for points measured in
+   several images. If it is large, untick it.
+
+Metashape's frame camera model can carry parameters that COLMAP's models do not
+(for example the skew terms B1 and B2); check the exported model in
+`cameras.txt` and the reprojection residuals. Details and troubleshooting:
+[docs/usage.md](docs/usage.md#b2-oriented-images-from-metashape-colmap-export).
 
 ## Tables
 
@@ -320,6 +351,75 @@ gc.save_project(project, "collimation.json")
 gc.list_images(project)  # name, width, height
 statuses = gc.predict(project, "D63")  # per-image prediction and residual
 ```
+
+### Series in the app
+
+Image folders with sub-folders per camera (e.g. `p2/…`) are **series**: one camera
+at several epochs. In the app, the *Series* panel lists them:
+
+1. **Images…**: choose the folder that contains the camera folders (e.g.
+   `belvedere/`, so the names are `p2/images/…`). A series needs at least two images.
+   The *Series* panel is shown only for **series projects**: in *Images* the
+   *project type* is *auto* (a project with series folders is a series project),
+   *series project* or *block project*. The choice is saved in the project file
+   (`series_mode`). Block projects, e.g. oriented image blocks, keep the panel hidden.
+2. **Set the master**: open the epoch where the points are measured in the active
+   window and press *Master = this image*. The master is saved in the project.
+3. **Find the points**: select the points and press *Match series…* (all the images
+   of the active series, with the policy chosen in the panel), or press **R** for the
+   active point in the image of the active window.
+4. **Review**: pending matches appear as yellow dashed rings and in the *Review*
+   panel. **Y** accepts, **X** rejects (or the ✓ / ✗ buttons; *Accept all of this
+   point*). Accepted matches become measurements.
+
+Points measured in several epochs are searched from the master; the drift between
+epochs is shown in the command-line output (`gcp-collimator match …`).
+
+### Finding points in other images (template matching)
+
+Optional (`pip install 'gcp-collimator[match]'`). A point measured by hand in one
+or more oriented images is searched in the others, starting from the predicted
+position:
+
+```python
+policy = gc.AcceptPolicy(mode="auto")  # or "manual": everything waits for review
+report = gc.match_points(project, labels=["D63"], policy=policy)
+print(report.summary())
+```
+
+Every match is kept in `Point.matches` with its quality values; only the accepted
+ones (and your manual ones) enter the measurements, triangulation and exports. A
+match failing a criterion (peak ratio, distance from the prediction) stays
+`pending` for review, or is `rejected`. From a shell:
+`gcp-collimator match collimation.json --policy auto`.
+
+- **Block** (default): oriented images, the search starts at the predicted
+  position; needs a good prediction (several measurements or world
+  coordinates).
+- **Series** (`mode="series"`, `--mode series`): images of one fixed camera at
+  different times, one folder per camera (`p2/...`, `p3/...`), ordered by name.
+  A point measured in the earliest epoch is searched in the others: a wide
+  search, then a drift of the whole image is fitted from all points (and from the
+  points you measured in both images) and every point is matched again near the
+  position the drift predicts, which must agree with the match. The drift is kept
+  in the project and gives the app `series` predictions on images without
+  orientation. No reconstruction is needed.
+  `--master IMAGE` (repeatable, names or patterns as in the app) chooses the image
+  the templates are cut from, for the points measured in it, instead of the
+  earliest measured one; `--images PATTERNS` limits the images searched:
+  `gcp-collimator match collimation.json --mode series --master 'p2/*20261016*'
+  --master 'p3/*2026_10_16*' --images '*20261024*,*2026_10_24*' --policy auto`.
+
+More options, in the app (*Template matching* panel) and on the command line:
+`--warp none|facing|bisector|vertical` (resample the template with a local plane,
+for oblique or wide-baseline views), `--band-px N` (block, one measurement:
+distance from the epipolar curve, default 4), `--max-back-px N` (block: the match
+is searched back in the reference image and must land within N px of the original
+point; 0, the default, is off), `--masks DIR` (one `.png` per image, same relative
+path; black pixels of the reference are not used) and `--bank N` (series: also try
+the templates of the N nearest epochs and keep the best score). A running matching
+can be cancelled in the app, or with Ctrl-C on the command line. See
+[the guide](docs/matching_guide.md#6-parameters).
 
 ## Limitations
 

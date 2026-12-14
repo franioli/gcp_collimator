@@ -34,3 +34,6 @@ demo/dataset/
 
 # Built static demo site (output of demo/build_site.py, built by the workflow)
 demo/_site/
+
+# Output of scripts/eval_matching.py
+eval_out/

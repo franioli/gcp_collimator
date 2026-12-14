@@ -89,3 +89,50 @@ def test_summarize_groups():
     assert g.reproj_px == 2.0 and g.world_max_m == 0.04
     assert abs(g.world_rms_m - (0.5 * (0.03**2 + 0.04**2)) ** 0.5) < 1e-12
     assert summarize([]).world_rms_m is None
+
+
+def test_residual_rms_max_and_intersection_angle(scene):
+    _, orientation, xyz, names = scene
+    obs = {n: tuple(orientation.project(n, xyz)) for n in names[:3]}
+    clean = point_stats(orientation, Point("P", observations=obs))
+    assert clean.rms_px < 1e-6 and clean.max_px < 1e-6
+    assert clean.angle_deg is not None and clean.angle_deg > 0
+    obs[names[0]] = (obs[names[0]][0] + 4.0, obs[names[0]][1])
+    bad = point_stats(orientation, Point("P", observations=obs))
+    assert bad.max_px >= bad.rms_px >= bad.reproj_px > 0.5
+
+
+def test_intersection_angle_closed_form():
+    from gcp_collimator.predict import intersection_angle
+
+    # two cameras 2 m apart, looking at a point 10 m away: angle = 2 atan(1/10)
+    centres = np.array([[-1.0, 0, 0], [1.0, 0, 0]])
+    expected = 2 * np.degrees(np.arctan(0.1))
+    assert abs(intersection_angle(centres, [0, 0, 10]) - expected) < 1e-9
+    # 0.2 m baseline: below the 10 degree limit, flagged as a low angle
+    narrow = np.array([[-0.1, 0, 0], [0.1, 0, 0]])
+    point = Point("P", observations={"a": (1.0, 1.0), "b": (2.0, 2.0)})
+    assert intersection_angle(narrow, [0, 0, 10]) < 10
+    assert point_stats(NoOrientation(), point).low_angle is False
+
+
+def test_report_csv_has_points_and_summary(scene):
+    from gcp_collimator.project import Project
+    from gcp_collimator.report import report_csv
+
+    _, orientation, xyz, names = scene
+    obs = {n: tuple(orientation.project(n, xyz)) for n in names[:2]}
+    project = Project(
+        points={
+            "P": Point("P", observations=obs),
+            "C": Point("C", check=True, observations={names[0]: (1.0, 1.0)}),
+        }
+    )
+    text = report_csv(project, orientation, use_world=False)
+    lines = text.splitlines()
+    assert lines[0].startswith("label,role,n_images,reproj_mean_px")
+    assert lines[1].startswith("P,control,2,")
+    assert lines[2].startswith("C,check,1,")
+    assert lines[3] == ""
+    assert lines[4].startswith("group,n_points,")
+    assert lines[5].startswith("control,1,") and lines[6].startswith("check,1,")

@@ -7,32 +7,52 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <aside id="sidebar">
-    <section>
-      <h2>Project</h2>
+  <aside id="sidebar" data-block="side-panel" aria-label="Side panel">
+    <section data-block="project" aria-labelledby="h-project">
+      <h2 id="h-project">Project</h2>
       <div class="buttons">
-        <button id="btn-open" type="button" title="Open a collimation project (.json): restores images, reconstruction and markers">Open project…</button>
+        <button id="btn-open" type="button" title="Open a collimation project (.json) and restore images, reconstruction, and markers">Open project…</button>
       </div>
-      <p id="project-name" class="muted small"></p>
+      <details class="advanced" data-block="project-advanced">
+      <summary>Advanced settings</summary>
+      <div class="project-settings">
+        <label class="project-setting small" title="series project: shows the Series panel (folders of one camera at several epochs). Auto: decided from the folders.">
+          <span>Project mode</span>
+          <select id="project-type">
+            <option value="auto">auto (from the folders)</option>
+            <option value="series">series project</option>
+            <option value="block">block project (no series)</option>
+          </select>
+        </label>
+        <label id="project-crs-row" class="project-setting small" hidden>
+          <span>Project CRS</span>
+          <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
+            title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
+        </label>
+      </div>
+      <p class="muted small">Project CRS is optional: use it only for georeferenced projects, mostly when exporting to other software.</p>
+      </details>
+      <p class="muted small">Autosaved to <span id="project-path"></span></p>
     </section>
-    <section>
-      <h2>Import</h2>
+    <section data-block="import" aria-labelledby="h-import">
+      <h2 id="h-import">Import</h2>
       <div class="buttons">
-        <button id="btn-images" type="button">Images…</button>
-        <button id="btn-reconstruction" type="button">Reconstruction…</button>
-        <button id="btn-markers" type="button">Markers…</button>
+        <button id="btn-images" type="button" title="Import the image folder">Images…</button>
+        <button id="btn-reconstruction" type="button" title="Import a COLMAP sparse model folder">Reconstruction…</button>
+        <button id="btn-markers" type="button" title="Import marker coordinates from CSV, project JSON, or another software format">Markers…</button>
       </div>
       <p id="sources" class="muted small"></p>
+      <p id="import-hint" class="muted small hint"></p>
     </section>
-    <section>
-      <h2>Points <span id="point-counts" class="muted small"></span></h2>
+    <section data-block="points" aria-labelledby="h-points">
+      <h2 id="h-points">Points <span id="point-counts" class="muted small"></span></h2>
       <form id="add-point">
-        <input id="new-label" placeholder="new point label" autocomplete="off">
+        <input id="new-label" placeholder="new point label" autocomplete="off" aria-label="New point label">
         <button type="submit">Add</button>
       </form>
       <div id="points-bar">
         <label class="option small">show
-          <select id="point-filter">
+          <select id="point-filter" aria-label="Show points">
             <option value="all">all points</option>
             <option value="control">control points only</option>
             <option value="check">check points only</option>
@@ -41,18 +61,21 @@
         <button type="button" id="btn-delete-sel" class="danger" hidden></button>
       </div>
       <div class="tablebox">
-        <table id="points" class="grid">
+        <table id="points" class="grid cols" aria-label="Points">
           <thead><tr>
             <th data-key="label" title="point label">Point</th>
             <th data-key="check" title="check point: held out of any adjustment and only used to measure accuracy (unchecked: control point)">Chk</th>
             <th data-key="n" class="num" title="number of images with a measurement">Img</th>
+            <th data-key="pending" class="num" title="matches found by template matching, waiting for review (Y accepts, X rejects)">Pend.</th>
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
+            <th data-key="max" class="num" title="largest reprojection error of the measurements [px]; red above 3 px">Max px</th>
+            <th data-key="angle" class="num" title="largest intersection angle between two of the rays [degrees]; amber below 10°: the depth is poorly constrained">Angle°</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
-      <table id="summary" class="grid summary" hidden>
+      <table id="summary" class="grid summary" aria-label="Control and check point summary" hidden>
         <thead><tr>
           <th title="control points constrain an adjustment; check points are held out">Set</th>
           <th class="num" title="number of points">Pts</th>
@@ -62,130 +85,221 @@
         </tr></thead>
         <tbody></tbody>
       </table>
+      <p id="points-hint" class="muted small hint"></p>
     </section>
-    <section id="images-section">
-      <h2>Images <span id="active-label" class="muted"></span></h2>
-      <label id="filter-row" class="option" hidden>
-        <input type="checkbox" id="only-visible" checked> only images that may see the point
-      </label>
-      <label id="scale-row" class="option" hidden>
-        <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
-      </label>
+    <section id="images-section" data-block="images" aria-labelledby="h-images">
+      <h2 id="h-images">Images <span id="active-label" class="muted"></span></h2>
       <div class="tablebox">
-        <table id="images" class="grid">
+        <table id="images" class="grid cols" aria-label="Images">
           <thead><tr>
-            <th>Image</th>
-            <th title="measured / predicted position / epipolar line">State</th>
-            <th class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
+            <th data-key="name" title="image name (click a heading to sort; again to reverse)">Image</th>
+            <th data-key="state" title="measured / pending match / predicted position / epipolar line">State</th>
+            <th data-key="markers" class="num" title="number of points measured in this image (control and check)">Markers</th>
+            <th data-key="resid" class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
-    </section>
-    <section>
-      <h2>Export</h2>
       <div class="buttons">
-        <select id="export-format" title="file format of the software that will read the points"></select>
-        <button type="button" id="btn-export">Export…</button>
+        <button id="btn-remove-images" type="button" class="danger" hidden></button>
       </div>
-      <p id="export-note" class="muted small"></p>
-      <label class="field small">CRS of the world coordinates (optional)
-        <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false"
-          title="written by formats that carry it; Metashape XML takes WKT only. Without it, importing in Metashape resets the chunk CRS to Local">
-      </label>
-      <p class="muted small">Autosaved to <span id="project-path"></span></p>
+      <p id="images-hint" class="muted small hint"></p>
     </section>
-    <details>
-      <summary>Guide and keys</summary>
-      <div class="guide small">
-        <p><b>Workflow.</b> 1) <i>Images…</i> (and <i>Reconstruction…</i> for predictions).
-          2) <i>Markers…</i> to load world coordinates or earlier measurements, or add points by hand.
-          3) Select a point, click it in each image. With a reconstruction, the
-          orange circle is the predicted position (Space accepts it) and cyan
-          curves are epipolar lines. 4) <i>Export</i>. Everything is autosaved.</p>
-        <p><b>Placing and moving.</b> A point is placed with one click. Once it is
-          measured in an image, clicking elsewhere does nothing (the marker flashes),
-          so a stray click cannot move it: click <i>on its marker</i> (or press M) to
-          pick it (dashed ring), then <b>drag</b> the marker to move it. It stays picked,
-          so you can drag it again to fine-tune; click anywhere else (or press Esc,
-          or right-click) to release it. Clicking another point's marker makes that
-          point the active one. Arrow keys nudge a
-          measured marker directly.</p>
-        <p><b>Several images at once.</b> In the <i>Images</i> table a plain click opens
-          the image in the active window. <i>Ctrl+click</i> adds or removes an image
-          and <i>Shift+click</i> selects a range (the image of the active window counts as
-          selected when you start); the selected images then fill the windows
-          <b>in table order</b>: the first selected image in window 1, the second in
-          window 2, and so on. The number of windows grows to fit (up to 4, so with
-          more images selected only the first four are shown). N / P, the
-          <i>‹ ›</i> buttons or a plain click end the selection.</p>
-        <p><b>Windows.</b> The buttons above the image show 1 to 4 images at once,
-          each with its own zoom and position. The active window (blue frame) gets
-          the clicks and N / P; <i>‹ ›</i> in a window header change only that
-          window's image. Choosing a point centres every window on it, so with two
-          fixed cameras you can measure the point in both, then press J for the next
-          one. <i>link zoom</i> (on by default) zooms the windows together:
-          <i>around selected point</i> centres the others on the selected point
-          in their image (its measurement, else the prediction);
-          <i>around the mouse</i> is <b>experimental</b>: it follows your mouse as
-          the same offset from the selected point, so it is only right close to
-          the point; <i>off</i> links nothing.</p>
-        <p><b>Colours.</b> green: measured; red: measurement more than 3 px from
-          the other images; orange: prediction; purple: check point.</p>
-        <p><b>Control and check points.</b> Control points constrain an adjustment.
-          Check points are held out and only measure its accuracy: tick
-          <i>Chk</i> (or press T). The table under the list gives the reprojection and
-          world errors of each group; the <i>check</i> row is the independent
-          accuracy. World errors need a georeferenced reconstruction
-          (<code>--georeferenced</code>).</p>
-        <p><b>Note.</b> The statistics only compare the points with the current
-          reconstruction; the app does not re-run the adjustment. The <i>check</i>
-          row is independent only if the reconstruction was adjusted without
-          those points.</p>
+    <section id="series-section" hidden data-block="series" aria-labelledby="h-series">
+      <h2 id="h-series">Series <span id="series-note" class="muted small"></span></h2>
+      <p class="muted small">Folders of the images are series of one camera at
+        different times (<code>p2/…</code>). The <b>master</b> is the epoch where the
+        points are measured: templates are cut there and searched in the other
+        images of the series.</p>
+      <div class="series-controls">
+        <div class="series-action">
+          <span class="series-action-title small">Master image</span>
+          <button id="btn-master" type="button" title="Set the active image as the series master (press again to clear)">Master = this image</button>
+        </div>
+        <div class="series-action">
+          <span class="series-action-title small">Run matching</span>
+          <button id="btn-match-series" type="button" title="Run series matching for selected points (or the active point)">Match series…</button>
+        </div>
       </div>
-      <table class="keys small">
-        <tr><td>click</td><td>place the active point (when not yet measured in this image); on a measured point's marker: pick it. When picked, click elsewhere to release it</td></tr>
-        <tr><td>drag</td><td>pan; with a picked marker, drag the marker to move it (drop to save)</td></tr>
-        <tr><td>M, Esc, right-click</td><td>pick the active point's marker in this window (M again: release it) / release it, or cancel a drag in progress</td></tr>
-        <tr><td>drag, wheel</td><td>pan, zoom</td></tr>
-        <tr><td>PgDn / PgUp, N / P</td><td>next / previous image in the active window (same zoom, centred on the point)</td></tr>
-        <tr><td>Tab / Shift+Tab</td><td>next / previous window (the active one has the blue frame)</td></tr>
-        <tr><td>L</td><td>cycle the number of windows (1 to 4)</td></tr>
-        <tr><td>J / K</td><td>next / previous point (follows the filter)</td></tr>
-        <tr><td>T</td><td>toggle the active point between control and check point</td></tr>
-        <tr><td>Space</td><td>accept the prediction as measurement</td></tr>
-        <tr><td>Del</td><td>delete the measurement in this image; with 2 or more points selected, delete those points (asks first)</td></tr>
-        <tr><td>Ctrl+click, Shift+click</td><td>select several points in the Points table (toggle one / a range); in the Images table, open the selected images in the windows, in table order</td></tr>
-        <tr><td>Ctrl+A, Esc</td><td>select all the points shown / clear the selection</td></tr>
-        <tr><td>Shift+Del</td><td>delete the selected points, or the active point if only one (asks first); same as the <i>Delete N selected…</i> button</td></tr>
-        <tr><td>arrows</td><td>nudge the measurement 0.1 px (Shift: 1 px)</td></tr>
-        <tr><td>F / 1</td><td>fit image / zoom 1:1</td></tr>
-        <tr><td>C</td><td>centre on the active point</td></tr>
-      </table>
-    </details>
+      <div class="tablebox">
+        <table id="series-table" class="grid" aria-label="Series">
+          <thead><tr>
+            <th>Series</th>
+            <th class="num">Images</th>
+            <th>Master</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="series-hint" class="muted small hint"></p>
+    </section>
+    <section id="match-section" data-block="match-options" aria-labelledby="h-match">
+      <h2 id="h-match">Template matching</h2>
+      <p class="muted small">Options for <b>R</b> and <i>Match series…</i>. Hover a field for its meaning.</p>
+      <details class="advanced" data-block="match-advanced">
+      <summary>Matching options</summary>
+      <div class="series-controls">
+        <label class="series-setting small">Method
+          <select id="match-preset" title="robust: best of two similarity measures, refined on locally normalised intensities; zncc: plain correlation; oc: orientation correlation (lighting changes)">
+            <option value="robust">robust (default)</option>
+            <option value="zncc">zncc: plain correlation</option>
+            <option value="oc">oc: orientation correlation</option>
+          </select>
+        </label>
+        <label class="series-setting small">Match policy
+          <select id="match-policy" title="manual: every match waits for review; auto: the matches passing the criteria are accepted (R is always manual)">
+            <option value="manual">manual: review all</option>
+            <option value="auto">auto: accept passing</option>
+          </select>
+        </label>
+        <label class="series-setting small">Rejected before
+          <select id="match-rejected" title="what to do in the images where you rejected a match of the point in a previous run (R always proposes them again)">
+            <option value="skip">skip those images</option>
+            <option value="again">match again</option>
+          </select>
+        </label>
+        <label class="series-setting small">Template warp (oriented images)
+          <select id="match-warp" title="Resample the template with the homography of a local plane, for oblique or wide-baseline views. The plane must be a good assumption: a wrong one fails like no warp. vertical: the ground of a georeferenced block">
+            <option value="none">none</option>
+            <option value="facing">facing the reference camera</option>
+            <option value="bisector">halfway between the cameras</option>
+            <option value="vertical">vertical (georeferenced)</option>
+          </select>
+        </label>
+        <label class="series-setting small">Search band [px]
+          <input type="number" id="match-band" min="0.5" step="0.5" value="4" title="Point measured in one image only: search within this distance of its epipolar curve. Raise it to 15-40 px if the orientation is rough">
+        </label>
+        <label class="series-setting small">Template bank (series)
+          <input type="number" id="match-bank" min="0" step="1" value="0" title="Also try the templates of this many nearest epochs and keep the best score (0: the reference only)">
+        </label>
+        <label class="series-setting small">Back-check limit [px]
+          <input type="number" id="match-back" min="0" step="0.5" value="0" title="Oriented images: the match is searched back in the reference image and must land within this distance of the original point. 0: do not check">
+        </label>
+        <label class="series-setting small">Masks folder
+          <input type="text" id="match-masks" placeholder="(none)" title="Folder on the server with one .png mask per image, same relative path (a/b.jpg -> a/b.png). Black pixels of the reference are not used">
+        </label>
+      </div>
+      </details>
+      <div id="match-run" class="buttons" hidden>
+        <span id="match-progress" class="small" aria-live="polite"></span>
+        <button id="btn-match-cancel" type="button" class="danger" title="Stop after the current point; what was matched is kept">Cancel</button>
+      </div>
+    </section>
+    <section id="review-section" data-block="review" aria-labelledby="h-review">
+      <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>
+      <p class="muted small">Matches wait here until accepted (<b>Y</b>, or the ✓ button)
+        or rejected (<b>X</b>, or ✗). Accepted ones become measurements; <b>R</b> finds
+        the active point in the current image. <b>]</b> / <b>[</b> go to the next /
+        previous image waiting for review.</p>
+      <label class="small"><input type="checkbox" id="review-advance" checked>
+        after Y / X show the next image to review</label>
+      <div class="buttons">
+        <button id="btn-accept-all" type="button" class="secondary">Accept all of this point</button>
+        <button id="btn-reject-all" type="button" class="secondary">Reject all of this point</button>
+      </div>
+      <div class="buttons">
+        <button id="btn-accept-sel" type="button" title="Accept the selected matches (Y)" disabled>Accept selected</button>
+        <button id="btn-reject-sel" type="button" class="danger" title="Reject the selected matches (X)" disabled>Reject selected</button>
+      </div>
+      <p class="muted small">Click an entry; Ctrl+click or Shift+click to select several. With
+        several selected, <b>Y</b> / <b>X</b> decide all of them.</p>
+      <ul id="review-list" class="list" aria-label="Matches waiting for review"></ul>
+      <p id="review-hint" class="muted small hint"></p>
+    </section>
+    <section data-block="export" aria-labelledby="h-export">
+      <h2 id="h-export">Export</h2>
+      <div class="export-card">
+        <p class="export-title">Points and measurements</p>
+        <p class="muted small">Write the markers in the format of the software that will use them.</p>
+        <label class="export-field small">Format
+          <select id="export-format" title="file format of the software that will read the points"></select>
+        </label>
+        <p id="export-note" class="muted small"></p>
+        <div class="buttons">
+          <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
+        </div>
+      </div>
+      <div class="export-card">
+        <p class="export-title">Quality report</p>
+        <p class="muted small">Per point: images, residuals (mean, RMS, largest), intersection angle
+          and world error, with the flags; then the control / check summary. CSV; useful with a reconstruction.</p>
+        <div class="buttons">
+          <button type="button" id="btn-report" class="secondary" title="Download the quality report as a CSV file">Download report (CSV)</button>
+        </div>
+      </div>
+      <div class="export-card">
+        <p class="export-title">Images</p>
+        <p class="muted small">Copy the images that are still in the project to another folder,
+          e.g. to start a new project without the removed ones. The originals are not changed.</p>
+        <div class="buttons">
+          <button type="button" id="btn-copy-images" class="secondary" title="Copy the images of the project to another folder, e.g. to make a new project without the removed images">Copy images…</button>
+        </div>
+      </div>
+      <p id="export-hint" class="muted small hint"></p>
+    </section>
   </aside>
-  <main>
-    <div id="toolbar">
-      <span class="muted small">Windows</span>
-      <button type="button" class="layout" data-n="1" title="one window">1</button>
-      <button type="button" class="layout" data-n="2" title="two windows side by side">2</button>
-      <button type="button" class="layout" data-n="3" title="three windows side by side">3</button>
-      <button type="button" class="layout" data-n="4" title="four windows (2 x 2)">4</button>
-      <label class="option small" title="zoom all windows together">link zoom
-        <select id="link-mode">
-          <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">around selected point</option>
-          <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">around the mouse (experimental)</option>
-          <option value="off">off</option>
-        </select></label>
-      <span id="link-info" class="muted small"></span>
+  <div id="resizer" title="drag to resize the side panel (double-click to reset)"></div>
+  <main data-block="viewer" aria-label="Viewer">
+    <div id="toolbar" data-block="viewer-toolbar" role="toolbar" aria-label="Viewer toolbar">
+      <div class="toolbar-group" data-block="image-navigation" title="Image navigation in the active window">
+        <span class="muted small">Image</span>
+        <button id="btn-prev-image" type="button" aria-label="Previous image" class="secondary" title="Previous image in the active window (P / PgUp)">‹</button>
+        <button id="btn-next-image" type="button" aria-label="Next image" class="secondary" title="Next image in the active window (N / PgDn)">›</button>
+      </div>
+      <div class="toolbar-group" data-block="zoom-tools" title="Zoom tools for the active window">
+        <span class="muted small">Zoom</span>
+        <button id="btn-zoom-in" type="button" aria-label="Zoom in" class="secondary" title="Zoom in the active image window">+</button>
+        <button id="btn-zoom-out" type="button" aria-label="Zoom out" class="secondary" title="Zoom out the active image window">−</button>
+        <button id="btn-zoom-100" type="button" class="secondary" title="Set the active image window to 100% (1:1 pixels)">100%</button>
+        <button id="btn-zoom-fit" type="button" class="secondary" title="Fit the active image in the window (same as F)">Fit</button>
+      </div>
+      <div class="toolbar-group" data-block="rotate-tools" title="Turn the active window (display only: the images and the measurements are not changed)">
+        <span class="muted small">Rotate</span>
+        <button id="btn-rot-ccw" type="button" aria-label="Rotate counterclockwise" class="secondary" title="Turn the active image 90° counterclockwise (display only; ,)">⟲</button>
+        <button id="btn-rot-cw" type="button" aria-label="Rotate clockwise" class="secondary" title="Turn the active image 90° clockwise (display only; .)">⟳</button>
+      </div>
+      <div class="toolbar-group" data-block="enhance-tools" title="Tone of the windows (display only: the images are not changed)">
+        <span class="muted small">Enhance</span>
+        <button id="btn-auto-tone" type="button" class="secondary" aria-pressed="false" title="Stretch each image to its histogram (display only; A)">Auto</button>
+        <button id="btn-tone" type="button" class="secondary" title="Brightness, contrast and gamma of the windows (display only)">Tone…</button>
+      </div>
+      <div class="toolbar-group" data-block="viewer-settings" title="Global viewer and layout settings">
+        <button id="btn-viewer-settings" type="button" class="secondary" title="Open shared viewer settings (link zoom, image filtering, scale matching, layout)">Viewer settings…</button>
+        <button id="btn-help" type="button" class="secondary" aria-label="Help" title="Open the help: quick start, colours and keyboard shortcuts (?)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg> Help <kbd>?</kbd></button>
+      </div>
+      <div class="toolbar-spacer" aria-hidden="true"></div>
+      <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows to display">
+        <span class="muted small">Windows</span>
+        <button type="button" class="layout" data-n="1" aria-pressed="false" title="Show one image window">1</button>
+        <button type="button" class="layout" data-n="2" aria-pressed="false" title="Show two windows side by side">2</button>
+        <button type="button" class="layout" data-n="3" aria-pressed="false" title="Show three windows side by side">3</button>
+        <button type="button" class="layout" data-n="4" aria-pressed="false" title="Show four windows (2 × 2)">4</button>
+      </div>
     </div>
-    <div id="panes" data-layout="1"></div>
-    <footer id="status">
-      <span id="st-image">no image</span>
+    <div id="panes" data-block="image-windows" aria-label="Image windows" data-layout="1"></div>
+    <footer id="status" data-block="status-bar" aria-label="Status bar">
       <span id="st-cursor"></span>
       <span id="st-zoom"></span>
-      <span id="st-msg"></span>
+      <span id="st-msg" aria-live="polite"></span>
     </footer>
+    <div id="log-resizer" data-block="log-resizer" title="drag to resize the log panel (double-click to reset)" hidden></div>
+    <details id="log-panel" class="log-panel" data-block="log-panel" aria-label="Log panel">
+      <summary>Log <span id="log-badge" class="muted small"></span></summary>
+      <div class="log-tools">
+        <label class="small">show
+          <select id="log-level" title="lowest level shown here; the terminal shows the level set when the program starts">
+            <option value="DEBUG">DEBUG</option>
+            <option value="INFO" selected>INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+        </label>
+        <label class="small"><input type="checkbox" id="log-follow" checked> follow</label>
+        <span id="log-terminal" class="muted small"></span>
+        <button type="button" id="log-clear" class="secondary" title="empty this panel (the terminal keeps its output)">Clear</button>
+      </div>
+      <div id="log-lines" class="log-lines" role="log" aria-live="polite"></div>
+    </details>
   </main>
   <!-- Folder picker on the machine running the server (images, reconstruction) -->
   <dialog id="dlg-folder">
@@ -197,7 +311,7 @@
     <div id="fd-places" class="places"></div>
     <div id="fd-crumbs" class="crumbs"></div>
     <form id="fd-go" class="row">
-      <input id="fd-path" spellcheck="false" autocomplete="off" title="type or paste a path, then Enter">
+      <input id="fd-path" aria-label="Folder path" spellcheck="false" autocomplete="off" title="type or paste a path, then Enter">
       <button type="submit">Go</button>
     </form>
     <ul id="fd-dirs" class="list folder-list"></ul>
@@ -261,6 +375,150 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         <button type="submit">Import</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-help" aria-labelledby="help-title">
+    <div class="help-shell">
+      <nav class="help-nav" role="tablist" aria-label="Help topics">
+        <h3 id="help-title">Help</h3>
+        <button type="button" role="tab" data-tab="start" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9z"/></svg>Quick start</button>
+        <button type="button" role="tab" data-tab="collimate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></svg>Collimating</button>
+        <button type="button" role="tab" data-tab="windows"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7"/><rect x="13" y="4" width="8" height="7"/><rect x="3" y="13" width="8" height="7"/><rect x="13" y="13" width="8" height="7"/></svg>Windows &amp; images</button>
+        <button type="button" role="tab" data-tab="predict"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="2"/></svg>Predictions &amp; colours</button>
+        <button type="button" role="tab" data-tab="match"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="10" height="10"/><rect x="10" y="10" width="10" height="10"/></svg>Series &amp; matching</button>
+        <button type="button" role="tab" data-tab="accuracy"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Accuracy &amp; export</button>
+        <button type="button" role="tab" data-tab="keys"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h1M7 14h10"/></svg>Shortcuts</button>
+        <button type="button" id="help-close" class="secondary">Close</button>
+      </nav>
+      <div class="help-body">
+        <section data-panel="start">
+          <h4>Quick start</h4>
+          <ol class="steps">
+            <li><span class="n">1</span><div><b>Load your data.</b> <i>Images…</i> opens the image folder; add <i>Reconstruction…</i> (a COLMAP sparse model) to get predictions. <i>Open project…</i> restores everything from a saved project.</div></li>
+            <li><span class="n">2</span><div><b>Add points.</b> <i>Markers…</i> loads world coordinates or earlier measurements from a CSV; or type a label and add a point by hand.</div></li>
+            <li><span class="n">3</span><div><b>Collimate.</b> Select a point in the list and click it in each image. With a reconstruction, an <span class="c-pred">orange circle</span> shows where it should be (<kbd>Space</kbd> accepts it) and <span class="c-epi">cyan curves</span> show where it can lie.</div></li>
+            <li><span class="n">4</span><div><b>Export.</b> Pick a format in the Export card. Your work is autosaved in the project file.</div></li>
+          </ol>
+          <p class="tip"><b>Tip:</b> press <kbd>?</kbd> at any time to open this help, and hover a button to see what it does.</p>
+        </section>
+        <section data-panel="collimate" hidden>
+          <h4>Placing and moving a point</h4>
+          <div class="cards">
+            <div class="card"><svg viewBox="0 0 24 24"><path d="M5 3l5 17 3-7 7-3z"/></svg><b>Place</b><p>One click puts the active point where you click, if it is not yet measured in this image.</p></div>
+            <div class="card"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="1.5"/></svg><b>Pick</b><p>Once measured, a stray click does nothing (the marker flashes). Click <i>on the marker</i> (or press <kbd>M</kbd>) to pick it: a dashed ring appears.</p></div>
+            <div class="card"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></svg><b>Move</b><p><b>Drag</b> a picked marker to move it; drag again to fine-tune. Arrow keys nudge a measured marker by 0.1&nbsp;px (<kbd>Shift</kbd>: 1&nbsp;px).</p></div>
+            <div class="card"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><b>Release / delete</b><p>Click elsewhere, <kbd>Esc</kbd> or right-click to release. <kbd>Del</kbd> deletes the measurement in this image.</p></div>
+          </div>
+          <p>Choosing another point's marker makes that point the active one. Pan with the mouse drag, zoom with the wheel; <kbd>F</kbd> fits the image and <kbd>1</kbd> shows it 1:1.</p>
+        </section>
+        <section data-panel="windows" hidden>
+          <h4>Several windows and images</h4>
+          <p>The <b>Windows</b> buttons (1 to 4) show several images at once, each with its own zoom and position. The active window has the blue frame; it gets the clicks and <kbd>N</kbd> / <kbd>P</kbd>.</p>
+          <ul class="bullets">
+            <li><b>Linked zoom</b> (Viewer settings): <i>around selected point</i> centres the other windows on the point in their image; <i>around the mouse</i> is experimental; <i>off</i> links nothing.</li>
+            <li>Choosing a point <b>centres every window</b> on it: measure it in all, then press <kbd>J</kbd> for the next point.</li>
+            <li>In the <b>Images</b> table, click opens an image in the active window. <kbd>Ctrl</kbd>+click adds or removes one, <kbd>Shift</kbd>+click selects a range; the selected images fill the windows in table order (up to 4).</li>
+            <li><b>Rotate</b> and <b>Enhance</b> (Auto / Tone…) change only how an image is displayed, never the measurements.</li>
+          </ul>
+        </section>
+        <section data-panel="predict" hidden>
+          <h4>Predictions and colours</h4>
+          <p>With a reconstruction, a point measured in two images is triangulated and predicted in the others. With a single measurement you see its <b>epipolar line</b> instead (where it can lie) and a depth-based guess.</p>
+          <table class="legend">
+            <tr><td><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9" stroke="#4ec94e"/><path d="M20 8v24M8 20h24" stroke="#4ec94e"/></svg></td><td><b>Green</b>: measured.</td></tr>
+            <tr><td><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9" stroke="#ff5a5a"/><path d="M20 8v24M8 20h24" stroke="#ff5a5a"/></svg></td><td><b>Red</b>: the measurement is more than 3&nbsp;px from where the other images put it. Check it.</td></tr>
+            <tr><td><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="11" stroke="#f0a030"/></svg></td><td><b>Orange circle</b>: predicted position. <kbd>Space</kbd> accepts it as the measurement.</td></tr>
+            <tr><td><svg viewBox="0 0 40 40"><path d="M3 32C14 30 26 20 37 6" stroke="#3cc8e6" stroke-dasharray="6 4"/></svg></td><td><b>Cyan curve</b>: epipolar line of a point measured in one image only.</td></tr>
+            <tr><td><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9" stroke="#b07cff"/><path d="M20 8v24M8 20h24" stroke="#b07cff"/></svg></td><td><b>Purple</b>: check point (held out of the adjustment).</td></tr>
+            <tr><td><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9" stroke="#ffd84d" stroke-dasharray="3 3"/></svg></td><td><b>Yellow dashed</b>: a match waiting for review.</td></tr>
+          </table>
+        </section>
+        <section data-panel="match" hidden>
+          <h4>Series and template matching</h4>
+          <p>Images in folders (<code>p2/…</code>) form a <b>series</b> of one camera. Set the <i>master</i> (the epoch where the points are measured) with <i>Master = this image</i>.</p>
+          <ul class="bullets">
+            <li><kbd>R</kbd> finds the active point in the current image; <i>Match series…</i> finds the selected points in every image of the series.</li>
+            <li>Matches go to the <b>Review</b> list: <kbd>Y</kbd> accepts, <kbd>X</kbd> rejects; <kbd>]</kbd> / <kbd>[</kbd> jump to the next / previous image with a pending match.</li>
+            <li>With the policy <i>auto</i>, matches that pass the criteria are accepted directly.</li>
+          </ul>
+          <p class="muted">Matching needs the <code>match</code> extra (OpenCV) and is not part of the online demo.</p>
+        </section>
+        <section data-panel="accuracy" hidden>
+          <h4>Accuracy and export</h4>
+          <ul class="bullets">
+            <li><b>Control</b> points constrain an adjustment. <b>Check</b> points are held out and only measure its accuracy: tick <i>Chk</i> or press <kbd>T</kbd>.</li>
+            <li>The table under the list gives the reprojection and world errors per group; the <i>check</i> row is the independent accuracy. World errors need a georeferenced reconstruction.</li>
+            <li>The statistics only compare the points with the current reconstruction; the app does not re-run the adjustment. The check row is independent only if the adjustment was done without those points.</li>
+            <li><b>Export</b> writes the project, CSV files or Metashape files. In the online demo exports are built in your browser and downloaded.</li>
+          </ul>
+        </section>
+        <section data-panel="keys" hidden>
+          <h4>Keyboard and mouse shortcuts</h4>
+          <input type="search" id="help-search" placeholder="Search shortcuts… (e.g. delete, zoom, match)" aria-label="Search shortcuts">
+          <div id="help-keys"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="dlg-tone">
+    <h3>Tone (display only)</h3>
+    <p class="help">Changes how the image windows look. The images, the measurements and the exports are not changed.</p>
+    <div class="viewer-settings-form">
+      <label class="field small">Brightness <span id="tone-brightness-v" class="muted"></span>
+        <input type="range" id="tone-brightness" min="-100" max="100" step="1" value="0">
+      </label>
+      <label class="field small">Contrast <span id="tone-contrast-v" class="muted"></span>
+        <input type="range" id="tone-contrast" min="-100" max="100" step="1" value="0">
+      </label>
+      <label class="field small">Gamma <span id="tone-gamma-v" class="muted"></span>
+        <input type="range" id="tone-gamma" min="50" max="250" step="1" value="100">
+      </label>
+      <label class="option small">
+        <input type="checkbox" id="tone-stretch"> stretch each image to its histogram (its darkest and brightest 0.5 % become black and white)
+      </label>
+    </div>
+    <div class="buttons right">
+      <button id="tone-reset" type="button" class="secondary">Reset</button>
+      <button id="tone-close" type="button">Close</button>
+    </div>
+  </dialog>
+  <dialog id="dlg-viewer-settings">
+    <h3>Viewer settings</h3>
+    <p class="help">Global options for how all image windows behave and what images are shown in the list.</p>
+    <div class="viewer-settings-form">
+      <div class="viewer-settings-block">
+        <p class="viewer-settings-title" title="Control if zoom/pan updates are mirrored to the other windows">Linked zoom</p>
+        <label class="field small" for="link-mode" title="Choose where linked zoom is centred in the other windows">Center linked zoom around
+          <select id="link-mode">
+            <option value="point" title="the other windows are centred on the selected point in their image: its measurement, else its prediction">selected point</option>
+            <option value="mouse" title="EXPERIMENTAL: the other windows zoom around the same offset from the selected point as your mouse has in the zoomed window; it does not find the true position of the mouse in the other images, so it is only right near the selected point">mouse offset (experimental)</option>
+            <option value="off">off</option>
+          </select>
+        </label>
+        <p class="muted small">Tip: use <code>off</code> for fully independent per-window zoom.</p>
+        <p id="link-info" class="muted small" aria-live="polite"></p>
+      </div>
+
+      <div class="viewer-settings-block">
+        <p class="viewer-settings-title" title="These options depend on having oriented/georeferenced camera poses">Visibility and scale (orientation only)</p>
+        <div id="filter-row" class="viewer-setting-toggle" hidden>
+          <label class="option small" title="Limit the image list to cameras that can plausibly see the active point">
+            <input type="checkbox" id="only-visible" checked> show only images that may see the point
+          </label>
+          <p class="muted small">Keeps the Images table and keyboard navigation focused on relevant views.</p>
+        </div>
+        <div id="scale-row" class="viewer-setting-toggle" hidden>
+          <label class="option small" title="Adjust zoom so different focal lengths show similar ground footprint">
+            <input type="checkbox" id="match-scale"> keep ground scale across focal lengths
+          </label>
+          <p class="muted small">Useful when comparing the same point across cameras with different focal lengths.</p>
+        </div>
+        <p class="muted small">These options become available after loading orientation data.</p>
+      </div>
+    </div>
+    <div class="buttons right">
+      <button id="vs-close" type="button" class="secondary" title="Close viewer settings">Close</button>
+    </div>
   </dialog>
 
   <script src="/static/app.js"></script>

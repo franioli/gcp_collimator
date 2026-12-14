@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from dataclasses import asdict
@@ -17,6 +18,7 @@ from . import native_dialog
 from .api import (
     IMAGE_SUFFIXES,
     ImportReport,
+    copy_images,
     describe_names,
     export_text,
     formats,
@@ -26,19 +28,29 @@ from .api import (
     scan_images,
 )
 from .interop import Imported, import_text
+from .log import MEMORY, current_level, ensure_buffer
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
+    Match,
     Project,
     backup_project,
+    exclude_images,
     load_project,
     merge_observations,
     merge_world,
     parse_observation_rows,
     parse_world_csv,
     project_from_dict,
+    project_subset,
     save_project,
+    set_match_status,
 )
+from .refine import AcceptPolicy, match_points, params_from_preset
+from .report import report_csv
+from .series import group_series, series_key
+
+logger = logging.getLogger(__name__)
 
 
 class Session:
@@ -56,6 +68,9 @@ class Session:
     ) -> None:
         """Load the images and orientation the project points to."""
         self.lock = threading.RLock()
+        self.match_cancel = threading.Event()  # set by /api/match/cancel
+        # (done, total) while a matching runs
+        self.match_progress: tuple[int, int] | None = None
         self.native_dialog = native_dialog.available()
         self.images: list[dict[str, Any]] = []
         self.names: list[str] = []
@@ -82,6 +97,13 @@ class Session:
         self.project_path = Path(project_path).resolve()
         self.orientation = orientation
         self._index_images()
+        logger.info(
+            "project %s: %d images (%d oriented), %d points",
+            self.project_path, len(self.images),
+            sum(im["oriented"] for im in self.images), len(project.points),
+        )  # fmt: skip
+        for warning in warnings:
+            logger.warning("%s", warning)
         return warnings
 
     def open_project(self, path: Path | str) -> list[str]:
@@ -111,10 +133,25 @@ class Session:
         """Whether any image is oriented."""
         return any(im["oriented"] for im in self.images)
 
+    def series_mode(self) -> bool:
+        """Whether this is a series project: set explicitly, else a series exists."""
+        if self.project.series_mode is not None:
+            return self.project.series_mode
+        return bool(self.state_series())
+
+    def state_series(self) -> dict[str, dict[str, Any]]:
+        """Series of the image folder: number of images and master image."""
+        return {
+            key: {"n": len(members), "master": self.project.series_masters.get(key)}
+            for key, members in group_series(im["name"] for im in self.images).items()
+        }
+
     def _index_images(self) -> None:
         self.images = []
         if self.image_dir is not None and self.image_dir.is_dir():
             for name in scan_images(self.image_dir):
+                if name in self.project.excluded_images:
+                    continue
                 with Image.open(self.image_dir / name) as im:
                     width, height = im.size
                 self.images.append(
@@ -124,6 +161,7 @@ class Session:
                         "height": height,
                         "oriented": self.orientation.has_image(name),
                         "focal": self.orientation.focal(name),
+                        "series": series_key(name),
                     }
                 )
         self.names = [im["name"] for im in self.images]
@@ -138,6 +176,7 @@ class Session:
         self.project.sources.image_dir = folder
         self._index_images()
         self.save()
+        logger.info("image folder %s: %d images", folder, len(self.images))
         return len(self.images)
 
     def set_reconstruction(self, path: Path | str | None, georeferenced: bool) -> int:
@@ -161,7 +200,13 @@ class Session:
         self.project.sources.georeferenced = georeferenced
         self._index_images()
         self.save()
-        return sum(im["oriented"] for im in self.images)
+        oriented = int(sum(bool(im["oriented"]) for im in self.images))
+        logger.info(
+            "orientation %s%s: %d of %d images oriented",
+            path or "removed", " (georeferenced)" if georeferenced else "",
+            oriented, len(self.images),
+        )  # fmt: skip
+        return oriented
 
     def save(self) -> None:
         """Persist the project."""
@@ -170,13 +215,36 @@ class Session:
     def point_detail(self, label: str) -> dict[str, Any]:
         """A point with its per-image status."""
         point = self.project.points[label]
-        status = predict_point(self.orientation, point, self.names, self.use_world)
+        status = predict_point(
+            self.orientation, point, self.names, self.use_world, self.project.drift
+        )
         return {
             "label": label,
             "world": point.world,
             "check": point.check,
+            "pending": sum(m.status == "pending" for m in point.matches.values()),
             "status": {name: asdict(s) for name, s in status.items()},
+            "matches": {n: _match_json(m) for n, m in point.matches.items()},
         }
+
+
+def _match_json(m: Match) -> dict[str, Any]:
+    """A match for the UI (NaN becomes null: JSON has no NaN)."""
+
+    def num(v: float) -> float | None:
+        return v if v == v and abs(v) != float("inf") else None
+
+    return {
+        "x": m.uv[0],
+        "y": m.uv[1],
+        "status": m.status,
+        "score": num(m.score),
+        "peak_ratio": num(m.peak_ratio),
+        "reference": m.reference,
+        "method": m.method,
+        "flags": m.flags,
+        "reason": m.reason,
+    }
 
 
 def _list_folder(path: Path, with_json: bool = False) -> dict[str, Any]:
@@ -206,21 +274,37 @@ def _list_folder(path: Path, with_json: bool = False) -> dict[str, Any]:
 
 def create_app(session: Session) -> Flask:
     """Build the Flask app around a session."""
+    ensure_buffer()
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     app.config["SESSION"] = session
 
     @app.errorhandler(HTTPException)
     def http_error(err: HTTPException) -> tuple[Response, int]:
+        if (err.code or 500) >= 500 or err.code == 400:
+            logger.warning("%s %s: %s", request.method, request.path, err.description)
         return jsonify(error=err.description), err.code or 500
 
     @app.errorhandler(ValueError)
     @app.errorhandler(KeyError)
     def bad_input(err: Exception) -> tuple[Response, int]:
+        logger.warning("%s %s: %s", request.method, request.path, str(err).strip("'\""))
         return jsonify(error=str(err).strip("'\"")), 400
 
     @app.get("/")
     def index() -> Response:
         return app.send_static_file("index.html")
+
+    @app.get("/api/report.csv")
+    def report_file() -> Response:
+        """The quality report (points, then control / check summary) as CSV."""
+        with session.lock:
+            text = report_csv(session.project, session.orientation, session.use_world)
+            name = f"{session.project_path.stem}_report.csv"
+        return Response(
+            text,
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     @app.get("/api/state")
     def state() -> Response:
@@ -238,9 +322,11 @@ def create_app(session: Session) -> Flask:
                         n: {"x": x, "y": y} for n, (x, y) in p.observations.items()
                     },
                     "stats": asdict(all_stats[p.label]),
+                    "pending": sum(m.status == "pending" for m in p.matches.values()),
                 }
                 for p in session.project.points.values()
             ]
+            series = session.state_series()
             summary = {
                 role: asdict(
                     summarize(
@@ -255,6 +341,9 @@ def create_app(session: Session) -> Flask:
             return jsonify(
                 images=session.images,
                 points=points,
+                series=series,
+                series_mode=session.series_mode(),
+                series_mode_set=session.project.series_mode,
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -397,6 +486,7 @@ def create_app(session: Session) -> Flask:
                         )
                     )
             session.save()
+        logger.info("import: %s", "; ".join(report.summary()))
         return jsonify(
             asdict(report) | {"level": report.level, "summary": report.summary()}
         )
@@ -454,6 +544,61 @@ def create_app(session: Session) -> Flask:
             session.save()
         return jsonify(removed=removed)
 
+    @app.post("/api/images/remove")
+    def remove_images() -> Response:
+        """Take images out of the project, the files stay: `{"names": [...]}`."""
+        names = [str(n) for n in request.get_json(force=True)["names"]]
+        with session.lock:
+            dropped = exclude_images(session.project, names)
+            session._index_images()
+            logger.info(
+                "images removed from the project: %d (%d measurements)",
+                len(names),
+                dropped,
+            )
+            session.save()
+        return jsonify(removed=len(names), measurements=dropped)
+
+    @app.post("/api/images/export")
+    def export_images() -> Response:
+        """Copy the project's images to a folder: `{"path", "project": bool}`.
+
+        With `project`, also writes a project file there (named like this one) with
+        the markers of the copied images.
+        """
+        body = request.get_json(force=True)
+        target = Path(str(body["path"])).expanduser().resolve()
+        with session.lock:
+            source = session.image_dir
+            if source is None:
+                abort(400, "no image folder in this project")
+            if target == source.resolve():
+                abort(400, "the target is the image folder itself")
+            names = list(session.names)
+            project_file = (
+                target / session.project_path.name if body.get("project") else None
+            )
+            if project_file is not None and project_file.exists():
+                abort(400, f"{project_file.name} is already in the target folder")
+            copied, skipped = copy_images(source, names, target)
+            if project_file is not None:
+                save_project(
+                    project_subset(session.project, names, target), project_file
+                )
+        extra = f", project {project_file.name}" if project_file else ""
+        logger.info(
+            "images copied to %s: %d copied, %d already there%s",
+            target,
+            copied,
+            skipped,
+            extra,
+        )
+        return jsonify(
+            copied=copied,
+            skipped=skipped,
+            project=str(project_file) if project_file else None,
+        )
+
     @app.delete("/api/points/<label>")
     def delete_point(label: str) -> Response:
         with session.lock:
@@ -469,6 +614,7 @@ def create_app(session: Session) -> Flask:
         with session.lock:
             point = session.project.point(label)
             point.observations[name] = (float(body["x"]), float(body["y"]))
+            point.matches.pop(name, None)  # a manual measurement overrides a match
             session.save()
             return jsonify(session.point_detail(label))
 
@@ -478,6 +624,165 @@ def create_app(session: Session) -> Flask:
             if label not in session.project.points:
                 abort(404)
             session.project.points[label].observations.pop(name, None)
+            session.project.points[label].matches.pop(name, None)
+            session.save()
+            return jsonify(session.point_detail(label))
+
+    # ------------------------------------------------------------ matching
+    @app.post("/api/match")
+    def run_match() -> Response:
+        """Find points in other images by template matching (extra `match`).
+
+        Body: `labels` and `images` (default all), `mode` (`block`, default, or
+        `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
+        `series_radius`, `local_radius`, `masters` (series: images to cut the
+        templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
+        `policy` (`AcceptPolicy` fields; default manual review) and
+        `retry_rejected`. Stoppable with `/api/match/cancel`; the response then
+        has `cancelled` set and keeps what was matched.
+        """
+        body = request.get_json(force=True)
+        policy = AcceptPolicy.from_dict({"mode": "manual", **body.get("policy", {})})
+        params = params_from_preset(
+            str(body.get("preset", "robust")), body.get("search_radius")
+        )
+        logger.info(
+            "match request: %s mode, %s point(s), %s image(s), preset %s, policy %s",
+            body.get("mode", "block"),
+            len(body["labels"]) if body.get("labels") is not None else "all",
+            len(body["images"]) if body.get("images") is not None else "all",
+            body.get("preset", "robust"), policy.mode,
+        )  # fmt: skip
+        masks_dir = body.get("masks_dir") or None
+        if masks_dir is not None and not Path(masks_dir).is_dir():
+            abort(400, f"masks folder not found: {masks_dir}")
+        session.match_cancel.clear()
+        session.match_progress = (0, 0)
+        with session.lock:
+            try:
+                report = match_points(
+                    session.project,
+                    labels=body.get("labels"),
+                    images=body.get("images"),
+                    params=params,
+                    policy=policy,
+                    orientation=session.orientation,
+                    retry_rejected=bool(body.get("retry_rejected", False)),
+                    mode=str(body.get("mode", "block")),
+                    series_radius=int(body.get("series_radius", 60)),
+                    local_radius=int(body.get("local_radius", 8)),
+                    masters=body.get("masters"),
+                    warp=str(body.get("warp", "none")),
+                    band_px=float(body.get("band_px", 4.0)),
+                    bank=int(body.get("bank", 0)),
+                    masks_dir=masks_dir,
+                    progress=lambda done, total: setattr(
+                        session, "match_progress", (done, total)
+                    ),
+                    cancel=session.match_cancel.is_set,
+                )
+            except ImportError as err:
+                logger.error("%s", err)
+                abort(501, str(err))
+            except Exception:
+                logger.exception("matching failed")
+                raise
+            finally:
+                session.match_progress = None
+            session.save()
+            return jsonify(report.to_dict())
+
+    @app.get("/api/match/progress")
+    def match_progress() -> Response:
+        """Progress of the running matching (no session lock)."""
+        done, total = session.match_progress or (0, 0)
+        return jsonify(
+            running=session.match_progress is not None, done=done, total=total
+        )
+
+    @app.post("/api/match/cancel")
+    def cancel_match() -> Response:
+        """Stop the running matching after the current point (no session lock)."""
+        session.match_cancel.set()
+        logger.info("matching: cancel requested")
+        return jsonify(ok=True)
+
+    @app.post("/api/project/series")
+    def set_series_mode() -> Response:
+        """Project type: `{"enabled": true}` series, `false` block, `null` auto."""
+        body = request.get_json(force=True)
+        value = body.get("enabled")
+        if value is not None and not isinstance(value, bool):
+            abort(400, "enabled must be true, false or null")
+        with session.lock:
+            session.project.series_mode = value
+            logger.info(
+                "project type: %s",
+                "auto" if value is None else "series" if value else "block",
+            )
+            session.save()
+            return jsonify(series_mode=session.series_mode(), series_mode_set=value)
+
+    # ----------------------------------------------------------------- log
+    @app.get("/api/log")
+    def get_log() -> Response:
+        """Records of the log after id `after` (the app's log panel polls this).
+
+        No session lock: the log must stay readable during a long matching.
+        """
+        after = request.args.get("after", default=0, type=int)
+        limit = min(request.args.get("limit", default=1000, type=int), 5000)
+        records, last = MEMORY.since(after, limit)
+        return jsonify(records=records, last=last, level=current_level())
+
+    @app.post("/api/log/clear")
+    def clear_log() -> Response:
+        MEMORY.clear()
+        return jsonify(ok=True)
+
+    @app.post("/api/series/master")
+    def set_master() -> Response:
+        """Set or clear the master image of a series.
+
+        Body: `{"image": name}` makes `name` the master of its series; `{"series":
+        key, "clear": true}` removes the master of a series.
+        """
+        body = request.get_json(force=True)
+        with session.lock:
+            if body.get("image"):
+                image = str(body["image"])
+                key = series_key(image)
+                if key is None or image not in session.names:
+                    abort(400, f"{image} is not in a series folder")
+                session.project.series_masters[key] = image
+                logger.info("series %s: master is %s", key, image)
+            elif body.get("clear") and body.get("series"):
+                session.project.series_masters.pop(str(body["series"]), None)
+                logger.info("series %s: master cleared", body["series"])
+            else:
+                abort(400, "give an image, or a series with clear")
+            session.save()
+            return jsonify(series=session.state_series())
+
+    @app.post("/api/match/review")
+    def review_match() -> Response:
+        """Accept, reject or reset matches of a point.
+
+        Body: `label`, `status`, and `image` (one name) or `images` (several).
+        """
+        body = request.get_json(force=True)
+        names = [str(n) for n in body.get("images") or [body["image"]]]
+        with session.lock:
+            label = str(body["label"])
+            if label not in session.project.points:
+                abort(404)
+            point = session.project.points[label]
+            if any(n not in point.matches for n in names):
+                abort(404, "no match of this point in some of the images")
+            for name in names:
+                set_match_status(point, name, str(body["status"]))
+            what = names[0] if len(names) == 1 else f"{len(names)} images"
+            logger.info("review: %s in %s %s", label, what, body["status"])
             session.save()
             return jsonify(session.point_detail(label))
 
@@ -528,17 +833,25 @@ def create_app(session: Session) -> Flask:
         except RuntimeError as err:
             abort(400, str(err))
         if path is None:
+            logger.info("export %s cancelled", fmt)
             return jsonify(path=None)
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as err:
+            logger.error("cannot write %s: %s", path, err.strerror)
             abort(400, f"cannot write {path}: {err.strerror}")
+        logger.info("exported %s to %s", fmt, path)
+        for w in warnings:
+            logger.warning("export %s: %s", fmt, w)
         return jsonify(path=str(path), folder=str(path.parent), warnings=warnings)
 
     @app.get("/api/export")
     @app.get("/api/export.csv")  # old CSV-only route, `?style=markers|world`
     def export() -> Response:
         _fmt, name, text, warnings = export_request(request.args)
+        logger.info("export %s (%s, %d bytes)", _fmt, name, len(text))
+        for w in warnings:
+            logger.warning("export %s: %s", _fmt, w)
         return Response(
             text,
             mimetype="application/xml" if name.endswith(".xml") else "text/plain",

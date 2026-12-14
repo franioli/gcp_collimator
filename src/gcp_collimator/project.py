@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,61 @@ PIXEL_CONVENTION = (
 
 _LABEL_KEYS = ("label", "marker_label", "marker_name", "marker", "name", "id")
 _IMAGE_KEYS = ("image_name", "image_label", "image", "photo", "camera")
+
+
+MATCH_STATUSES = ("pending", "accepted", "rejected")
+
+
+@dataclass
+class Match:
+    """A point found in an image by template matching, with its provenance.
+
+    `observations` holds the manual and the *accepted* measurements only, so
+    triangulation, statistics and exports never see a pending or rejected match.
+    An accepted match is in both places; a pending one only here, awaiting review.
+    """
+
+    uv: tuple[float, float]
+    status: str = "pending"
+    score: float = float("nan")
+    peak_ratio: float = float("nan")
+    snr: float = float("nan")
+    reference: str = ""  # image the template was cut from
+    method: str = ""
+    flags: list[str] = field(default_factory=list)
+    reason: str = ""  # why it was not accepted automatically ("" if it was)
+
+
+@dataclass
+class Drift:
+    """Image motion between two images of a fixed camera (series mode).
+
+    Maps pixels of the reference image to the target image with a 3x3 matrix in
+    COLMAP pixel coordinates, estimated from the points seen in both
+    (`series.fit_drift`).
+
+    Attributes:
+        kind: `translation`, `similarity` or `homography`.
+        matrix: The 3x3 matrix, row-major.
+        n: Number of point pairs the fit used.
+        n_inliers: Pairs agreeing with the model.
+        rms_px: Root mean square residual of the inliers [px].
+    """
+
+    kind: str
+    matrix: list[float]
+    n: int = 0
+    n_inliers: int = 0
+    rms_px: float = 0.0
+
+    def apply(self, uv: tuple[float, float]) -> tuple[float, float]:
+        """Position in the target image of the pixel `uv` of the reference."""
+        m = self.matrix
+        w = m[6] * uv[0] + m[7] * uv[1] + m[8]
+        return (
+            (m[0] * uv[0] + m[1] * uv[1] + m[2]) / w,
+            (m[3] * uv[0] + m[4] * uv[1] + m[5]) / w,
+        )
 
 
 @dataclass
@@ -34,6 +89,7 @@ class Point:
     world: list[float] | None = None
     observations: dict[str, tuple[float, float]] = field(default_factory=dict)
     check: bool = False
+    matches: dict[str, Match] = field(default_factory=dict)
 
 
 @dataclass
@@ -57,6 +113,16 @@ class Project:
     points: dict[str, Point] = field(default_factory=dict)
     sources: Sources = field(default_factory=Sources)
     crs: str | None = None  # WKT, "EPSG:xxxx" or PROJ string of the world coordinates
+    # series mode: image motion by target image, then reference image
+    drift: dict[str, dict[str, Drift]] = field(default_factory=dict)
+    # series mode: master image of each series (its first folder), the image the
+    # templates are cut from; default: the earliest measured image of the point
+    series_masters: dict[str, str] = field(default_factory=dict)
+    # Whether this is a series project (shows the series panel). None: decided
+    # from the folders (a series exists) until set explicitly.
+    series_mode: bool | None = None
+    # images taken out of the project (their files stay in the folder)
+    excluded_images: set[str] = field(default_factory=set)
 
     def point(self, label: str) -> Point:
         """Get a point, creating it if missing."""
@@ -80,6 +146,118 @@ def _abs(path: str | None, base: Path) -> Path | None:
     return None if path is None else (base / path).resolve()
 
 
+def _num(value: float) -> float | None:
+    """JSON-safe number: NaN and infinity become null."""
+    return value if value == value and abs(value) != float("inf") else None
+
+
+def _match_to_dict(m: Match) -> dict[str, Any]:
+    return {
+        "x": m.uv[0],
+        "y": m.uv[1],
+        "status": m.status,
+        "score": _num(m.score),
+        "peak_ratio": _num(m.peak_ratio),
+        "snr": _num(m.snr),
+        "reference": m.reference,
+        "method": m.method,
+        "flags": m.flags,
+        "reason": m.reason,
+    }
+
+
+def _match_from_dict(d: dict[str, Any]) -> Match:
+    def num(key: str) -> float:
+        return float("nan") if d.get(key) is None else float(d[key])
+
+    return Match(
+        (d["x"], d["y"]),
+        d.get("status", "pending"),
+        num("score"),
+        num("peak_ratio"),
+        num("snr"),
+        d.get("reference", ""),
+        d.get("method", ""),
+        list(d.get("flags", [])),
+        d.get("reason", ""),
+    )
+
+
+def exclude_images(project: Project, names: Iterable[str]) -> int:
+    """Take images out of the project; their files stay.
+
+    Their measurements, matches, drift samples and series masters go too.
+    Returns the number of measurements dropped.
+    """
+    names = set(names)
+    dropped = 0
+    for point in project.points.values():
+        for name in names:
+            if point.observations.pop(name, None) is not None:
+                dropped += 1
+            point.matches.pop(name, None)
+    for name in names:
+        project.drift.pop(name, None)
+    for refs in project.drift.values():
+        for name in names:
+            refs.pop(name, None)
+    project.drift = {t: refs for t, refs in project.drift.items() if refs}
+    project.series_masters = {
+        key: name for key, name in project.series_masters.items() if name not in names
+    }
+    project.excluded_images |= names
+    return dropped
+
+
+def project_subset(project: Project, names: Iterable[str], image_dir: Path) -> Project:
+    """A copy of `project` for the images `names` (in `image_dir`), with their markers.
+
+    Points stay, with their world coordinates; the measurements, matches, drift
+    samples and series masters of the other images are left out.
+    """
+    keep = set(names)
+    points = {
+        label: replace(
+            p,
+            observations={n: uv for n, uv in p.observations.items() if n in keep},
+            matches={n: m for n, m in p.matches.items() if n in keep},
+        )
+        for label, p in project.points.items()
+    }
+    drift = {
+        target: {ref: d for ref, d in refs.items() if ref in keep}
+        for target, refs in project.drift.items()
+        if target in keep
+    }
+    return replace(
+        project,
+        points=points,
+        sources=replace(project.sources, image_dir=image_dir),
+        drift={t: r for t, r in drift.items() if r},
+        series_masters={k: v for k, v in project.series_masters.items() if v in keep},
+        excluded_images=set(),
+    )
+
+
+def set_match_status(point: Point, image: str, status: str) -> None:
+    """Accept, reject or put back to pending the match of `point` in `image`.
+
+    Accepting adds the matched position to the observations; rejecting or
+    pending removes it again (a rejected match is kept so that it is not
+    proposed again).
+    """
+    if status not in MATCH_STATUSES:
+        raise ValueError(f"status must be one of {MATCH_STATUSES}")
+    match = point.matches.get(image)
+    if match is None:
+        raise KeyError(f"no match of {point.label} in {image}")
+    match.status = status
+    if status == "accepted":
+        point.observations[image] = match.uv
+    else:
+        point.observations.pop(image, None)
+
+
 def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     """Serialise a project; source paths are written relative to `base`."""
     base = Path(base).resolve()
@@ -93,6 +271,31 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "georeferenced": src.georeferenced,
         },
         **({"crs": project.crs} if project.crs else {}),
+        **(
+            {"excluded_images": sorted(project.excluded_images)}
+            if project.excluded_images
+            else {}
+        ),
+        **(
+            {"series_masters": dict(project.series_masters)}
+            if project.series_masters
+            else {}
+        ),
+        **(
+            {"series_mode": project.series_mode}
+            if project.series_mode is not None
+            else {}
+        ),
+        **(
+            {
+                "drift": {
+                    t: {r: asdict(d) for r, d in by_ref.items()}
+                    for t, by_ref in project.drift.items()
+                }
+            }
+            if project.drift
+            else {}
+        ),
         "points": {
             p.label: {
                 "world": p.world,
@@ -101,6 +304,11 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
                 },
                 # only written for check points: files without it stay unchanged
                 **({"check": True} if p.check else {}),
+                **(
+                    {"matches": {n: _match_to_dict(m) for n, m in p.matches.items()}}
+                    if p.matches
+                    else {}
+                ),
             }
             for p in project.points.values()
         },
@@ -121,12 +329,21 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
             bool(src.get("georeferenced", False)),
         ),
     )
+    project.drift = {
+        t: {r: Drift(**d) for r, d in by_ref.items()}
+        for t, by_ref in data.get("drift", {}).items()
+    }
+    project.series_masters = dict(data.get("series_masters", {}))
+    project.excluded_images = set(data.get("excluded_images", []))
+    mode = data.get("series_mode")
+    project.series_mode = None if mode is None else bool(mode)
     for label, p in data.get("points", {}).items():
         project.points[label] = Point(
             label,
             p.get("world"),
             {n: (o["x"], o["y"]) for n, o in p.get("observations", {}).items()},
             bool(p.get("check", False)),
+            {n: _match_from_dict(m) for n, m in p.get("matches", {}).items()},
         )
     return project
 
