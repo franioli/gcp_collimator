@@ -167,9 +167,11 @@ function predictPoint(point) {
   return status;
 }
 
-// predict.point_stats: reprojection error and world error of a point
+// predict.point_stats: reprojection error, intersection angle and world error of a point
+const MIN_INTERSECTION_DEG = 10;
 function pointStats(point) {
-  const stats = { n_images: Object.keys(point.observations).length, reproj_px: null, world_m: null };
+  const stats = { n_images: Object.keys(point.observations).length, reproj_px: null, rms_px: null,
+    max_px: null, angle_deg: null, low_angle: false, world_m: null };
   const rays = rayObservations(point);
   const rs = Object.values(rays);
   if (rs.length < 2) return stats;
@@ -180,7 +182,17 @@ function pointStats(point) {
     const uv = project(name, xyz);
     if (uv) { const o = point.observations[name]; errs.push(Math.hypot(uv[0] - o.x, uv[1] - o.y)); }
   }
-  if (errs.length) stats.reproj_px = errs.reduce((a, b) => a + b, 0) / errs.length;
+  if (errs.length) {
+    stats.reproj_px = errs.reduce((a, b) => a + b, 0) / errs.length;
+    stats.rms_px = Math.sqrt(errs.reduce((a, b) => a + b * b, 0) / errs.length);
+    stats.max_px = Math.max(...errs);
+  }
+  // largest angle at the point between the directions to two cameras (predict.intersection_angle)
+  const v = rs.map(({ c }) => { const d = sub3(c, xyz), n = norm3(d); return [d[0] / n, d[1] / n, d[2] / n]; });
+  let minCos = 1;
+  for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) minCos = Math.min(minCos, dot(v[i], v[j]));
+  stats.angle_deg = Math.acos(Math.max(-1, Math.min(1, minCos))) * 180 / Math.PI;
+  stats.low_angle = stats.angle_deg < MIN_INTERSECTION_DEG;
   if (RECON && RECON.georeferenced && point.world) stats.world_m = norm3(sub3(xyz, point.world));
   return stats;
 }
@@ -197,6 +209,7 @@ function group(check) {
     n_world: world.length,
     world_rms_m: world.length ? Math.sqrt(world.reduce((a, b) => a + b * b, 0) / world.length) : null,
     world_max_m: world.length ? Math.max(...world) : null,
+    n_low_angle: stats.filter((st) => st.low_angle).length,
   };
 }
 
@@ -362,6 +375,28 @@ function exportFile(format) {
 }
 window.demoExport = exportFile; // for the browser tests
 
+// report.report_csv: one row per point, a blank line, then the control / check summary.
+function reportFile() {
+  const fix = (v, d) => (v == null ? "" : v.toFixed(d));
+  const points = [...DEMO.points.values()];
+  const rows = ["label,role,n_images,reproj_mean_px,reproj_rms_px,reproj_max_px,intersection_angle_deg,world_error_m,flags"];
+  for (const p of points) {
+    const s = pointStats(p);
+    const flags = [];
+    if (s.low_angle) flags.push("low intersection angle");
+    if (s.max_px != null && s.max_px > 3) flags.push("max residual above 3 px");
+    rows.push([p.label, p.check ? "check" : "control", s.n_images, fix(s.reproj_px, 3), fix(s.rms_px, 3),
+      fix(s.max_px, 3), fix(s.angle_deg, 1), fix(s.world_m, 4), flags.join("; ")].join(","));
+  }
+  rows.push("", "group,n_points,n_reproj,reproj_mean_px,n_world,world_rms_m,world_max_m,n_low_angle");
+  for (const role of ["control", "check"]) {
+    const g = group(role === "check");
+    rows.push([role, g.n_points, g.n_reproj, fix(g.reproj_px, 3), g.n_world, fix(g.world_rms_m, 4),
+      fix(g.world_max_m, 4), g.n_low_angle].join(","));
+  }
+  return { name: `${FILE_STEM}_report.csv`, text: rows.join("\n") + "\n" };
+}
+
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
   const a = document.createElement("a");
@@ -382,6 +417,13 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const id of ["btn-open", "btn-images", "btn-reconstruction", "btn-markers"]) {
     const b = document.getElementById(id);
     if (b) { b.disabled = true; b.title = "not available in the demo: the images and the reconstruction are already loaded, and imports are disabled"; }
+  }
+  // the report is built here too: the app's link would point at /api/report.csv of the site root
+  const report = document.getElementById("btn-report");
+  if (report) {
+    const btn = report.cloneNode(true);
+    report.replaceWith(btn);
+    btn.onclick = () => { const f = reportFile(); download(f.name, f.text); document.getElementById("st-msg").textContent = `downloaded ${f.name}`; };
   }
   // replace the app's export handler (it asks the server) with a browser download
   const old = document.getElementById("btn-export");

@@ -6,8 +6,8 @@ by this repository's MIT license.
 
 ## Export in the demo
 
-Export works in the demo: the CSV, Metashape XML and Metashape text files are
-built in your browser and downloaded to your computer. Nothing is stored on the
+Export works in the demo: the CSV, Metashape XML and Metashape text files and the
+quality report (CSV) are built in your browser and downloaded to your computer. Nothing is stored on the
 site. Importing is disabled in the demo (images, reconstruction, project file and
 markers): the images and the reconstruction are already loaded in the
 background, and users can only create new markers, collimate them and export
