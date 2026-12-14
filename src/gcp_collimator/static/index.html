@@ -226,6 +226,10 @@
             <button type="button" id="wl-open" class="welcome-btn"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><b>Open project…</b><span>restore images, reconstruction and points</span></button>
             <button type="button" id="wl-images" class="welcome-btn"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg><b>Load images…</b><span>start a new project from an image folder</span></button>
           </div>
+          <div id="wl-recent-box" hidden>
+            <h2>Recent projects</h2>
+            <ul id="wl-recent" class="recent-list"></ul>
+          </div>
           <p class="muted small">Then, optionally, load a COLMAP reconstruction for predictions (Project ▾ → Load reconstruction…)
             and add or import points. Press <kbd>?</kbd> for help.</p>
         </div>

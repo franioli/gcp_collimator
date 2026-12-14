@@ -475,3 +475,22 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 .help-nav #settings-close { margin-top: auto; }
 #sidebar a { color: #6cb6ff; text-decoration: none; }
 #sidebar a:hover { text-decoration: underline; }
+
+/* columns without meaning for the current data */
+#points.no-pending tr > :nth-child(4),
+#points.no-orient tr > :nth-child(n+5),
+#points.no-world tr > :nth-child(8),
+#images.no-orient tr > :nth-child(4) { display: none; }
+.hint:empty { display: none; }
+
+/* recent projects on the start screen */
+#wl-recent-box { text-align: left; margin: 0 0 16px; }
+#wl-recent-box h2 { margin: 0 0 6px; }
+.recent-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.recent-list li { display: flex; border-bottom: 1px solid var(--border); }
+.recent-list li:last-child { border-bottom: none; }
+.recent-open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 12px; background: var(--surface); color: var(--text); border-radius: 0; text-align: left; }
+.recent-open:hover { background: var(--surface-2); }
+.recent-open span { max-width: 100%; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-forget { flex: none; width: 34px; background: var(--surface); color: var(--muted); border-radius: 0; }
+.recent-forget:hover { background: var(--danger); color: #fff; }

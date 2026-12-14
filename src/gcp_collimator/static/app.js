@@ -872,7 +872,7 @@ function freezeColumns(table) {
 }
 
 function fitColumns(table) {
-  const total = [...table.tHead.rows[0].cells].reduce(
+  const total = [...table.tHead.rows[0].cells].filter((th) => getComputedStyle(th).display !== "none").reduce(
     (n, th) => n + (parseFloat(th.style.width) || th.getBoundingClientRect().width), 0);
   table.style.width = `${Math.ceil(total)}px`;
 }
@@ -925,6 +925,12 @@ function renderPoints() {
   for (const label of [...S.sel]) if (!S.points.some((p) => p.label === label)) S.sel.delete(label);
   $("point-counts").textContent = S.points.length
     ? `${S.points.length - nCheck} control, ${nCheck} check` + (S.sel.size > 1 ? `, ${S.sel.size} selected` : "") : "";
+  // only the columns that mean something with the current data
+  const t = $("points");
+  t.classList.toggle("no-pending", !S.matching && !S.points.some((p) => p.pending));
+  t.classList.toggle("no-orient", !S.oriented);
+  t.classList.toggle("no-world", !(S.sources && S.sources.georeferenced));
+  $("images").classList.toggle("no-orient", !S.oriented);
   $("new-label").placeholder = `new point label (empty: ${nextLabel()}, or key +)`;
   const del = $("btn-delete-sel");
   del.hidden = S.sel.size < 1;
@@ -1663,18 +1669,14 @@ function renderWorkflowHints() {
       : "Optional: Import markers… merges points from files or another project.";
 
   $("points-hint").textContent = !hasPoints
-    ? "Next: add a point above, or Project ▾ → Import markers…"
-    : S.label
-      ? "Tip: Ctrl/Cmd-click selects multiple points; Shift-click selects a range."
-      : "Next: select a point to start measuring in images.";
+    ? "No points yet: press + (or Add above), or Project ▾ → Import markers…"
+    : S.label ? "" : "Next: select a point to start measuring in images.";
 
-  $("images-hint").textContent = !hasPoints
-    ? "Select or create a point first, then measure it in images."
-    : !S.label
-      ? "Select a point in Points to focus this image list."
-      : !hasReconstruction
-        ? "Tip: Project ▾ → Load reconstruction… shows where the point should be."
-        : "Tip: Ctrl-click toggles images and Shift-click selects a range.";
+  $("images-hint").textContent = !hasImages
+    ? "No images: Project ▾ → Load images…"
+    : hasPoints && S.label && !hasReconstruction
+      ? "Project ▾ → Load reconstruction… shows where the point should be."
+      : "";
 
   $("series-hint").textContent = !S.seriesMode
     ? ""
@@ -1682,15 +1684,13 @@ function renderWorkflowHints() {
       ? "Flow: set policy, choose a master image, then run Match series…"
       : "No series folders detected (expected names like p2/…).";
 
-  $("review-hint").textContent = pendingTotal
-    ? "Open an item, then use ✓ / ✗ (or Y / X) to review quickly."
-    : "No pending matches yet. Run matching to populate this list.";
+  $("review-hint").textContent = pendingTotal ? "" : "No pending matches: press R in an image, or Match series….";
 
   $("export-hint").textContent = !hasPoints
     ? "Add or import points before exporting."
     : !measuredTotal
       ? "Measure points (or accept matches) before exporting image observations."
-      : "Choose a format and export the current project data.";
+      : "";
 }
 
 // Reload everything from the server, keeping the current point / image if
@@ -1724,6 +1724,8 @@ async function reloadState() {
   renderPoints();
   renderSeries();
   $("welcome").hidden = S.images.length > 0;
+  rememberProject();
+  if (!S.images.length) renderRecent();
   const label = S.label || labels[0];
   if (label) await selectPoint(label);
   else { renderImages(); renderReview(); }
@@ -2098,6 +2100,48 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("project-menu").hidden) { toggleProjectMenu(false); e.stopPropagation(); }
 }, true);
 $("wl-open").onclick = () => openFolderDialog("project");
+
+// Recent projects of this browser, newest first, for the start screen.
+const RECENT_KEY = "gcp-collimator.recent";
+const RECENT_MAX = 6;
+function recentProjects() {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch (err) { return []; }
+}
+function rememberProject() {
+  if (!S.projectPath || !S.images.length) return; // an empty session is not worth listing
+  const list = [S.projectPath, ...recentProjects().filter((p) => p !== S.projectPath)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (err) { /* ignore */ }
+}
+function renderRecent() {
+  const list = recentProjects().filter((p) => p !== S.projectPath);
+  const ul = $("wl-recent");
+  ul.replaceChildren();
+  $("wl-recent-box").hidden = !list.length;
+  for (const path of list) {
+    const li = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "recent-open";
+    const name = document.createElement("b");
+    name.textContent = path.split("/").pop().replace(/\.json$/i, "");
+    const where = document.createElement("span");
+    where.textContent = path;
+    open.append(name, where);
+    open.title = `open ${path}`;
+    open.onclick = () => { F.kind = "project"; withBusy(open, null, () => applyFolder(path)).catch((err) => msgError(err)); };
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "recent-forget";
+    forget.textContent = "×";
+    forget.title = "remove from this list (the file is not touched)";
+    forget.onclick = () => {
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentProjects().filter((p) => p !== path))); } catch (err) { /* ignore */ }
+      renderRecent();
+    };
+    li.append(open, forget);
+    ul.append(li);
+  }
+}
 $("wl-images").onclick = () => openFolderDialog("images");
 
 {
