@@ -344,3 +344,28 @@ def test_series_detail_is_valid_json_without_inliers(tmp_path):
     assert r.get_json()["pending"][0]["peak_ratio"] is None
     drift = next(i for i in r.get_json()["images"] if i["name"] == "p2/1.jpg")["drift"]
     assert drift["rms_px"] is None and drift["n_inliers"] == 0
+
+
+def test_world_coordinates_edit_without_reconstruction(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project_path = tmp_path / "p.json"
+    project = Project()
+    project.sources.image_dir = tmp_path
+    project.point("D63")
+    client = create_app(Session(project, project_path)).test_client()
+
+    r = client.patch("/api/points/D63", json={"world": [1.5, 2.0, -3.25]})
+    assert r.status_code == 200
+    assert project.points["D63"].world == [1.5, 2.0, -3.25]
+    assert load_project(project_path).points["D63"].world == [1.5, 2.0, -3.25]
+
+    assert client.patch("/api/points/D63", json={"world": [1, 2]}).status_code == 400
+    assert (
+        client.patch("/api/points/D63", json={"world": ["a", 1, 2]}).status_code == 400
+    )
+    assert project.points["D63"].world == [1.5, 2.0, -3.25]  # unchanged
+
+    assert client.patch("/api/points/D63", json={"world": None}).status_code == 200
+    assert project.points["D63"].world is None
+    assert client.patch("/api/points/D63", json={"check": True}).status_code == 200
+    assert project.points["D63"].check is True

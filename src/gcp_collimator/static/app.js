@@ -599,18 +599,22 @@ $("series-view").onchange = (e) => {
 }
 
 // Linked zoom is set from the toolbar or Settings → Viewer; both show the same value.
+// "point" (around the selected marker) also centres the windows on the marker when a
+// marker or an image is selected. It is remembered per project type: on for blocks, off for series.
+const linkKey = () => "linkmode3." + (S.seriesMode ? "series" : "block");
 function setLinkMode(mode) {
   W.link = mode;
-  localStorage.setItem("linkmode2", mode);
+  try { localStorage.setItem(linkKey(), mode); } catch (err) { /* ignore */ }
   $("link-mode").value = mode;
   $("toolbar-link").value = mode;
 }
+function loadLinkMode() {
+  const saved = localStorage.getItem(linkKey());
+  setLinkMode(["point", "mouse", "off"].includes(saved) ? saved : S.seriesMode ? "off" : "point");
+}
 $("link-mode").onchange = (e) => { setLinkMode(e.target.value); e.target.blur(); };
 $("toolbar-link").onchange = (e) => { setLinkMode(e.target.value); e.target.blur(); };
-{
-  const saved = localStorage.getItem("linkmode2");
-  setLinkMode(["point", "mouse", "off"].includes(saved) ? saved : W.link);
-}
+loadLinkMode();
 
 function stroke(ctx, path, color, width) {
   // Dark halo under the colour so markers stay visible on any background.
@@ -1004,15 +1008,20 @@ function renderPoints() {
     };
     chk.append(box);
     cell(tr, n || "", "num " + (n ? "measured" : "muted"));
-    cell(tr, p.pending || "", "num " + (p.pending ? "pending" : "muted"));
+    cell(tr, p.pending || "", "num pendcol " + (p.pending ? "pending" : "muted"));
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
-    cell(tr, fmt(p.stats.reproj_px, 2), "num " + (bad ? "bad" : ""));
+    cell(tr, fmt(p.stats.reproj_px, 2), "num statcol " + (bad ? "bad" : ""));
     const worst = p.stats.max_px != null && p.stats.max_px > RESIDUAL_WARN_PX;
-    cell(tr, fmt(p.stats.max_px, 2), "num " + (worst ? "bad" : ""));
+    cell(tr, fmt(p.stats.max_px, 2), "num statcol " + (worst ? "bad" : ""));
     const thin = p.stats.low_angle;
-    cell(tr, fmt(p.stats.angle_deg, 1), "num " + (thin ? "warn" : "")).title =
+    cell(tr, fmt(p.stats.angle_deg, 1), "num statcol " + (thin ? "warn" : "")).title =
       thin ? "below 10°: the depth of this point is poorly constrained" : "";
-    cell(tr, fmt(p.stats.world_m, 3), "num");
+    for (const v of p.world || [null, null, null]) {
+      const c = cell(tr, v == null ? "–" : fmt(v, 3), "num wxyz " + (v == null ? "muted" : ""));
+      c.title = p.world ? "double-click to edit X Y Z" : "double-click to set X Y Z";
+      c.ondblclick = (e) => { e.stopPropagation(); editWorld(p).catch((err) => msgError(err)); };
+    }
+    cell(tr, fmt(p.stats.world_m, 3), "num statcol worldcol");
     tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
   }
@@ -1116,7 +1125,8 @@ async function openImage(name, keepZoom = true, pane = activePane(), fromSelecti
     // Series tab (kept by default): the same place in the image, to compare the epochs.
     // Otherwise the expected target location if known, else the same pixel position.
     const keepPlace = S.view === "matching" && W.seriesView === "keep";
-    const [cx, cy] = keepPlace ? prevCentre : target || prevCentre;
+    const centreOnMarker = W.link === "point" && !keepPlace;
+    const [cx, cy] = centreOnMarker && target ? target : prevCentre;
     pane.centerOn(cx, cy, scale);
   } else {
     pane.fit();
@@ -1213,7 +1223,8 @@ async function selectPoint(label, keepSelection = false) {
   renderReview();
   for (const pane of visiblePanes()) {
     const target = pane.name && targetIn(pane.name);
-    if (target) pane.centerOn(target[0], target[1]); else pane.render();
+    // centre on the marker only with linked zoom "around the selected marker"
+    if (target && W.link === "point") pane.centerOn(target[0], target[1]); else pane.render();
   }
   const pane = activePane();
   if (!pane.name && S.images.length) await openImage(navList()[0] || S.images[0].name, false, pane);
@@ -1228,6 +1239,21 @@ async function setObservation(name, x, y) {
   renderReview(); // the measurement may have replaced a pending match of this image
   draw();
   msg(`${S.label} @ ${x.toFixed(2)}, ${y.toFixed(2)} saved`);
+}
+
+// Sets the world coordinates of a point from one text "X Y Z" (commas or spaces); empty clears them.
+async function editWorld(p) {
+  const text = window.prompt(`World coordinates of ${p.label}: X Y Z (empty: none)`, p.world ? p.world.join(" ") : "");
+  if (text === null) return;
+  const parts = text.trim() ? text.trim().split(/[\s,;]+/).map(Number) : null;
+  if (parts && (parts.length !== 3 || parts.some((v) => !Number.isFinite(v)))) {
+    msg("World coordinates: three numbers, X Y Z", { level: "warn" });
+    return;
+  }
+  await api("PATCH", pointUrl(p.label), { world: parts });
+  await refreshPoints();
+  if (S.label === p.label) S.detail = await api("GET", pointUrl(p.label));
+  msg(`${p.label}: world coordinates ${parts ? "set" : "cleared"}`, { level: "ok" });
 }
 
 async function setCheck(label, check) {
@@ -1850,6 +1876,7 @@ async function reloadState() {
   S.summary = st.summary;
   S.series = st.series || {};
   S.seriesMode = st.series_mode;
+  loadLinkMode(); // the default depends on the project type
   $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";

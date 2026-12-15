@@ -477,9 +477,9 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 #sidebar a:hover { text-decoration: underline; }
 
 /* columns without meaning for the current data */
-#points.no-pending tr > :nth-child(4),
-#points.no-orient tr > :nth-child(n+5),
-#points.no-world tr > :nth-child(8),
+#points.no-pending tr > .pendcol,
+#points.no-orient tr > .statcol,
+#points.no-world tr > .worldcol,
 #images.no-orient tr > :nth-child(4) { display: none; }
 .hint:empty { display: none; }
 

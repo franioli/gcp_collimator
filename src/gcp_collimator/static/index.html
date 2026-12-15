@@ -64,6 +64,9 @@
             <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
             <th data-key="max" class="num" title="largest reprojection error of the measurements [px]; red above 3 px">Max px</th>
             <th data-key="angle" class="num" title="largest intersection angle between two of the rays [degrees]; amber below 10°: the depth is poorly constrained">Angle°</th>
+            <th class="num wxyz" title="world X coordinate of the point; double-click a row's X, Y or Z to set X Y Z">X</th>
+            <th class="num wxyz" title="world Y coordinate of the point; double-click a row's X, Y or Z to set X Y Z">Y</th>
+            <th class="num wxyz" title="world Z coordinate of the point; double-click a row's X, Y or Z to set X Y Z">Z</th>
             <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
           </tr></thead>
           <tbody></tbody>
@@ -253,9 +256,9 @@
         <button id="btn-tone" type="button" aria-label="Brightness, contrast, gamma" class="tool" title="Brightness, contrast and gamma (display only)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
       </div>
       <div class="toolbar-group" data-block="follow-point">
-        <label class="option small" title="Link zoom: zooming one window zooms the others too, to the same scale. Around the selected point: each window stays centred on the point; around the mouse offset (experimental): the same offset from the point as the mouse; off: each window zooms on its own. Same setting as Settings → Viewer.">Link zoom
+        <label class="option small" title="Link zoom: zooming one window zooms the others too, to the same scale. Around the selected marker: when you select a marker or an image, the windows centre on it; otherwise the view does not change; around the mouse offset (experimental): the same offset from the point as the mouse; off: each window zooms on its own. Same setting as Settings → Viewer.">Link zoom
           <select id="toolbar-link" aria-label="Linked zoom">
-            <option value="point">around the point</option>
+            <option value="point">around the selected marker</option>
             <option value="mouse">mouse offset (experimental)</option>
             <option value="off">off</option>
           </select>
@@ -509,11 +512,11 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <label class="setting">
             <span class="setting-label">Linked zoom</span>
             <select id="link-mode">
-              <option value="point">around the selected point</option>
+              <option value="point">around the selected marker</option>
               <option value="mouse">around the mouse offset (experimental)</option>
               <option value="off">off: each window zooms on its own</option>
             </select>
-            <span class="setting-help">When you zoom one window, the others get the same scale and are centred on the selected point in their image (its measurement, else its prediction). <i>Mouse offset</i> follows the mouse as the same offset from the point, so it is only right near the point.</span>
+            <span class="setting-help">When you zoom one window, the others get the same scale and are centred on the selected marker in their image (its measurement, else its prediction). <i>Around the selected marker</i> also centres the windows when you select a marker or an image (default for block projects); with <i>off</i> the view stays where it is (default for series projects). <i>Mouse offset</i> follows the mouse as the same offset from the point, so it is only right near the point.</span>
             <span id="link-info" class="setting-help" aria-live="polite"></span>
           </label>
           <label class="setting">

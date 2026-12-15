@@ -64,6 +64,11 @@ def json_num(v: float) -> float | None:
     return v if v == v and abs(v) != float("inf") else None
 
 
+def _is_number(v: Any) -> bool:
+    """A JSON number (not a string, a boolean or null)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 class Session:
     """State shared by the request handlers.
 
@@ -610,12 +615,26 @@ def create_app(session: Session) -> Flask:
 
     @app.patch("/api/points/<label>")
     def update_point(label: str) -> Response:
-        """Change the check-point flag of an existing point."""
+        """Change a point: `check` (bool) and/or `world` ([X, Y, Z] or null)."""
         body = request.get_json(force=True)
         with session.lock:
             if label not in session.project.points:
                 abort(404)
-            session.project.points[label].check = bool(body["check"])
+            point = session.project.points[label]
+            if "check" in body:
+                point.check = bool(body["check"])
+            if "world" in body:
+                world = body["world"]
+                if world is None:
+                    point.world = None
+                elif (
+                    isinstance(world, list)
+                    and len(world) == 3
+                    and all(_is_number(v) and json_num(v) is not None for v in world)
+                ):
+                    point.world = [float(v) for v in world]
+                else:
+                    abort(400, "world must be [X, Y, Z] or null")
             session.save()
             return jsonify(session.point_detail(label))
 
