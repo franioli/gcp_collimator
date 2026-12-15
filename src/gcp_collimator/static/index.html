@@ -134,7 +134,7 @@
       <p id="series-hint" class="muted small hint"></p>
     </section>
     <section id="scope-points-section" data-block="series-points" aria-labelledby="h-scope-points">
-      <h2 id="h-scope-points">Points in this series</h2>
+      <h2 id="h-scope-points">Points in this series <span id="scope-points-count" class="muted small"></span></h2>
       <div class="tablebox">
         <table id="scope-points" class="grid" aria-label="Points in this series">
           <thead><tr>
@@ -149,7 +149,7 @@
       </div>
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
-      <h2 id="h-scope-epochs">Epochs</h2>
+      <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
@@ -160,6 +160,10 @@
           </tr></thead>
           <tbody></tbody>
         </table>
+      </div>
+      <div class="buttons">
+        <button id="btn-epochs-unmeasured" type="button" class="secondary" title="Select the epochs of this series where no point is measured (Ctrl / Shift+click select others)">Select without markers</button>
+        <button id="btn-remove-epochs" type="button" class="danger" hidden></button>
       </div>
     </section>
     <section id="review-section" data-block="review" aria-labelledby="h-review">
@@ -249,7 +253,14 @@
         <button id="btn-tone" type="button" aria-label="Brightness, contrast, gamma" class="tool" title="Brightness, contrast and gamma (display only)"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
       </div>
       <div class="toolbar-group" data-block="follow-point">
-        <button id="btn-follow" type="button" class="tool" aria-pressed="false" title="Follow the point (V): when you select another point, the windows open the images that see it (measured first, then predicted)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="8"/></svg> Follow</button>
+        <label class="option small" title="Link zoom: zooming one window zooms the others too, to the same scale. Around the selected point: each window stays centred on the point; around the mouse offset (experimental): the same offset from the point as the mouse; off: each window zooms on its own. Same setting as Settings → Viewer.">Link zoom
+          <select id="toolbar-link" aria-label="Linked zoom">
+            <option value="point">around the point</option>
+            <option value="mouse">mouse offset (experimental)</option>
+            <option value="off">off</option>
+          </select>
+        </label>
+        <button id="btn-follow" type="button" class="tool" aria-pressed="false" title="Follow point (V): when you select another point, the windows show the images that see it (measured first, then predicted)"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="8"/></svg> Follow point</button>
       </div>
       <div class="toolbar-spacer" aria-hidden="true"></div>
       <div class="toolbar-group toolbar-group-end" data-block="window-layout" title="Number of image windows (L)">
@@ -504,6 +515,14 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
             </select>
             <span class="setting-help">When you zoom one window, the others get the same scale and are centred on the selected point in their image (its measurement, else its prediction). <i>Mouse offset</i> follows the mouse as the same offset from the point, so it is only right near the point.</span>
             <span id="link-info" class="setting-help" aria-live="polite"></span>
+          </label>
+          <label class="setting">
+            <span class="setting-label">Series tab: when changing image</span>
+            <select id="series-view">
+              <option value="keep">keep the zoom and position</option>
+              <option value="point">centre on the selected point</option>
+            </select>
+            <span class="setting-help">With <i>keep</i>, N / P, the epochs and the matches show the new image at the same zoom and place, so the changes are easy to see. The Points tab always centres on the point.</span>
           </label>
           <div id="filter-row" class="setting" hidden>
             <label class="option"><input type="checkbox" id="only-visible" checked> show only the images that may see the point</label>

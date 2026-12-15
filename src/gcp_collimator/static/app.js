@@ -135,7 +135,7 @@ function loadImage(name) {
 // (S.label, S.detail) is shared; every pane draws it for its own image.
 const MAX_PANES = 4;
 const PANES = [];
-const W = { layout: 1, active: 0, link: "point", hover: null, follow: false }; // link: point | mouse (experimental) | off
+const W = { layout: 1, active: 0, link: "point", hover: null, follow: false, seriesView: "keep" }; // seriesView: keep | point // link: point | mouse (experimental) | off
 // A measured marker moves only after being picked (click on it, or key M), then
 // a click places it. `W.pick` = { pane, label, name } of the marker being moved.
 W.pick = null;
@@ -220,6 +220,9 @@ class Pane {
   constructor(index) {
     this.index = index;
     this.name = null; this.img = null;
+    this.overlay = null; this.overlayScale = 1; // difference view: canvas drawn instead of the image
+    this.compare = false; // difference view on (D)
+    this.swapFrom = null; // swapped with the master (S): the image to go back to
     this.scale = 1; this.tx = 0; this.ty = 0;
     this.drag = null; this.cursor = null; this.token = 0;
     this.fitted = true; // still showing the whole image: follows the window size
@@ -369,8 +372,9 @@ class Pane {
 
   updateHead() {
     const label = imagePathLabel(this.name);
-    if (this.nameTag.textContent !== label.short) this.nameTag.textContent = label.short;
     this.nameTag.title = label.full;
+    const mode = this.overlay ? " · difference with master" : this.swapFrom ? " · master (S: back)" : "";
+    if (this.nameTag.textContent !== label.short + mode) this.nameTag.textContent = label.short + mode;
     const key = this.name && S.byName[this.name] ? S.byName[this.name].series : null;
     const color = key && seriesColor(key);
     this.chip.hidden = !color;
@@ -395,11 +399,13 @@ class Pane {
     ctx.setTransform(dpr * s * a, dpr * s * b, dpr * s * c, dpr * s * d,
       dpr * (s * ox + this.tx), dpr * (s * oy + this.ty));
     ctx.imageSmoothingEnabled = s < 2;
-    if (toneOn()) {
+    if (toneOn() && !this.overlay) {
       this.updateTone();
       ctx.filter = `url(#tone-${this.index})`;
     }
-    ctx.drawImage(this.img, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    const f = this.overlay ? this.overlayScale : 1; // the overlay may be smaller than the image
+    const src = this.overlay || this.img;
+    ctx.drawImage(src, x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f, x0, y0, x1 - x0, y1 - y0);
     ctx.filter = "none";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
@@ -581,14 +587,29 @@ for (let i = 0; i < MAX_PANES; i++) PANES.push(new Pane(i));
 for (const b of document.querySelectorAll("button.layout")) {
   b.onclick = () => { b.blur(); setLayout(Number(b.dataset.n)); };
 }
-$("link-mode").onchange = (e) => {
-  W.link = e.target.value;
-  localStorage.setItem("linkmode2", W.link);
+$("series-view").onchange = (e) => {
+  W.seriesView = e.target.value;
+  localStorage.setItem("seriesview", W.seriesView);
   e.target.blur();
 };
 {
+  const saved = localStorage.getItem("seriesview");
+  if (["keep", "point"].includes(saved)) W.seriesView = saved;
+  $("series-view").value = W.seriesView;
+}
+
+// Linked zoom is set from the toolbar or Settings → Viewer; both show the same value.
+function setLinkMode(mode) {
+  W.link = mode;
+  localStorage.setItem("linkmode2", mode);
+  $("link-mode").value = mode;
+  $("toolbar-link").value = mode;
+}
+$("link-mode").onchange = (e) => { setLinkMode(e.target.value); e.target.blur(); };
+$("toolbar-link").onchange = (e) => { setLinkMode(e.target.value); e.target.blur(); };
+{
   const saved = localStorage.getItem("linkmode2");
-  if (["point", "mouse", "off"].includes(saved)) { W.link = saved; $("link-mode").value = saved; }
+  setLinkMode(["point", "mouse", "off"].includes(saved) ? saved : W.link);
 }
 
 function stroke(ctx, path, color, width) {
@@ -939,12 +960,17 @@ function onSortClick(table, sort, redraw) {
   }
 }
 
+// "N" for a table's total, "N · k selected" when rows are selected; the same in every table heading.
+function countText(total, selected) {
+  return selected ? `${total} · ${selected} selected` : `${total}`;
+}
+
 function renderPoints() {
   markSortHeader($("points"), S_SORT);
   const nCheck = S.points.filter((p) => p.check).length;
   for (const label of [...S.sel]) if (!S.points.some((p) => p.label === label)) S.sel.delete(label);
   $("point-counts").textContent = S.points.length
-    ? `${S.points.length - nCheck} control, ${nCheck} check` + (S.sel.size > 1 ? `, ${S.sel.size} selected` : "") : "";
+    ? `${S.points.length - nCheck} control, ${nCheck} check` + (S.sel.size ? ` · ${S.sel.size} selected` : "") : "";
   // only the columns that mean something with the current data
   const t = $("points");
   t.classList.toggle("no-pending", !S.matching && !S.points.some((p) => p.pending));
@@ -1011,7 +1037,8 @@ function renderImages() {
   body.replaceChildren();
   const shown = new Set(visiblePanes().map((p) => p.name));
   const listed = navList();
-  $("images-count").textContent = listed.length === S.images.length ? `${S.images.length}` : `${listed.length} of ${S.images.length}`;
+  const shownCount = listed.length === S.images.length ? `${S.images.length}` : `${listed.length} of ${S.images.length}`;
+  $("images-count").textContent = countText(shownCount, S.imgSel.size);
   for (const name of listed) {
     const st = statusOf(name);
     const tr = document.createElement("tr");
@@ -1076,6 +1103,8 @@ async function openImage(name, keepZoom = true, pane = activePane(), fromSelecti
   if (token !== pane.token) return; // a later request won
   pane.name = name;
   pane.img = img;
+  pane.overlay = null;
+  pane.swapFrom = null;
   const im = S.byName[name];
   msg(img.naturalWidth !== im.width || img.naturalHeight !== im.height
     ? "WARNING: displayed size differs from file size (EXIF rotation?) - coordinates unreliable" : "");
@@ -1084,13 +1113,16 @@ async function openImage(name, keepZoom = true, pane = activePane(), fromSelecti
     let scale = prevScale;
     // Same ground footprint on screen: object size in pixels scales with f.
     if ($("match-scale").checked && prev && prev.focal && im.focal) scale *= prev.focal / im.focal;
-    // Expected target location if known, else the same pixel position.
-    const [cx, cy] = target || prevCentre;
+    // Series tab (kept by default): the same place in the image, to compare the epochs.
+    // Otherwise the expected target location if known, else the same pixel position.
+    const keepPlace = S.view === "matching" && W.seriesView === "keep";
+    const [cx, cy] = keepPlace ? prevCentre : target || prevCentre;
     pane.centerOn(cx, cy, scale);
   } else {
     pane.fit();
   }
   renderImages();
+  if (pane.compare) refreshDifference(pane).catch((err) => msgError(err));
   const list = navList(), i = list.indexOf(name);
   if (i >= 0 && list.length > 1) loadImage(list[(i + 1) % list.length]); // preload next
 }
@@ -1216,6 +1248,7 @@ async function clickPoint(e, label) {
     S.sel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
     await selectPoint(label, true);
   } else if (e.ctrlKey || e.metaKey) {
+    if (label === S.label && S.sel.size === 1) { deselectPoint(); return; } // Ctrl+click the only selected point
     if (S.sel.has(label)) { S.sel.delete(label); renderPoints(); return; }
     S.sel.add(label);
     S.anchor = label;
@@ -1249,14 +1282,35 @@ function selectAllShown() {
   msg(`${S.sel.size} points selected`);
 }
 
+// Escape: with several points selected, keeps the active one; with only the active point, deselects it.
 function clearSelection() {
-  S.sel = new Set(S.label ? [S.label] : []);
+  if (S.sel.size > 1) {
+    S.sel = new Set(S.label ? [S.label] : []);
+    renderPoints();
+    return;
+  }
+  deselectPoint();
+}
+
+// No active point and no selection (the Points and Series tables, and the viewer show none).
+function deselectPoint() {
+  clearPick(true);
+  S.label = null;
+  S.detail = null;
+  S.sel = new Set();
+  S.anchor = null;
+  S.revSel = new Set();
+  S.revAnchor = null;
   renderPoints();
+  renderImages();
+  renderReview();
+  for (const pane of visiblePanes()) pane.render();
+  msg("no point selected: click a point to select it");
 }
 
 // Canc in the Images table: take the selected images out of the project (the files stay).
 async function removeSelectedImages() {
-  const names = navList().filter((n) => S.imgSel.has(n));
+  const names = S.images.map((im) => im.name).filter((n) => S.imgSel.has(n));
   if (!names.length) return;
   const measured = S.points.reduce((n, p) => n + names.filter((m) => m in p.observations).length, 0);
   const shown = names.map((n) => n.split("/").pop());
@@ -1439,7 +1493,7 @@ const SHORTCUTS = [
     [["click"], "place the active point (when not yet measured in this image); on a measured marker: pick it"],
     [["drag"], "with a picked marker: move it (drop to save); otherwise pan"],
     [["M"], "pick / release the active point's marker in this window"],
-    [["Esc", "right-click"], "release the picked marker, cancel a drag, clear the selection"],
+    [["Esc", "right-click"], "release the picked marker, cancel a drag, clear the selection; with one point selected, deselect it (no active point)"],
     [["Space"], "accept the prediction as the measurement"],
     [["arrows"], "nudge the measurement 0.1 px (Shift: 1 px)"],
     [["Del"], "delete the measurement in this image (in a table: the selected points / images, after asking)"],
@@ -1454,6 +1508,8 @@ const SHORTCUTS = [
     [["Tab", "Shift+Tab"], "next / previous window (when no button or field has the focus)"],
     [["L"], "cycle the number of windows (1 to 4)"],
     [["B"], "show the master of the active image's series in the other window, to compare with the active image"],
+    [["D"], "difference with the master in the active window: red brighter than the master, blue darker (aligned with the drift)"],
+    [["S"], "swap the active window between its image and the master (again: back)"],
     [["wheel"], "zoom"],
     [["F"], "fit the image"],
     [["1"], "zoom 1:1"],
@@ -1574,7 +1630,7 @@ window.addEventListener("keydown", (e) => {
     }
     case " ": if (st.predicted) run(setObservation(pane.name, ...st.predicted)); break;
     case "Delete": case "Backspace":
-      if (e.key === "Delete" && S.focus === "images" && S.imgSel.size) { run(removeSelectedImages()); break; }
+      if (e.key === "Delete" && (S.focus === "images" || S.focus === "epochs") && S.imgSel.size) { run(removeSelectedImages()); break; }
       if (e.key === "Delete" && S.focus === "points" && S.sel.size) { run(deleteSelected()); break; }
       if (e.shiftKey || (e.key === "Delete" && S.sel.size > 1)) {
         if (S.sel.size) run(deleteSelected()); else if (S.label) run(deletePoint(S.label));
@@ -1605,6 +1661,8 @@ window.addEventListener("keydown", (e) => {
     case "Tab": setActive((W.active + (e.shiftKey ? -1 : 1) + W.layout) % W.layout); break;
     case "l": case "L": setLayout(W.layout % MAX_PANES + 1); break;
     case "b": case "B": run(showMasterBeside()); break;
+    case "d": case "D": run(toggleDifference()); break;
+    case "s": case "S": run(toggleSwap()); break;
     case "f": case "F": pane.fit(); break;
     case "1": {
       const p = W.hover && W.hover.cursor && W.hover.root.offsetParent ? W.hover : pane;
@@ -1636,6 +1694,8 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
+$("btn-epochs-unmeasured").onclick = () => selectEpochsWithoutMarkers();
+$("btn-remove-epochs").onclick = (e) => { e.currentTarget.blur(); removeSelectedImages().catch((err) => msgError(err)); };
 $("btn-remove-images").onclick = (e) => { e.currentTarget.blur(); removeSelectedImages().catch((err) => msgError(err)); };
 $("btn-delete-sel").onclick = (e) => { e.currentTarget.blur(); deleteSelected().catch((err) => msgError(err)); };
 $("btn-prev-image").onclick = (e) => { e.currentTarget.blur(); navigateActiveImage(-1); };
@@ -2350,6 +2410,8 @@ function renderScopePoints() {
   const body = $("scope-points").tBodies[0];
   body.replaceChildren();
   const d = S.scopeData;
+  $("scope-points-count").textContent = d && d.key === S.scope
+    ? countText(d.points.length, d.points.filter((p) => S.sel.has(p.label)).length) : "";
   if (!d || d.key !== S.scope) return;
   for (const p of [...d.points].sort((a, b) => byLabel(a.label, b.label))) {
     const tr = document.createElement("tr");
@@ -2409,9 +2471,10 @@ function renderScopeEpochs() {
   body.replaceChildren();
   markSortHeader($("scope-epochs"), S.epochSort);
   const d = S.scopeData;
-  if (!d || d.key !== S.scope) return;
+  if (!d || d.key !== S.scope) { $("scope-epochs-count").textContent = ""; return; }
   const current = activePane().name;
   const chosen = new Set(S.imgSel); // Ctrl+A in this table: the epochs fill the windows
+  $("scope-epochs-count").textContent = countText(d.images.length, d.images.filter((im) => chosen.has(im.name)).length);
   for (const im of sortedEpochs()) {
     const tr = document.createElement("tr");
     tr.className = (im.name === current ? "active " : "") + (chosen.has(im.name) ? "sel" : "");
@@ -2426,9 +2489,53 @@ function renderScopeEpochs() {
       text = `${dr.kind} ${shift.dx >= 0 ? "+" : ""}${fmt(shift.dx, 1)}, ${shift.dy >= 0 ? "+" : ""}${fmt(shift.dy, 1)} px · ${dr.n_inliers}/${dr.n} pts · rms ${fmt(dr.rms_px, 1)}`;
     }
     cell(tr, text, "small muted").title = "shift of the image centre from the master (px), points the fit agrees with, rms of the fit residuals (0 with one point: nothing to disagree with)";
-    tr.onclick = () => { S.focus = "epochs"; openImage(im.name).catch((err) => msgError(err)); };
+    tr.onclick = (e) => clickEpoch(e, im.name).catch((err) => msgError(err));
     body.append(tr);
   }
+  updateEpochActions();
+}
+
+// Shows the remove button for the selected epochs (of this series).
+function updateEpochActions() {
+  const names = sortedEpochs().map((im) => im.name).filter((n) => S.imgSel.has(n));
+  const rm = $("btn-remove-epochs");
+  rm.hidden = !names.length;
+  rm.textContent = `Remove ${names.length} from project…`;
+}
+
+// Epochs table: a plain click opens the epoch and selects it; Ctrl / Shift+click select several.
+async function clickEpoch(e, name) {
+  S.focus = "epochs";
+  const order = sortedEpochs().map((im) => im.name);
+  if (e.shiftKey && S.imgAnchor && order.includes(S.imgAnchor)) {
+    const a = order.indexOf(S.imgAnchor), b = order.indexOf(name);
+    S.imgSel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+  } else if (e.ctrlKey || e.metaKey) {
+    if (!S.imgSel.size && activePane().name) S.imgSel.add(activePane().name);
+    if (S.imgSel.has(name)) S.imgSel.delete(name); else S.imgSel.add(name);
+    S.imgAnchor = name;
+    renderScopeEpochs();
+    return;
+  } else {
+    S.imgAnchor = name;
+    S.imgSel = new Set([name]);
+    renderScopeEpochs();
+    await openImage(name);
+    return;
+  }
+  renderScopeEpochs();
+}
+
+// Select the epochs of this series where no point is measured.
+function selectEpochsWithoutMarkers() {
+  const d = S.scopeData;
+  if (!d || d.key !== S.scope) return;
+  const names = d.images.filter((im) => !im.measured).map((im) => im.name);
+  S.focus = "epochs";
+  S.imgSel = new Set(names);
+  S.imgAnchor = names[0] || null;
+  renderScopeEpochs();
+  msg(`${names.length} epoch${names.length === 1 ? "" : "s"} without markers selected`, { level: "ok" });
 }
 
 // Ctrl+A in the Epochs table: every epoch of the series fills the windows, in table order.
@@ -2650,6 +2757,134 @@ function pendingNeighbour(name, delta) {
   return null;
 }
 
+// ------------------------------------------------------- master comparison
+// The series master of the image shown in `pane`, or null (not in a series, or none set).
+function masterOf(name) {
+  const key = seriesOf(name);
+  const master = key && S.series[key] ? S.series[key].master : null;
+  return master && master !== name ? master : null;
+}
+
+// 3x3 inverse (row-major), for mapping target pixels back to the master.
+function inverse3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det,
+    B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+    C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+// Luminance of an image at scale f, as a flat array.
+function lumaOf(img, f) {
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * f);
+  c.height = Math.round(img.naturalHeight * f);
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(img, 0, 0, c.width, c.height);
+  const px = x.getImageData(0, 0, c.width, c.height).data;
+  const L = new Float32Array(c.width * c.height);
+  for (let i = 0, k = 0; i < L.length; i++, k += 4) L[i] = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
+  let mean = 0;
+  for (const v of L) mean += v;
+  mean /= L.length;
+  let variance = 0;
+  for (const v of L) variance += (v - mean) ** 2;
+  const std = Math.sqrt(variance / L.length) || 1;
+  return { w: c.width, h: c.height, scale: f, L, mean, std };
+}
+
+// Difference of `target` from `master`, aligned with the drift (master -> target, full resolution):
+// grey where the two look alike, red where the target is brighter than the master, blue where
+// darker, in units of each image's own spread (so a change of light does not show as a change).
+async function differenceCanvas(target, master, matrix) {
+  const MAX_PX = 2000; // computed at this size at most: the overlay is scaled up in the window
+  const [ti, mi] = await Promise.all([loadImage(target), loadImage(master)]);
+  const scale = (img) => Math.min(1, MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
+  const t = lumaOf(ti, scale(ti)), m = lumaOf(mi, scale(mi));
+  const inv = matrix ? inverse3(matrix) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const [a, b, c, d, e, f, g, h, i] = inv;
+  const out = document.createElement("canvas");
+  out.width = t.w;
+  out.height = t.h;
+  const ctx = out.getContext("2d");
+  const data = ctx.createImageData(t.w, t.h);
+  const px = data.data;
+  for (let y = 0; y < t.h; y++) {
+    for (let x = 0; x < t.w; x++) {
+      const k = y * t.w + x;
+      const base = t.L[k];
+      // target pixel (full resolution) -> master pixel (full resolution) -> master at its scale
+      const X = (x + 0.5) / t.scale, Y = (y + 0.5) / t.scale;
+      const den = g * X + h * Y + i;
+      const mx = Math.floor(((a * X + b * Y + c) / den) * m.scale);
+      const my = Math.floor(((d * X + e * Y + f) / den) * m.scale);
+      let r = base, gr = base, bl = base;
+      if (mx < 0 || my < 0 || mx >= m.w || my >= m.h) {
+        r = gr = bl = base * 0.35; // no master there: dimmed
+      } else {
+        const dz = (base - t.mean) / t.std - (m.L[my * m.w + mx] - m.mean) / m.std;
+        if (Math.abs(dz) > 0.75) {
+          const alpha = Math.min(0.9, 0.3 + (Math.abs(dz) - 0.75) / 1.5);
+          const [cr, cg, cb] = dz > 0 ? [255, 40, 40] : [60, 120, 255];
+          r = base * (1 - alpha) + cr * alpha;
+          gr = base * (1 - alpha) + cg * alpha;
+          bl = base * (1 - alpha) + cb * alpha;
+        }
+      }
+      const o = k * 4;
+      px[o] = r; px[o + 1] = gr; px[o + 2] = bl; px[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  return { canvas: out, scale: t.scale };
+}
+
+// Recomputes the difference of the window's image with its master (the drift from the series).
+async function refreshDifference(pane) {
+  const name = pane.name;
+  const master = masterOf(name);
+  if (!master) {
+    pane.overlay = null;
+    pane.render();
+    msg("no master to compare with: set one (Master = this image)", { level: "warn" });
+    return;
+  }
+  const key = seriesOf(name);
+  const detail = await api("GET", "/api/series/" + encodeURIComponent(key));
+  const row = detail.images.find((im) => im.name === name);
+  const drift = row && row.drift ? row.drift.matrix : null;
+  const result = await differenceCanvas(name, master, drift);
+  if (!pane.compare || pane.name !== name) return; // turned off, or another image since
+  pane.overlay = result.canvas;
+  pane.overlayScale = result.scale;
+  pane.render();
+  if (!drift) msg("no drift fitted for this image: the difference is not aligned", { level: "warn" });
+}
+
+// D: the difference with the master, in the active window.
+function toggleDifference() {
+  const pane = activePane();
+  pane.compare = !pane.compare;
+  if (!pane.compare) { pane.overlay = null; pane.updateHead(); pane.render(); msg("difference off"); return Promise.resolve(); }
+  pane.updateHead();
+  return refreshDifference(pane).then(() => msg("difference with the master: red brighter, blue darker (D: back)", { level: "ok" }));
+}
+
+// S: the active window shows the master instead of its image; S again goes back.
+function toggleSwap() {
+  const pane = activePane();
+  if (pane.swapFrom) {
+    const back = pane.swapFrom;
+    pane.swapFrom = null;
+    return openImage(back, true, pane);
+  }
+  const master = masterOf(pane.name);
+  if (!master) { msg("no master to show: set one (Master = this image)", { level: "warn" }); return Promise.resolve(); }
+  const from = pane.name;
+  return openImage(master, true, pane).then(() => { pane.swapFrom = from; pane.updateHead(); });
+}
+
 // B: the series master in another window, beside the active image (which keeps its window).
 function showMasterBeside() {
   const pane = activePane();
@@ -2792,11 +3027,12 @@ function renderReview() {
   $("rail-pending").hidden = !total;
   $("rail-pending").textContent = total > 99 ? "99+" : String(total);
   const inSeries = S.scope && S.series[S.scope] ? `, ${S.series[S.scope].pending} in ${S.scope}` : "";
-  $("review-count").textContent = epoch
+  const reviewText = epoch
     ? `${entries.length} in this image${inSeries}, ${total} in all`
     : S.label
       ? `${entries.length} for ${S.label}${inSeries}, ${total} in all points`
       : `${total} in all points`;
+  $("review-count").textContent = S.revSel.size ? `${reviewText} · ${S.revSel.size} selected` : reviewText;
   $("btn-accept-all").disabled = $("btn-reject-all").disabled = !entries.length;
   if (!entries.length) {
     const li = document.createElement("li");
