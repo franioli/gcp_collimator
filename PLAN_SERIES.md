@@ -144,6 +144,28 @@ needs no change for the propagation itself.
 Possible later: "same epoch, other series" in window 2 (pair `p2` and `p3`
 images by the timestamp in the name). Not planned.
 
+## 8. Parallel matching (to do)
+
+Series matching is a loop over target images, and each target is independent
+once its reference and drift are known. The wide search per epoch and the
+local search per point can run on a thread pool, one task per target image.
+
+- Split `_match_series` so that the drift of a target is computed first, then
+  its points are matched in parallel; the drift of an epoch never depends on
+  another epoch of the same run (the bank does read other epochs, so it reads
+  them only from the project as it was at the start of the run).
+- Only one thread writes to `Project` (matches and observations); workers
+  return `Match` records, merged in the order of the image list, so the result
+  does not depend on the thread count.
+- Progress and Cancel: the counter and the cancel check stay in the main
+  thread; a cancelled run keeps the targets already merged.
+- OpenCV releases the GIL in its C code, so threads should help; measure on
+  Belvedere (one series, 248 images) before choosing processes instead.
+- A `workers` option (default: the number of cores, capped at 8) in the
+  matching settings and the CLI `match` command.
+
+Tests: the same report with 1 and 4 workers on a small synthetic series.
+
 ## 6. Not doing
 
 - A separate *Template matching* tab.

@@ -8,6 +8,7 @@ The most important things to do, in order. Details, and the longer-term ideas
    in a browser; choose the warp plane per point; re-triangulate with all matches;
    validate on real data (bank, masks, thresholds, the border cases); single-click
    wide-baseline pairs (Belvedere: 0-2 of 7) need several measurements or a feature matcher.
+- **Parallel series matching:** run the point-image pairs of a series on several threads (or processes, since the OpenCV calls release the GIL only partly), so a long series (248 images, Belvedere) runs faster. Keep the progress count, Cancel and the deterministic order of the results; details in [PLAN_SERIES.md](PLAN_SERIES.md) section 8.
 - in the csv export, sort the rows by image, not by marker (or even better, create a option button for the export to choose the sorting method).
 - possibility to add the maker world coordinates in the GUI (in addition to csv import) for prediction and for export in the csv file
 - **Interoperability with other software:** OpenDroneMap, Ames Stereo Pipeline,

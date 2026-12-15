@@ -316,3 +316,31 @@ def test_series_detail_and_epoch_review(tmp_path):
     bad = [{"label": "A", "image": "p3/1.jpg"}]
     r = client.post("/api/match/review", json={"items": bad, "status": "rejected"})
     assert r.status_code == 404
+
+
+def test_series_detail_is_valid_json_without_inliers(tmp_path):
+    from gcp_collimator.project import Drift, Match, Point
+
+    for key in ("p2", "p3"):
+        (tmp_path / key).mkdir()
+        for i in range(2):
+            Image.new("RGB", (40, 30)).save(tmp_path / key / f"{i}.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    project.series_masters["p2"] = "p2/0.jpg"
+    # a drift that no pair agrees with: its rms is NaN
+    project.drift["p2/1.jpg"] = {
+        "p2/0.jpg": Drift(
+            "translation", [1.0, 0, 0, 0, 1, 0, 0, 0, 1], 1, 0, float("nan")
+        )
+    }
+    project.points["A"] = Point("A")
+    project.points["A"].matches["p2/1.jpg"] = Match(
+        uv=(1.0, 1.0), status="pending", peak_ratio=float("nan")
+    )
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    r = client.get("/api/series/p2")
+    assert b"NaN" not in r.get_data()
+    assert r.get_json()["pending"][0]["peak_ratio"] is None
+    drift = next(i for i in r.get_json()["images"] if i["name"] == "p2/1.jpg")["drift"]
+    assert drift["rms_px"] is None and drift["n_inliers"] == 0

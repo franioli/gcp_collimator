@@ -153,10 +153,10 @@
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
-            <th title="image of the series (M: master); click to open">Image</th>
-            <th class="num" title="points measured in this image">Img</th>
-            <th class="num" title="matches waiting for review">Pend.</th>
-            <th title="motion between the master and this image, fitted from the matched points">Drift to master</th>
+            <th data-key="name" title="image of the series (M: master); click to open">Image</th>
+            <th data-key="markers" class="num" title="points measured in this image (manual measurements and accepted matches)">Markers</th>
+            <th data-key="pending" class="num" title="matches waiting for review">Pend.</th>
+            <th data-key="drift" title="shift of the image centre from the master, fitted from the matched points: x, y [px]; then points the fit agrees with, rms">Drift to master</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -167,6 +167,16 @@
       <div id="review-mode-row" class="small">
         <label class="option"><input type="radio" name="review-mode" value="point" checked> by point</label>
         <label class="option"><input type="radio" name="review-mode" value="epoch"> by epoch</label>
+      </div>
+      <div id="review-sort-row" class="small">
+        <label class="option">sort by
+          <select id="review-sort" aria-label="Sort the review list">
+            <option value="name">name</option>
+            <option value="score">score</option>
+            <option value="ratio">ratio</option>
+          </select>
+        </label>
+        <button type="button" id="review-dir" class="secondary" title="Reverse the order">↑</button>
       </div>
       <p class="muted small"><b>Y</b> accepts, <b>X</b> rejects, <b>]</b> / <b>[</b> jump between
         images to review. Ctrl / Shift+click select several.</p>

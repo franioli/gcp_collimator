@@ -504,3 +504,5 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 #scope-points tbody tr, #scope-epochs tbody tr { cursor: pointer; }
 #scope-points tbody tr.active td:first-child, #scope-epochs tbody tr.active td:first-child { box-shadow: inset 3px 0 var(--accent); }
 #review-mode-row { display: flex; gap: 14px; margin: 2px 0 4px; }
+#review-sort-row { display: flex; gap: 8px; align-items: center; margin: 2px 0 4px; }
+#review-dir { padding: 1px 8px; }

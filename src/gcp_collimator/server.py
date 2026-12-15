@@ -59,6 +59,11 @@ logger = logging.getLogger(__name__)
 _HAS_CV2 = importlib.util.find_spec("cv2") is not None
 
 
+def json_num(v: float) -> float | None:
+    """A number for JSON: NaN and infinities (not valid JSON) become None."""
+    return v if v == v and abs(v) != float("inf") else None
+
+
 class Session:
     """State shared by the request handlers.
 
@@ -191,7 +196,7 @@ class Session:
                     else {
                         "kind": drift.kind,
                         "matrix": drift.matrix,
-                        "rms_px": drift.rms_px,
+                        "rms_px": json_num(drift.rms_px),
                         "n": drift.n,
                         "n_inliers": drift.n_inliers,
                     },
@@ -215,8 +220,8 @@ class Session:
                 {
                     "label": p.label,
                     "image": n,
-                    "score": m.score,
-                    "peak_ratio": m.peak_ratio,
+                    "score": json_num(m.score),
+                    "peak_ratio": json_num(m.peak_ratio),
                     "reason": m.reason,
                 }
                 for n, m in p.matches.items()
@@ -315,16 +320,12 @@ class Session:
 
 def _match_json(m: Match) -> dict[str, Any]:
     """A match for the UI (NaN becomes null: JSON has no NaN)."""
-
-    def num(v: float) -> float | None:
-        return v if v == v and abs(v) != float("inf") else None
-
     return {
         "x": m.uv[0],
         "y": m.uv[1],
         "status": m.status,
-        "score": num(m.score),
-        "peak_ratio": num(m.peak_ratio),
+        "score": json_num(m.score),
+        "peak_ratio": json_num(m.peak_ratio),
         "reference": m.reference,
         "method": m.method,
         "flags": m.flags,

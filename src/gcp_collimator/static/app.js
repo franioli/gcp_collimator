@@ -18,6 +18,8 @@ const S = {
   revSel: new Set(), revAnchor: null, // pending matches selected in the Review list
   focus: null, // table last clicked ("points" / "images"): Canc acts on its selection
   view: "points", // side panel shown
+  revSort: { key: "name", dir: 1 }, // Review list order: name (image, or point by epoch), score or ratio
+  epochSort: { key: "name", dir: 1 }, // Epochs table: name, markers, pending or drift
   scope: null, // series the Series tab works on ("" : oriented images, no series); null: not chosen yet
   scopeData: null, scopeToken: 0, // /api/series/<scope>: images, points and pending matches of it
   lastFollowed: null, // active image the scope last followed
@@ -845,6 +847,7 @@ function pointFlags(s) {
 function markSortHeader(table, sort) {
   for (const th of table.querySelectorAll("th[data-key]")) {
     const label = th.querySelector(".th-label");
+    if (!label) continue; // columns not set up yet (the table is drawn before setupColumns runs)
     label.textContent = label.textContent.replace(/ [▲▼]$/, "");
     if (th.dataset.key === sort.key) label.textContent += sort.dir > 0 ? " ▲" : " ▼";
   }
@@ -1229,6 +1232,15 @@ async function selectAllImages() {
   await showSelectedImages();
 }
 
+// Ctrl+A in the Review list: every entry of the list (the shown order), not the points.
+function selectAllReview() {
+  const keys = reviewEntries().map((e) => e.key);
+  S.revSel = new Set(keys);
+  S.revAnchor = keys[0] || null;
+  renderReview();
+  msg(`${keys.length} match${keys.length === 1 ? "" : "es"} selected`);
+}
+
 function selectAllShown() {
   S.focus = "points";
   S.sel = new Set(sortedPoints().map((p) => p.label));
@@ -1267,7 +1279,7 @@ async function removeSelectedImages() {
 
 // A click outside the two tables gives Canc back to the viewer (delete the measurement).
 window.addEventListener("mousedown", (e) => {
-  if (!e.target.closest?.("#images, #points")) S.focus = null;
+  if (!e.target.closest?.("#images, #points, #review-list, #scope-epochs")) S.focus = null;
 });
 
 async function deleteSelected() {
@@ -1441,6 +1453,7 @@ const SHORTCUTS = [
     [["N", "P"], "next / previous image in the active window (also PgDn / PgUp)"],
     [["Tab", "Shift+Tab"], "next / previous window (when no button or field has the focus)"],
     [["L"], "cycle the number of windows (1 to 4)"],
+    [["B"], "show the master of the active image's series in the other window, to compare with the active image"],
     [["wheel"], "zoom"],
     [["F"], "fit the image"],
     [["1"], "zoom 1:1"],
@@ -1541,8 +1554,16 @@ window.addEventListener("keydown", (e) => {
   const st = statusOf(pane.name);
   const run = (p) => p && p.catch && p.catch((err) => msgError(err));
   switch (e.key) {
-    case "n": case "N": case "PageDown": run(openImage(step(navList(), pane.name, +1))); break;
-    case "p": case "P": case "PageUp": run(openImage(step(navList(), pane.name, -1))); break;
+    case "n": case "N": case "PageDown":
+      if (S.focus === "epochs") run(epochStep(+1));
+      else if (reviewHasSelection()) run(reviewStep(+1));
+      else run(openImage(step(navList(), pane.name, +1)));
+      break;
+    case "p": case "P": case "PageUp":
+      if (S.focus === "epochs") run(epochStep(-1));
+      else if (reviewHasSelection()) run(reviewStep(-1));
+      else run(openImage(step(navList(), pane.name, -1)));
+      break;
     case "j": case "J": { const l = step(labels, S.label, +1); if (l) run(selectPoint(l)); break; }
     case "k": case "K": { const l = step(labels, S.label, -1); if (l) run(selectPoint(l)); break; }
     case "v": case "V": setFollow(!W.follow); break;
@@ -1561,7 +1582,10 @@ window.addEventListener("keydown", (e) => {
       break;
     case "a": case "A":
       if (!(e.ctrlKey || e.metaKey)) { toggleAutoTone(); break; }
-      if (S.focus === "images") run(selectAllImages()); else selectAllShown();
+      if (S.focus === "images") run(selectAllImages());
+      else if (S.focus === "review") selectAllReview();
+      else if (S.focus === "epochs") run(selectAllEpochs());
+      else selectAllShown();
       break;
     case ",": rotateActive(-1); break;
     case ".": rotateActive(+1); break;
@@ -1580,6 +1604,7 @@ window.addEventListener("keydown", (e) => {
       break;
     case "Tab": setActive((W.active + (e.shiftKey ? -1 : 1) + W.layout) % W.layout); break;
     case "l": case "L": setLayout(W.layout % MAX_PANES + 1); break;
+    case "b": case "B": run(showMasterBeside()); break;
     case "f": case "F": pane.fit(); break;
     case "1": {
       const p = W.hover && W.hover.cursor && W.hover.root.offsetParent ? W.hover : pane;
@@ -2339,33 +2364,84 @@ function renderScopePoints() {
   }
 }
 
+// Shift [px] of the image centre from the master, from the drift matrix; the residual
+// alone is 0 for a single point pair. Null without a drift.
+function driftShift(im) {
+  if (!im.drift) return null;
+  const m = im.drift.matrix, size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
+  const w = m[6] * cx + m[7] * cy + m[8];
+  const dx = (m[0] * cx + m[1] * cy + m[2]) / w - cx, dy = (m[3] * cx + m[4] * cy + m[5]) / w - cy;
+  return { dx, dy, size: Math.hypot(dx, dy) };
+}
+
+function epochValue(im, key) {
+  if (key === "markers") return im.measured;
+  if (key === "pending") return im.pending;
+  if (key === "drift") { const s = driftShift(im); return s ? s.size : null; }
+  return im.name;
+}
+
+// Epochs of the scope's series in the order of the table.
+function sortedEpochs() {
+  const d = S.scopeData;
+  if (!d || d.key !== S.scope) return [];
+  const { key, dir } = S.epochSort;
+  // no value sorts last, whatever the direction
+  return [...d.images].sort((a, b) => {
+    const va = epochValue(a, key), vb = epochValue(b, key);
+    if (va == null || vb == null) return (va == null) - (vb == null) || byLabel(a.name, b.name);
+    const c = typeof va === "string" ? byLabel(va, vb) : va - vb;
+    return (c || byLabel(a.name, b.name)) * dir;
+  });
+}
+
+// PageUp / PageDown in the Epochs table: the next / previous epoch in its order.
+function epochStep(delta) {
+  const names = sortedEpochs().map((im) => im.name);
+  if (!names.length) return Promise.resolve();
+  const i = names.indexOf(activePane().name);
+  const next = names[(((i < 0 ? (delta > 0 ? -1 : 0) : i) + delta) % names.length + names.length) % names.length];
+  return openImage(next);
+}
+
 function renderScopeEpochs() {
   const body = $("scope-epochs").tBodies[0];
   body.replaceChildren();
+  markSortHeader($("scope-epochs"), S.epochSort);
   const d = S.scopeData;
   if (!d || d.key !== S.scope) return;
   const current = activePane().name;
-  for (const im of d.images) {
+  const chosen = new Set(S.imgSel); // Ctrl+A in this table: the epochs fill the windows
+  for (const im of sortedEpochs()) {
     const tr = document.createElement("tr");
-    tr.className = im.name === current ? "active" : "";
+    tr.className = (im.name === current ? "active " : "") + (chosen.has(im.name) ? "sel" : "");
     const name = im.name.split("/").pop().replace(/\.[^.]+$/, "") + (im.name === d.master ? " (M)" : "");
     cell(tr, name, "name").title = im.name;
     cell(tr, im.measured || "", "num " + (im.measured ? "" : "muted"));
     cell(tr, im.pending || "", "num " + (im.pending ? "pending" : "muted"));
     const dr = im.drift;
-    // shift of the image centre, the residual alone is 0 for a single point pair
+    const shift = driftShift(im);
     let text = "";
-    if (dr) {
-      const m = dr.matrix, size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
-      const w = m[6] * cx + m[7] * cy + m[8];
-      const dx = (m[0] * cx + m[1] * cy + m[2]) / w - cx, dy = (m[3] * cx + m[4] * cy + m[5]) / w - cy;
-      text = `${dr.kind} ${dx >= 0 ? "+" : ""}${fmt(dx, 1)}, ${dy >= 0 ? "+" : ""}${fmt(dy, 1)} px · ${dr.n_inliers}/${dr.n} pts · rms ${fmt(dr.rms_px, 1)}`;
+    if (dr && shift) {
+      text = `${dr.kind} ${shift.dx >= 0 ? "+" : ""}${fmt(shift.dx, 1)}, ${shift.dy >= 0 ? "+" : ""}${fmt(shift.dy, 1)} px · ${dr.n_inliers}/${dr.n} pts · rms ${fmt(dr.rms_px, 1)}`;
     }
     cell(tr, text, "small muted").title = "shift of the image centre from the master (px), points the fit agrees with, rms of the fit residuals (0 with one point: nothing to disagree with)";
-    tr.onclick = () => openImage(im.name).catch((err) => msgError(err));
+    tr.onclick = () => { S.focus = "epochs"; openImage(im.name).catch((err) => msgError(err)); };
     body.append(tr);
   }
 }
+
+// Ctrl+A in the Epochs table: every epoch of the series fills the windows, in table order.
+async function selectAllEpochs() {
+  const names = S.scopeData && S.scopeData.key === S.scope ? S.scopeData.images.map((im) => im.name) : [];
+  S.imgSel = new Set(names);
+  S.imgAnchor = names[0] || null;
+  await showSelectedImages();
+  renderScopeEpochs();
+}
+
+setupColumns($("scope-epochs"));
+onSortClick($("scope-epochs"), S.epochSort, renderScopeEpochs);
 
 function updateMasterButton() {
   const name = activePane().name;
@@ -2537,8 +2613,9 @@ async function reviewSelected(status) {
 // Review list click: plain selects one entry and shows it; Ctrl toggles; Shift selects a range.
 // An entry is an image name (by point) or a point label (by epoch).
 async function clickReview(e, key) {
+  S.focus = "review";
   const epoch = reviewMode() === "epoch";
-  const order = epoch ? epochEntries().map((m) => m.label) : pendingEntries().map(([n]) => n);
+  const order = reviewEntries().map((e) => e.key);
   if (e.shiftKey && S.revAnchor && order.includes(S.revAnchor)) {
     const a = order.indexOf(S.revAnchor), b = order.indexOf(key);
     S.revSel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
@@ -2571,6 +2648,36 @@ function pendingNeighbour(name, delta) {
     if (has(n)) return n;
   }
   return null;
+}
+
+// B: the series master in another window, beside the active image (which keeps its window).
+function showMasterBeside() {
+  const pane = activePane();
+  const key = seriesOf(pane.name);
+  if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return Promise.resolve(); }
+  const master = S.series[key].master;
+  if (!master) { msg(`${key}: set a master first (Master = this image)`, { level: "warn" }); return Promise.resolve(); }
+  if (master === pane.name) { msg("The active image is the master of its series", { level: "warn" }); return Promise.resolve(); }
+  if (W.layout < 2) setLayout(2, false);
+  const other = PANES[pane.index === 0 ? 1 : 0];
+  return openImage(master, false, other).then(() => {
+    setActive(pane.index);
+    msg(`master ${shortPath(master)} shown beside the active image`, { level: "ok" });
+  });
+}
+
+// PageUp / PageDown while a review entry is selected: move through the Review list, not the images.
+function reviewHasSelection() {
+  return S.view === "matching" && S.revSel.size > 0;
+}
+
+// Selects the entry after (delta +1) or before the last one clicked in the Review list, and shows it.
+function reviewStep(delta) {
+  const keys = reviewEntries().map((e) => e.key);
+  if (!keys.length) return Promise.resolve();
+  const i = keys.indexOf(S.revAnchor);
+  const next = keys[(((i < 0 ? (delta > 0 ? -1 : 0) : i) + delta) % keys.length + keys.length) % keys.length];
+  return clickReview({}, next);
 }
 
 // ] and [: go to the next / previous image with a pending match, without deciding.
@@ -2615,6 +2722,26 @@ async function reviewAll(status) {
   msg(doneText(names.length, status), { level: "ok" });
 }
 
+// Entries of the Review list in its sort order: {key, m, label, image}; key is the image
+// (by point) or the point label (by epoch), what a click selects.
+function reviewEntries() {
+  const epoch = reviewMode() === "epoch";
+  const entries = epoch
+    ? epochEntries().map((m) => ({ key: m.label, m, label: m.label, image: m.image }))
+    : pendingEntries().map(([name, m]) => ({ key: name, m, label: S.label, image: name }));
+  const { key, dir } = S.revSort;
+  const value = (e) => (key === "score" ? e.m.score : key === "ratio" ? e.m.peak_ratio : null);
+  return entries.sort((a, b) => {
+    const va = value(a), vb = value(b);
+    // no value sorts last, whatever the direction
+    if (va == null || vb == null || Number.isNaN(va) || Number.isNaN(vb)) {
+      const missing = (va == null || Number.isNaN(va)) - (vb == null || Number.isNaN(vb));
+      return missing || byLabel(a.key, b.key);
+    }
+    return (va - vb || byLabel(a.key, b.key)) * dir;
+  });
+}
+
 // Pending matches of the active point (in the scope's series), in name order.
 function pendingEntries() {
   return Object.entries(pendingOf())
@@ -2653,9 +2780,7 @@ function renderReview() {
   const list = $("review-list");
   list.replaceChildren();
   const epoch = reviewMode() === "epoch";
-  const entries = epoch
-    ? epochEntries().map((m) => ({ key: m.label, m, label: m.label, image: m.image }))
-    : pendingEntries().map(([name, m]) => ({ key: name, m, label: S.label, image: name }));
+  const entries = reviewEntries();
   S.revSel = new Set([...S.revSel].filter((k) => entries.some((e) => e.key === k)));
   $("btn-accept-sel").disabled = $("btn-reject-sel").disabled = !S.revSel.size;
   $("btn-accept-sel").textContent = `Accept ${S.revSel.size || ""} selected`.replace("  ", " ");
@@ -2696,6 +2821,13 @@ $("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => togg
 $("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchScope(false)).catch((err) => msgError(err));
 $("btn-match-all").onclick = () => withBusy("btn-match-all", "Matching…", () => matchScope(true)).catch((err) => msgError(err));
 $("scope-select").onchange = (e) => { e.target.blur(); setScope(e.target.value); };
+$("review-sort").onchange = (e) => { e.target.blur(); S.revSort.key = e.target.value; renderReview(); };
+$("review-dir").onclick = (e) => {
+  e.currentTarget.blur();
+  S.revSort.dir = -S.revSort.dir;
+  e.currentTarget.textContent = S.revSort.dir > 0 ? "↑" : "↓";
+  renderReview();
+};
 $("series-filter").onchange = (e) => { e.target.blur(); renderImages(); };
 for (const r of document.querySelectorAll('#review-mode-row input')) r.onchange = () => { r.blur(); S.revSel = new Set(); S.revAnchor = null; renderReview(); };
 $("btn-accept-sel").onclick = () => withBusy("btn-accept-sel", "Accepting…", () => reviewSelected("accepted")).catch((err) => msgError(err));
