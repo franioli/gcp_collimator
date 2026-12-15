@@ -130,7 +130,7 @@ them taller):
 
 | Tab | Options |
 |---|---|
-| Project | project type (auto / series / block); project CRS (only for a georeferenced reconstruction; written by the formats that carry it). |
+| Project | project type (auto / series / block); project CRS (shown when the project has world coordinates or a georeferenced reconstruction; names the X, Y, Z values; written by the formats that carry it). |
 | Viewer | linked zoom (*around the selected marker*: selecting a marker or an image centres the windows on it, default for block projects; *around the mouse offset*, experimental; or *off*, the view does not change, default for series projects; also in the toolbar, *Link zoom*, which shares the setting); show only the images that may see the point; keep the ground scale across focal lengths (the last two need a reconstruction). |
 | Display | brightness, contrast, gamma, histogram stretch; display only. |
 | Matching | method, policy, rejected before, template warp, search band, back-check limit, template bank, masks folder (see the matching guide). Only with the `[match]` extra. |
