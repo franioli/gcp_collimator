@@ -53,7 +53,10 @@ Omit an extra you do not need: plain images work with neither.
     each point should appear in the other images.
   - *Series*: images of **one fixed camera at several epochs**, one folder per
     camera (`p2/…`, `p3/…`); no orientation needed. A series project shows an
-    extra *Series* panel.
+    extra *Series* tab.
+  - The type is *auto* (series if a sub-folder has two or more images) unless set in
+    Settings → Project or with `--project-type auto|series|block` on the command line;
+    it is saved in the project.
 - **Matches.** Points found by template matching are kept apart from your
   measurements until you accept them: see the [matching guide](matching_guide.md).
 
@@ -96,7 +99,7 @@ With no images loaded, the viewer shows a **start screen**: *Open project…*,
 *Load images…* and the recent projects of this browser (× removes one from the list;
 the file is not touched).
 
-The **rail** on the far left switches the side panel: **Points**, **Match** (only
+The **rail** on the far left switches the side panel: **Points**, **Series** (called **Match** without series; only
 when template matching is installed, the `[match]` extra; a yellow badge counts the
 pending matches) and **Export**; at the bottom **Settings** and **Help** (also `?`).
 
@@ -120,7 +123,7 @@ them taller):
 | Panel | What it does |
 |---|---|
 | **Points** | Add a point by label (empty label, or the **+** key: the next number of the active point's series, e.g. `gcp.027`); table with the number of images, **Pend.** (pending matches), **Reproj px**, **Max px** and **Angle°** (red: residual above 3 px, amber: intersection angle below 10°, which also colours the point name) and **World m**; filter control / check points; summary per group. Columns that mean nothing for the loaded data are hidden: the residual and angle columns without a reconstruction, World m without a georeferenced one, Pend. without matching. Below, the **Images** table of the active point: state (measured, predicted, epipolar line, pending), **Markers** (points measured in the image) and **Resid px**. Click a heading to sort (again to reverse); N / P and Ctrl+click follow this order. Select images and press Del, or *Remove … from project*, to take them out of the project: the files stay on disk, their measurements, matches and series master are dropped (asks first; cannot be undone). |
-| **Match** | *Template matching*: **R** finds the active point in the current image; progress and *Cancel* while a run goes on; the options are in Settings → Matching. *Series* (series projects only): the series found, *Master = this image*, *Match series…*. *Review*: the pending matches of the active point, accept / reject one, the selected ones (Ctrl / Shift+click, Y / X) or all of the point; correcting a match by hand turns it into a measurement. See the [matching guide](matching_guide.md). |
+| **Series** / **Match** | A workspace for **one series** at a time, chosen at the top (a project with an oriented reconstruction also lists *Oriented images (block)*; the scope follows the active image). *Master = this image* sets the epoch where templates are cut. *Template matching*: **R** finds the active point in the current image; *Match selected…* and *Match all measured…* find points in every image of the series; progress and *Cancel* while a run goes on; the options are in Settings → Matching. *Points in this series* (reference image, measured, pending, rejected; click selects, as in the Points tab) and *Epochs* (per image: measured, pending, drift to the master). *Review*: the pending matches of this series, **by point** (the active point in all epochs) or **by epoch** (all points in the active image, e.g. *Accept all of this image*); accept / reject one, the selected ones (Ctrl / Shift+click, Y / X) or all; correcting a match by hand turns it into a measurement. Images of a series carry a coloured tag in the Images table and the window headers; the *series* filter above the Images table limits it (and N / P) to one series. See the [matching guide](matching_guide.md). |
 | **Export** | *Points and measurements*: the format and *Export…*. *Quality report*: a CSV with one row per point (images, residual mean, RMS and largest, intersection angle, world error, flags) and the control / check summary. *Images*: *Copy images…* copies the images still in the project to another folder (sub-folders kept, originals untouched), optionally with a project file holding the markers of those images: a new project without the removed images. |
 
 **Settings** (rail) has four tabs:
@@ -363,7 +366,7 @@ Paths are relative to the project file when the data is within two folders up.
 | *Reconstruction not found* warning | The folder moved. Re-point it with *Load reconstruction…*. |
 | Markers import says rows were skipped | Their images are not loaded, or the names differ: use the same names or `--match-regex`. |
 | Images in a linked (symlinked) folder are not listed | The folder scan does not follow symbolic links: copy or hard-link the images. |
-| The Series panel does not appear | The project type is *block*, or the folder has no sub-folders with two or more images: see *project type* in the Images panel. |
+| The Series tab shows no series | The project type is *block*, or the folder has no sub-folders with two or more images: see *project type* in the Images panel. |
 | Edits seem to vanish | Do not change the same project from the command line while the app is open: the app saves its own copy on every edit. |
 | Nothing happens after a command | Open the log panel: warnings and errors are listed there (and in the terminal). `--log-level DEBUG` adds the detail of every match. |
 | A browser shows an old page after an update | Hard-reload (Ctrl+Shift+R). |

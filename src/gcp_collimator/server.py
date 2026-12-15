@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import threading
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,7 @@ from .project import (
     save_project,
     set_match_status,
 )
-from .refine import AcceptPolicy, match_points, params_from_preset
+from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
 from .report import report_csv
 from .series import group_series, series_key
 
@@ -56,6 +57,7 @@ logger = logging.getLogger(__name__)
 
 # Template matching needs the optional `match` extra (OpenCV).
 _HAS_CV2 = importlib.util.find_spec("cv2") is not None
+
 
 class Session:
     """State shared by the request handlers.
@@ -144,10 +146,89 @@ class Session:
         return bool(self.state_series())
 
     def state_series(self) -> dict[str, dict[str, Any]]:
-        """Series of the image folder: number of images and master image."""
+        """Series of the image folder: images, master image, pending matches."""
+        pending = Counter(
+            series_key(name)
+            for p in self.project.points.values()
+            for name, m in p.matches.items()
+            if m.status == "pending"
+        )
         return {
-            key: {"n": len(members), "master": self.project.series_masters.get(key)}
+            key: {
+                "n": len(members),
+                "master": self.project.series_masters.get(key),
+                "pending": pending[key],
+            }
             for key, members in group_series(im["name"] for im in self.images).items()
+        }
+
+    def series_detail(self, key: str) -> dict[str, Any] | None:
+        """Images, points and pending matches of one series; None if unknown.
+
+        Counts are for this series only. A point's `reference` is the image its
+        templates would be cut from (`refine.series_reference`), None if the
+        point is not measured in the series.
+        """
+        members = group_series(self.names).get(key)
+        if members is None:
+            return None
+        master = self.project.series_masters.get(key)
+        masters = set(self.project.series_masters.values())
+        inside = set(members)
+        points = list(self.project.points.values())
+        images = []
+        for name in members:
+            drift = (self.project.drift.get(name) or {}).get(master or "")
+            statuses = [p.matches[name].status for p in points if name in p.matches]
+            images.append(
+                {
+                    "name": name,
+                    "measured": sum(name in p.observations for p in points),
+                    "pending": statuses.count("pending"),
+                    "rejected": statuses.count("rejected"),
+                    "drift": None
+                    if drift is None
+                    else {
+                        "kind": drift.kind,
+                        "matrix": drift.matrix,
+                        "rms_px": drift.rms_px,
+                        "n": drift.n,
+                        "n_inliers": drift.n_inliers,
+                    },
+                }
+            )
+        rows = []
+        pending = []
+        for p in points:
+            mine = [m for n, m in p.matches.items() if n in inside]
+            rows.append(
+                {
+                    "label": p.label,
+                    "check": p.check,
+                    "reference": series_reference(p, members, None, masters),
+                    "measured": sum(n in inside for n in p.observations),
+                    "pending": sum(m.status == "pending" for m in mine),
+                    "rejected": sum(m.status == "rejected" for m in mine),
+                }
+            )
+            pending += [
+                {
+                    "label": p.label,
+                    "image": n,
+                    "score": m.score,
+                    "peak_ratio": m.peak_ratio,
+                    "reason": m.reason,
+                }
+                for n, m in p.matches.items()
+                if n in inside and m.status == "pending"
+            ]
+        return {
+            "key": key,
+            "master": master,
+            "n": len(members),
+            "images": images,
+            "points": rows,
+            "pending": pending,
         }
 
     def _index_images(self) -> None:
@@ -745,6 +826,15 @@ def create_app(session: Session) -> Flask:
         MEMORY.clear()
         return jsonify(ok=True)
 
+    @app.get("/api/series/<path:key>")
+    def series_info(key: str) -> Response:
+        """Images, points and pending matches of one series (counts per series)."""
+        with session.lock:
+            detail = session.series_detail(key)
+        if detail is None:
+            abort(404, f"no series {key}")
+        return jsonify(detail)
+
     @app.post("/api/series/master")
     def set_master() -> Response:
         """Set or clear the master image of a series.
@@ -773,23 +863,26 @@ def create_app(session: Session) -> Flask:
     def review_match() -> Response:
         """Accept, reject or reset matches of a point.
 
-        Body: `label`, `status`, and `image` (one name) or `images` (several).
+        Body: `label`, `status`, and `image` (one name) or `images` (several);
+        or `items`, a list of `{"label", "image"}` for several points at once
+        (the epoch review). Nothing changes if one of them has no match.
         """
         body = request.get_json(force=True)
-        names = [str(n) for n in body.get("images") or [body["image"]]]
+        status = str(body["status"])
+        if "items" in body:
+            items = [(str(i["label"]), str(i["image"])) for i in body["items"]]
+        else:
+            names = [str(n) for n in body.get("images") or [body["image"]]]
+            items = [(str(body["label"]), n) for n in names]
         with session.lock:
-            label = str(body["label"])
-            if label not in session.project.points:
-                abort(404)
-            point = session.project.points[label]
-            if any(n not in point.matches for n in names):
-                abort(404, "no match of this point in some of the images")
-            for name in names:
-                set_match_status(point, name, str(body["status"]))
-            what = names[0] if len(names) == 1 else f"{len(names)} images"
-            logger.info("review: %s in %s %s", label, what, body["status"])
+            points = session.project.points
+            if any(lb not in points or n not in points[lb].matches for lb, n in items):
+                abort(404, "no match of a point in some of the images")
+            for label, name in items:
+                set_match_status(points[label], name, status)
+            logger.info("review: %d match(es) %s", len(items), status)
             session.save()
-            return jsonify(session.point_detail(label))
+            return jsonify(session.point_detail(items[0][0]) if items else {})
 
     def export_request(body: Any) -> tuple[str, str, str, list[str]]:
         """Format name, file name, text and warnings of an export request."""

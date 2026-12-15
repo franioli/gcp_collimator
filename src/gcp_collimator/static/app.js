@@ -8,6 +8,7 @@ const encPath = (name) => name.split("/").map(encodeURIComponent).join("/");
 const byLabel = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const RESIDUAL_WARN_PX = 3;
 const CHECK_COLOR = "#c586ff"; // check points: held out of any adjustment
+const SERIES_COLORS = ["#4fa3ff", "#ffa94d", "#69db7c", "#f783ac", "#b197fc", "#ffd43b", "#38d9a9", "#ff8787"];
 
 const S = {
   images: [], byName: {}, points: [], summary: { control: {}, check: {} }, oriented: false,
@@ -16,6 +17,10 @@ const S = {
   imgSel: new Set(), imgAnchor: null, // images selected in the Images table: they fill the windows in order
   revSel: new Set(), revAnchor: null, // pending matches selected in the Review list
   focus: null, // table last clicked ("points" / "images"): Canc acts on its selection
+  view: "points", // side panel shown
+  scope: null, // series the Series tab works on ("" : oriented images, no series); null: not chosen yet
+  scopeData: null, scopeToken: 0, // /api/series/<scope>: images, points and pending matches of it
+  lastFollowed: null, // active image the scope last followed
 };
 
 // ---------------------------------------------------------------- server API
@@ -226,7 +231,10 @@ class Pane {
     this.head.className = "pane-head";
     this.nameTag = document.createElement("span");
     this.nameTag.className = "pane-name";
-    this.head.append(this.nameTag);
+    this.chip = document.createElement("span");
+    this.chip.className = "chip";
+    this.chip.hidden = true;
+    this.head.append(this.chip, this.nameTag);
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.root.append(this.head, this.canvas);
@@ -361,6 +369,13 @@ class Pane {
     const label = imagePathLabel(this.name);
     if (this.nameTag.textContent !== label.short) this.nameTag.textContent = label.short;
     this.nameTag.title = label.full;
+    const key = this.name && S.byName[this.name] ? S.byName[this.name].series : null;
+    const color = key && seriesColor(key);
+    this.chip.hidden = !color;
+    if (color) {
+      if (this.chip.textContent !== key) this.chip.textContent = key;
+      this.chip.style.background = color;
+    }
   }
 
   // The visible part of the image, through the view transform (turns included).
@@ -737,7 +752,9 @@ function imageSortValue(name, key) {
 // Images listed for the active point, in table order (also the N/P navigation order).
 function navList() {
   const filter = S.oriented && $("only-visible").checked && hasAnyInfo();
+  const only = navSeries();
   const names = S.images.filter((im) => {
+    if (only && im.series !== only) return false;
     if (!filter || !im.oriented) return true;
     const st = statusOf(im.name);
     return st.measured || st.predicted || (st.epipolar && st.epipolar.length);
@@ -970,6 +987,7 @@ function renderPoints() {
     tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
   }
+  renderScopePoints();
   renderWorkflowHints();
 }
 
@@ -981,12 +999,17 @@ function renderImages() {
   const rm = $("btn-remove-images");
   rm.hidden = !S.imgSel.size;
   rm.textContent = `Remove ${S.imgSel.size} from project…`;
+  followScope();
   updateMasterButton();
+  renderScopeEpochs();
+  if (reviewMode() === "epoch") renderReview(); // the epoch is the active image
   markSortHeader($("images"), IMG_SORT);
   const body = $("images").tBodies[0];
   body.replaceChildren();
   const shown = new Set(visiblePanes().map((p) => p.name));
-  for (const name of navList()) {
+  const listed = navList();
+  $("images-count").textContent = listed.length === S.images.length ? `${S.images.length}` : `${listed.length} of ${S.images.length}`;
+  for (const name of listed) {
     const st = statusOf(name);
     const tr = document.createElement("tr");
     tr.className = (name === activePane().name ? "active" : shown.has(name) ? "shown" : "") + (S.imgSel.has(name) ? " sel" : "");
@@ -1004,7 +1027,10 @@ function renderImages() {
       tr.classList.add("dim"); state = "not oriented";
     }
     // the table shows the bare image name; the full path (folder included) is the tooltip
-    cell(tr, name.split("/").pop().replace(/\.[^.]+$/, ""), "name").title = name;
+    const nameCell = cell(tr, name.split("/").pop().replace(/\.[^.]+$/, ""), "name");
+    nameCell.title = name;
+    const chip = seriesChip(S.byName[name].series);
+    if (chip) nameCell.prepend(chip);
     cell(tr, state, cls);
     const markers = markersIn(name);
     cell(tr, markers, "num " + (markers ? "" : "muted"));
@@ -1694,7 +1720,7 @@ function renderWorkflowHints() {
   const hasImages = S.images.length > 0;
   const hasReconstruction = !!S.sources.reconstruction;
   const hasPoints = S.points.length > 0;
-  const hasSeries = Object.keys(S.series || {}).length > 0;
+  const hasSeries = scopes().length > 0;
   const pendingTotal = S.points.reduce((n, p) => n + (p.pending || 0), 0);
   const measuredTotal = S.points.reduce((n, p) => n + Object.keys(p.observations || {}).length, 0);
 
@@ -1717,10 +1743,10 @@ function renderWorkflowHints() {
   $("series-hint").textContent = !S.seriesMode
     ? ""
     : hasSeries
-      ? "Flow: set policy, choose a master image, then run Match series…"
+      ? "Flow: set the master, select points, then Match selected…"
       : "No series folders detected (expected names like p2/…).";
 
-  $("review-hint").textContent = pendingTotal ? "" : "No pending matches: press R in an image, or Match series….";
+  $("review-hint").textContent = pendingTotal ? "" : "No pending matches: press R in an image, or run a series matching.";
 
   $("export-hint").textContent = !hasPoints
     ? "Add or import points before exporting."
@@ -2101,9 +2127,12 @@ const VIEW_KEY = "gcp-collimator.view";
 
 function showView(name) {
   if (name === "matching" && !S.matching) name = "points";
+  S.view = name;
   for (const v of document.querySelectorAll("#sidebar .view")) v.hidden = v.dataset.view !== name;
   for (const b of document.querySelectorAll("#rail [data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === name));
   try { localStorage.setItem(VIEW_KEY, name); } catch (err) { /* ignore */ }
+  if (name === "matching") renderSeries(); // loads the scope
+  if (S.images.length) renderImages(); // N / P follow the scope while the Series tab is open
 }
 for (const b of document.querySelectorAll("#rail [data-view]")) b.onclick = () => { b.blur(); showView(b.dataset.view); };
 
@@ -2199,42 +2228,157 @@ function pendingOf() {
   return (S.detail && S.detail.matches) || {};
 }
 
+// Colour of a series, from its place among the sorted keys (nothing is stored).
+function seriesKeys() { return Object.keys(S.series).sort(byLabel); }
+function seriesColor(key) {
+  const i = seriesKeys().indexOf(key);
+  return i < 0 ? null : SERIES_COLORS[i % SERIES_COLORS.length];
+}
+function seriesChip(key) {
+  const color = key && seriesColor(key);
+  if (!color) return null;
+  const chip = document.createElement("span");
+  chip.className = "chip";
+  chip.textContent = key;
+  chip.style.background = color;
+  chip.title = `series ${key}`;
+  return chip;
+}
+
+// Series the Series tab can work on: none in a block project.
+function scopes() { return S.seriesMode ? seriesKeys() : []; }
+
+// The series that limits the images of N / P and of the Images table, or null.
+function navSeries() {
+  if (S.view === "matching" && S.scope) return S.scope;
+  const f = $("series-filter").value;
+  return f && f !== "all" ? f : null;
+}
+function inScope(name) { return !S.scope || seriesOf(name) === S.scope; }
+
+// The scope follows the active image into another series (not out of "oriented images").
+function followScope() {
+  const name = activePane().name;
+  if (!name || name === S.lastFollowed) return;
+  S.lastFollowed = name;
+  const key = seriesOf(name);
+  if (S.scope && key && key !== S.scope && scopes().includes(key)) {
+    S.scope = key;
+    renderSeries();
+  }
+}
+
+function fillSelect(select, options, value) {
+  select.replaceChildren(...options.map(([v, text]) => {
+    const o = document.createElement("option");
+    o.value = v; o.textContent = text;
+    return o;
+  }));
+  select.value = options.some(([v]) => v === value) ? value : options[0][0];
+}
+
 function renderSeries() {
-  const keys = Object.keys(S.series).sort(byLabel);
-  $("series-section").hidden = !S.seriesMode;
-  $("series-note").textContent = keys.length ? `${keys.length} series` : "no series folders found";
-  const body = $("series-table").tBodies[0];
+  const keys = scopes();
+  const block = S.oriented || !keys.length; // "oriented images": no series to restrict to
+  if (S.scope == null || (S.scope && !keys.includes(S.scope)) || (S.scope === "" && !block)) {
+    const own = seriesOf(activePane().name);
+    S.scope = own && keys.includes(own) ? own : keys[0] || "";
+  }
+  const label = keys.length ? "Series" : "Match";
+  $("rail-matching").querySelector("span").textContent = label;
+  $("series-title").textContent = label;
+  $("series-section").hidden = !keys.length;
+  $("series-note").textContent = keys.length ? `${keys.length} series` : "";
+  const options = keys.map((k) => [k, `${k} · ${S.series[k].n} images` + (S.series[k].pending ? ` · ${S.series[k].pending} pending` : "")]);
+  if (block && keys.length) options.push(["", "Oriented images (block)"]);
+  if (options.length) fillSelect($("scope-select"), options, S.scope);
+  // the Images table filter (Points tab)
+  $("series-filter-row").hidden = !seriesKeys().length;
+  fillSelect($("series-filter"), [["all", "all"], ...seriesKeys().map((k) => [k, k])], $("series-filter").value);
+  const scoped = !!S.scope;
+  for (const id of ["master-row", "master-help", "btn-match-series", "btn-match-all", "scope-points-section", "scope-epochs-section"]) $(id).hidden = !scoped;
+  document.querySelector('#review-mode-row input[value="epoch"]').disabled = !scoped;
+  if (!scoped) document.querySelector('#review-mode-row input[value="point"]').checked = true;
+  updateMasterButton();
+  if (scoped && S.view === "matching") loadScope().catch((err) => msgError(err));
+  else { S.scopeData = null; renderScope(); }
+  renderWorkflowHints();
+}
+
+async function loadScope() {
+  const token = ++S.scopeToken;
+  const data = await api("GET", "/api/series/" + encodeURIComponent(S.scope));
+  if (token !== S.scopeToken) return; // a later request won
+  S.scopeData = data;
+  renderScope();
+}
+
+function renderScope() {
+  const d = S.scopeData;
+  $("scope-master").textContent = d && d.master ? shortPath(d.master) : "not set (the earliest measured image is used)";
+  renderScopePoints();
+  renderScopeEpochs();
+  renderReview();
+}
+
+function renderScopePoints() {
+  const body = $("scope-points").tBodies[0];
   body.replaceChildren();
-  const current = seriesOf(activePane().name);
-  for (const key of keys) {
-    const g = S.series[key];
+  const d = S.scopeData;
+  if (!d || d.key !== S.scope) return;
+  for (const p of [...d.points].sort((a, b) => byLabel(a.label, b.label))) {
     const tr = document.createElement("tr");
-    tr.className = key === current ? "active" : "";
-    cell(tr, key, "name");
-    cell(tr, g.n, "num");
-    cell(tr, g.master ? shortPath(g.master) : "not set", g.master ? "" : "muted").title = g.master || "not set: the earliest measured image is used";
-    tr.onclick = () => {
-      const first = S.images.find((im) => im.series === key);
-      const target = g.master || (first && first.name);
-      if (target) openImage(target).catch((err) => msgError(err));
-    };
+    tr.className = (p.label === S.label ? "active " : "") + (S.sel.has(p.label) ? "sel " : "") + (p.reference ? "" : "dim");
+    cell(tr, p.label, "name");
+    cell(tr, p.reference ? shortPath(p.reference) : "none", p.reference ? "" : "muted").title = p.reference || "not measured in this series: cannot be matched here";
+    cell(tr, p.measured || "", "num " + (p.measured ? "measured" : "muted"));
+    cell(tr, p.pending || "", "num " + (p.pending ? "pending" : "muted"));
+    cell(tr, p.rejected || "", "num muted");
+    tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
   }
-  renderWorkflowHints();
+}
+
+function renderScopeEpochs() {
+  const body = $("scope-epochs").tBodies[0];
+  body.replaceChildren();
+  const d = S.scopeData;
+  if (!d || d.key !== S.scope) return;
+  const current = activePane().name;
+  for (const im of d.images) {
+    const tr = document.createElement("tr");
+    tr.className = im.name === current ? "active" : "";
+    const name = im.name.split("/").pop().replace(/\.[^.]+$/, "") + (im.name === d.master ? " (M)" : "");
+    cell(tr, name, "name").title = im.name;
+    cell(tr, im.measured || "", "num " + (im.measured ? "" : "muted"));
+    cell(tr, im.pending || "", "num " + (im.pending ? "pending" : "muted"));
+    const dr = im.drift;
+    // shift of the image centre, the residual alone is 0 for a single point pair
+    let text = "";
+    if (dr) {
+      const m = dr.matrix, size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
+      const w = m[6] * cx + m[7] * cy + m[8];
+      const dx = (m[0] * cx + m[1] * cy + m[2]) / w - cx, dy = (m[3] * cx + m[4] * cy + m[5]) / w - cy;
+      text = `${dr.kind} ${dx >= 0 ? "+" : ""}${fmt(dx, 1)}, ${dy >= 0 ? "+" : ""}${fmt(dy, 1)} px · ${dr.n_inliers}/${dr.n} pts · rms ${fmt(dr.rms_px, 1)}`;
+    }
+    cell(tr, text, "small muted").title = "shift of the image centre from the master (px), points the fit agrees with, rms of the fit residuals (0 with one point: nothing to disagree with)";
+    tr.onclick = () => openImage(im.name).catch((err) => msgError(err));
+    body.append(tr);
+  }
 }
 
 function updateMasterButton() {
   const name = activePane().name;
   const key = seriesOf(name);
   const button = $("btn-master");
-  button.disabled = !key;
+  button.disabled = !key || key !== S.scope;
   button.textContent = key && S.series[key] && S.series[key].master === name ? "Clear master" : "Master = this image";
 }
 
 async function toggleMaster() {
   const name = activePane().name;
   const key = seriesOf(name);
-  if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return; }
+  if (!key || key !== S.scope) { msg("The active image is not in this series", { level: "warn" }); return; }
   if (S.series[key].master === name) {
     await api("POST", "/api/series/master", { series: key, clear: true });
     msg(`${key}: master cleared`, { level: "ok" });
@@ -2243,6 +2387,17 @@ async function toggleMaster() {
     msg(`${key}: master is now ${name}`, { level: "ok" });
   }
   await reloadState();
+}
+
+// Choosing a series shows it: opens its master (or first image) unless an image of it is active.
+function setScope(key) {
+  S.scope = key;
+  S.revSel = new Set();
+  renderSeries();
+  if (!key || seriesOf(activePane().name) === key) return;
+  const first = S.images.find((im) => im.series === key);
+  const target = S.series[key].master || (first && first.name);
+  if (target) openImage(target).catch((err) => msgError(err));
 }
 
 // Options of the matching section, as the body of /api/match.
@@ -2309,11 +2464,17 @@ async function matchActive() {
   );
 }
 
-async function matchSeries() {
-  const key = seriesOf(activePane().name);
-  if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return; }
-  const labels = S.sel.size ? [...S.sel] : S.label ? [S.label] : [];
-  if (!labels.length) { msg("Select a point first", { level: "warn" }); return; }
+// Matches points in every image of the scope's series: `all` takes every point measured there.
+async function matchScope(all) {
+  const key = S.scope;
+  if (!key) return;
+  let labels;
+  if (all) {
+    labels = (S.scopeData && S.scopeData.key === key ? S.scopeData.points : []).filter((p) => p.reference).map((p) => p.label);
+  } else {
+    labels = S.sel.size ? [...S.sel] : S.label ? [S.label] : [];
+  }
+  if (!labels.length) { msg(all ? `No point is measured in series ${key}` : "Select a point first", { level: "warn" }); return; }
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
     `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
@@ -2333,49 +2494,81 @@ async function reviewMatches(label, names, status) {
   await reloadState();
 }
 
+// Several points at once, e.g. the matches of one epoch: items are {label, image}.
+async function reviewItems(items, status) {
+  await api("POST", "/api/match/review", { items, status });
+  await reloadState();
+}
+
 function reviewMatch(label, name, status) {
   return reviewMatches(label, [name], status);
 }
 
-// Accept or reject the entries selected in the Review list.
-async function reviewSelected(status) {
-  const names = [...S.revSel];
-  if (!names.length) return;
-  await reviewMatches(S.label, names, status);
-  S.revSel = new Set();
-  S.revAnchor = null;
-  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`, { level: "ok" });
+// "point": the pending matches of the active point; "epoch": those of all points in the active image.
+function reviewMode() {
+  return document.querySelector("#review-mode-row input:checked").value === "epoch" && S.scope ? "epoch" : "point";
 }
 
-// Review list click: plain selects one entry and opens it; Ctrl toggles; Shift selects a range.
-async function clickReview(e, name) {
-  const order = pendingEntries().map(([n]) => n);
+// Pending matches of the active image in the scope's series: {label, image, score, ...}.
+function epochEntries() {
+  const d = S.scopeData;
+  if (!d || d.key !== S.scope) return [];
+  const name = activePane().name;
+  return d.pending.filter((m) => m.image === name).sort((a, b) => byLabel(a.label, b.label));
+}
+
+function doneText(n, status) { return `${n} match${n === 1 ? "" : "es"} ${status}`; }
+
+// Accept or reject the entries selected in the Review list.
+async function reviewSelected(status) {
+  const keys = [...S.revSel];
+  if (!keys.length) return;
+  if (reviewMode() === "epoch") {
+    const image = activePane().name;
+    await reviewItems(keys.map((label) => ({ label, image })), status);
+  } else {
+    await reviewMatches(S.label, keys, status);
+  }
+  S.revSel = new Set();
+  S.revAnchor = null;
+  msg(doneText(keys.length, status), { level: "ok" });
+}
+
+// Review list click: plain selects one entry and shows it; Ctrl toggles; Shift selects a range.
+// An entry is an image name (by point) or a point label (by epoch).
+async function clickReview(e, key) {
+  const epoch = reviewMode() === "epoch";
+  const order = epoch ? epochEntries().map((m) => m.label) : pendingEntries().map(([n]) => n);
   if (e.shiftKey && S.revAnchor && order.includes(S.revAnchor)) {
-    const a = order.indexOf(S.revAnchor), b = order.indexOf(name);
+    const a = order.indexOf(S.revAnchor), b = order.indexOf(key);
     S.revSel = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
     renderReview();
     return;
   }
   if (e.ctrlKey || e.metaKey) {
-    if (S.revSel.has(name)) S.revSel.delete(name); else S.revSel.add(name);
-    S.revAnchor = name;
+    if (S.revSel.has(key)) S.revSel.delete(key); else S.revSel.add(key);
+    S.revAnchor = key;
     renderReview();
     return;
   }
-  S.revSel = new Set([name]);
-  S.revAnchor = name;
+  S.revSel = new Set([key]);
+  S.revAnchor = key;
   renderReview();
-  await openImage(name);
+  if (epoch) await selectPoint(key); else await openImage(key);
 }
 
-// Next image (after `pane`'s, wrapping round) where the active point has a pending match.
+// Next image (after `name`, wrapping round) with a pending match: of the active point
+// (by point) or of any point of the scope's series (by epoch).
 function pendingNeighbour(name, delta) {
-  const list = navList();
+  const epoch = reviewMode() === "epoch";
+  const list = epoch ? S.scopeData.images.map((im) => im.name) : navList();
+  const has = epoch
+    ? (n) => S.scopeData.pending.some((m) => m.image === n)
+    : (n) => { const m = pendingOf()[n]; return m && m.status === "pending" && inScope(n); };
   const i = list.indexOf(name);
   for (let k = 1; k < list.length; k++) {
     const n = list[(((i + delta * k) % list.length) + list.length) % list.length];
-    const m = pendingOf()[n];
-    if (m && m.status === "pending") return n;
+    if (has(n)) return n;
   }
   return null;
 }
@@ -2383,9 +2576,10 @@ function pendingNeighbour(name, delta) {
 // ] and [: go to the next / previous image with a pending match, without deciding.
 function jumpPending(delta) {
   const pane = activePane();
-  if (!S.label || !pane) return Promise.resolve();
+  const epoch = reviewMode() === "epoch";
+  if ((!S.label && !epoch) || !pane) return Promise.resolve();
   const next = pendingNeighbour(pane.name, delta);
-  if (!next) { msg(`No other pending match of ${S.label}`, { level: "warn" }); return Promise.resolve(); }
+  if (!next) { msg(epoch ? "No other pending match in this series" : `No other pending match of ${S.label}`, { level: "warn" }); return Promise.resolve(); }
   return openImage(next, true, pane);
 }
 
@@ -2394,86 +2588,116 @@ function jumpPending(delta) {
 function reviewActive(status) {
   const pane = activePane();
   const m = pendingOf()[pane.name];
-  if (S.revSel.size > 1) return reviewSelected(status);
+  if (S.revSel.size > 1 || (reviewMode() === "epoch" && S.revSel.size)) return reviewSelected(status);
   if (!S.label || !m || m.status !== "pending") {
     msg("No pending match of the active point in this image", { level: "warn" });
     return Promise.resolve();
   }
   const done = `${S.label} in ${shortPath(pane.name)}: ${status}`;
   return reviewMatch(S.label, pane.name, status).then(async () => {
-    const left = Object.values(pendingOf()).filter((x) => x.status === "pending").length;
-    const next = $("review-advance").checked ? pendingNeighbour(pane.name, +1) : null;
+    const left = pendingEntries().length;
+    const next = $("review-advance").checked && reviewMode() === "point" ? pendingNeighbour(pane.name, +1) : null;
     if (next) await openImage(next, true, pane);
     msg(`${done}${left ? ` · ${left} left to review` : " · review of this point finished"}`, { level: "ok" });
   });
 }
 
+// All of the active point (by point) or all points of the active image (by epoch).
 async function reviewAll(status) {
-  const names = Object.keys(pendingOf()).filter((n) => pendingOf()[n].status === "pending");
-  for (const name of names) await api("POST", "/api/match/review", { label: S.label, image: name, status });
-  await reloadState();
-  msg(`${names.length} match${names.length === 1 ? "" : "es"} ${status}`, { level: "ok" });
+  if (reviewMode() === "epoch") {
+    const items = epochEntries().map((m) => ({ label: m.label, image: m.image }));
+    if (items.length) await reviewItems(items, status);
+    msg(doneText(items.length, status), { level: "ok" });
+    return;
+  }
+  const names = pendingEntries().map(([n]) => n);
+  if (names.length) await reviewMatches(S.label, names, status);
+  msg(doneText(names.length, status), { level: "ok" });
 }
 
-// Pending matches of the active point, in name order.
+// Pending matches of the active point (in the scope's series), in name order.
 function pendingEntries() {
   return Object.entries(pendingOf())
-    .filter(([, m]) => m.status === "pending")
+    .filter(([n, m]) => m.status === "pending" && inScope(n))
     .sort(([a], [b]) => byLabel(a, b));
+}
+
+function reviewRow(key, m, tooltip) {
+  const li = document.createElement("li");
+  const text = document.createElement("span");
+  text.className = "name";
+  text.textContent = key;
+  text.title = (m.reason ? `${m.reason}\n` : "") + tooltip;
+  const info = document.createElement("span");
+  info.className = "tag small";
+  info.textContent = `ratio ${fmt(m.peak_ratio, 2)} · score ${fmt(m.score, 2)}`;
+  const decide = (label, image, status) => (e) => {
+    e.stopPropagation();
+    (label === S.label ? reviewMatch(label, image, status) : reviewItems([{ label, image }], status)).catch((err) => msgError(err));
+  };
+  const ok = document.createElement("button");
+  ok.textContent = "✓";
+  ok.title = "accept (Y)";
+  const no = document.createElement("button");
+  no.textContent = "✗";
+  no.className = "danger";
+  no.title = "reject (X)";
+  li.append(text, info, ok, no);
+  li.classList.toggle("sel", S.revSel.has(key));
+  li.onclick = (e) => clickReview(e, key).catch((err) => msgError(err));
+  if (m.reason) li.classList.add("bad");
+  return { li, text, ok, no, decide };
 }
 
 function renderReview() {
   const list = $("review-list");
   list.replaceChildren();
-  const pending = pendingEntries();
-  S.revSel = new Set([...S.revSel].filter((n) => pending.some(([p]) => p === n)));
+  const epoch = reviewMode() === "epoch";
+  const entries = epoch
+    ? epochEntries().map((m) => ({ key: m.label, m, label: m.label, image: m.image }))
+    : pendingEntries().map(([name, m]) => ({ key: name, m, label: S.label, image: name }));
+  S.revSel = new Set([...S.revSel].filter((k) => entries.some((e) => e.key === k)));
   $("btn-accept-sel").disabled = $("btn-reject-sel").disabled = !S.revSel.size;
   $("btn-accept-sel").textContent = `Accept ${S.revSel.size || ""} selected`.replace("  ", " ");
   $("btn-reject-sel").textContent = `Reject ${S.revSel.size || ""} selected`.replace("  ", " ");
+  const what = epoch ? "this image" : "this point";
+  $("btn-accept-all").textContent = `Accept all of ${what}`;
+  $("btn-reject-all").textContent = `Reject all of ${what}`;
   const total = S.points.reduce((n, p) => n + (p.pending || 0), 0);
   $("rail-pending").hidden = !total;
   $("rail-pending").textContent = total > 99 ? "99+" : String(total);
-  $("review-count").textContent = S.label
-    ? `${pending.length} for ${S.label}, ${total} in all points`
-    : `${total} in all points`;
-  $("btn-accept-all").disabled = $("btn-reject-all").disabled = !pending.length;
-  if (!pending.length) {
+  const inSeries = S.scope && S.series[S.scope] ? `, ${S.series[S.scope].pending} in ${S.scope}` : "";
+  $("review-count").textContent = epoch
+    ? `${entries.length} in this image${inSeries}, ${total} in all`
+    : S.label
+      ? `${entries.length} for ${S.label}${inSeries}, ${total} in all points`
+      : `${total} in all points`;
+  $("btn-accept-all").disabled = $("btn-reject-all").disabled = !entries.length;
+  if (!entries.length) {
     const li = document.createElement("li");
     li.className = "dim";
-    li.textContent = S.label ? `no pending matches for ${S.label}` : "select a point";
+    li.textContent = epoch ? "no pending matches in this image" : S.label ? `no pending matches for ${S.label}` : "select a point";
     list.append(li);
     renderWorkflowHints();
     return;
   }
-  for (const [name, m] of pending) {
-    const li = document.createElement("li");
-    const text = document.createElement("span");
-    text.className = "name";
-    text.textContent = name;
-    text.title = (m.reason ? `${m.reason}\n` : "") + name;
-    const info = document.createElement("span");
-    info.className = "tag small";
-    info.textContent = `ratio ${fmt(m.peak_ratio, 2)} · score ${fmt(m.score, 2)}`;
-    const ok = document.createElement("button");
-    ok.textContent = "✓";
-    ok.title = "accept (Y)";
-    ok.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "accepted").catch((err) => msgError(err)); };
-    const no = document.createElement("button");
-    no.textContent = "✗";
-    no.className = "danger";
-    no.title = "reject (X)";
-    no.onclick = (e) => { e.stopPropagation(); reviewMatch(S.label, name, "rejected").catch((err) => msgError(err)); };
-    li.append(text, info, ok, no);
-    li.classList.toggle("sel", S.revSel.has(name));
-    li.onclick = (e) => clickReview(e, name).catch((err) => msgError(err));
-    if (m.reason) li.classList.add("bad");
-    list.append(li);
+  for (const { key, m, label, image } of entries) {
+    const row = reviewRow(key, m, epoch ? `${label} in ${image}` : image);
+    const chip = seriesChip(seriesOf(image));
+    if (chip && !S.scope) row.text.prepend(chip);
+    row.ok.onclick = row.decide(label, image, "accepted");
+    row.no.onclick = row.decide(label, image, "rejected");
+    list.append(row.li);
   }
   renderWorkflowHints();
 }
 
 $("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => toggleMaster()).catch((err) => msgError(err));
-$("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchSeries()).catch((err) => msgError(err));
+$("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchScope(false)).catch((err) => msgError(err));
+$("btn-match-all").onclick = () => withBusy("btn-match-all", "Matching…", () => matchScope(true)).catch((err) => msgError(err));
+$("scope-select").onchange = (e) => { e.target.blur(); setScope(e.target.value); };
+$("series-filter").onchange = (e) => { e.target.blur(); renderImages(); };
+for (const r of document.querySelectorAll('#review-mode-row input')) r.onchange = () => { r.blur(); S.revSel = new Set(); S.revAnchor = null; renderReview(); };
 $("btn-accept-sel").onclick = () => withBusy("btn-accept-sel", "Accepting…", () => reviewSelected("accepted")).catch((err) => msgError(err));
 $("btn-reject-sel").onclick = () => withBusy("btn-reject-sel", "Rejecting…", () => reviewSelected("rejected")).catch((err) => msgError(err));
 $("btn-accept-all").onclick = () => withBusy("btn-accept-all", "Accepting…", () => reviewAll("accepted")).catch((err) => msgError(err));

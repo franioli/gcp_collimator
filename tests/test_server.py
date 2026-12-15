@@ -277,3 +277,42 @@ def test_report_download(tmp_path):
     assert r.status_code == 200 and r.mimetype == "text/csv"
     assert 'filename="p_report.csv"' in r.headers["Content-Disposition"]
     assert r.get_data(as_text=True).startswith("label,role,n_images,")
+
+
+def test_series_detail_and_epoch_review(tmp_path):
+    from gcp_collimator.project import Match
+
+    for key in ("p2", "p3"):
+        (tmp_path / key).mkdir()
+        for i in range(2):
+            Image.new("RGB", (40, 30)).save(tmp_path / key / f"{i}.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    a, b = project.point("A"), project.point("B")
+    a.observations["p2/0.jpg"] = (1.0, 2.0)
+    b.observations["p3/0.jpg"] = (3.0, 4.0)  # measured in p3 only
+    a.matches["p2/1.jpg"] = Match(uv=(1.5, 2.5), status="pending")
+    b.matches["p2/1.jpg"] = Match(uv=(5.0, 6.0), status="pending")
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+
+    got = client.get("/api/series/p2").get_json()
+    assert got["n"] == 2 and got["master"] is None
+    points = {p["label"]: p for p in got["points"]}
+    assert points["A"]["reference"] == "p2/0.jpg" and points["A"]["pending"] == 1
+    assert points["B"]["reference"] is None and points["B"]["measured"] == 0
+    assert {(m["label"], m["image"]) for m in got["pending"]} == {
+        ("A", "p2/1.jpg"),
+        ("B", "p2/1.jpg"),
+    }
+    assert next(i for i in got["images"] if i["name"] == "p2/1.jpg")["pending"] == 2
+    assert client.get("/api/series/nope").status_code == 404
+
+    # one call accepts the matches of several points in one image
+    items = [{"label": "A", "image": "p2/1.jpg"}, {"label": "B", "image": "p2/1.jpg"}]
+    r = client.post("/api/match/review", json={"items": items, "status": "accepted"})
+    assert r.status_code == 200
+    assert client.get("/api/series/p2").get_json()["pending"] == []
+    assert project.points["B"].observations["p2/1.jpg"] == (5.0, 6.0)
+    bad = [{"label": "A", "image": "p3/1.jpg"}]
+    r = client.post("/api/match/review", json={"items": bad, "status": "rejected"})
+    assert r.status_code == 404

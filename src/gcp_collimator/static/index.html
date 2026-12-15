@@ -9,7 +9,7 @@
 <body>
   <nav id="rail" data-block="rail" aria-label="Panels">
     <button type="button" class="rail-btn" data-view="points" aria-pressed="true" title="Points and images: measure the points"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Points</span></button>
-    <button type="button" class="rail-btn" data-view="matching" id="rail-matching" aria-pressed="false" title="Template matching: find points in other images, review the matches" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg><span>Match</span><span id="rail-pending" class="rail-badge" hidden></span></button>
+    <button type="button" class="rail-btn" data-view="matching" id="rail-matching" aria-pressed="false" title="Series: template matching and review, one series at a time" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg><span>Match</span><span id="rail-pending" class="rail-badge" hidden></span></button>
     <button type="button" class="rail-btn" data-view="export" aria-pressed="false" title="Export points, quality report and images"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>Export</span></button>
     <div class="rail-spacer"></div>
     <button type="button" class="rail-btn" id="btn-settings" title="Settings: project, viewer, display, matching"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
@@ -82,7 +82,12 @@
       <p id="points-hint" class="muted small hint"></p>
     </section>
     <section id="images-section" data-block="images" aria-labelledby="h-images">
-      <h2 id="h-images">Images <span id="active-label" class="muted"></span></h2>
+      <h2 id="h-images">Images <span id="images-count" class="muted small"></span> <span id="active-label" class="muted"></span></h2>
+      <div id="series-filter-row" class="images-bar" hidden>
+        <label class="option small">series
+          <select id="series-filter" aria-label="Show the images of one series"></select>
+        </label>
+      </div>
       <div class="tablebox">
         <table id="images" class="grid cols" aria-label="Images">
           <thead><tr>
@@ -102,41 +107,67 @@
     </div>
 
     <div class="view" data-view="matching" hidden>
+    <section id="series-section" data-block="series" aria-labelledby="h-series">
+      <h2 id="h-series"><span id="series-title">Series</span> <span id="series-note" class="muted small"></span></h2>
+      <div class="scope-row">
+        <select id="scope-select" aria-label="Series to work on"></select>
+      </div>
+      <div id="master-row" class="scope-row">
+        <span class="small">Master <span id="scope-master" class="muted"></span></span>
+        <button id="btn-master" type="button" class="secondary" title="Set the active image as the series master (press again to clear)">Master = this image</button>
+      </div>
+      <p id="master-help" class="muted small">The <b>master</b> is the epoch where the points are
+        measured: templates are cut there.</p>
+    </section>
     <section id="match-section" data-block="match-options" aria-labelledby="h-match">
       <h2 id="h-match">Template matching</h2>
       <p class="muted small"><b>R</b> finds the active point in the current image. Method, policy,
         warp and the other options are in <a href="#" id="link-match-options">Settings → Matching</a>.</p>
+      <div id="match-actions" class="buttons">
+        <button id="btn-match-series" type="button" title="Match the selected points (or the active point) in every image of this series">Match selected…</button>
+        <button id="btn-match-all" type="button" class="secondary" title="Match every point that is measured in this series in all its images">Match all measured…</button>
+      </div>
       <div id="match-run" class="buttons" hidden>
         <span id="match-progress" class="small" aria-live="polite"></span>
         <button id="btn-match-cancel" type="button" class="danger" title="Stop after the current point; what was matched is kept">Cancel</button>
       </div>
+      <p id="series-hint" class="muted small hint"></p>
     </section>
-    <section id="series-section" hidden data-block="series" aria-labelledby="h-series">
-      <h2 id="h-series">Series <span id="series-note" class="muted small"></span></h2>
-      <p class="muted small">One folder per camera (<code>p2/…</code>). The <b>master</b> is the
-        epoch where the points are measured: templates are cut there.</p>
-      <div class="series-controls">
-        <div class="series-action">
-          <button id="btn-master" type="button" class="secondary" title="Set the active image as the series master (press again to clear)">Master = this image</button>
-        </div>
-        <div class="series-action">
-          <button id="btn-match-series" type="button" title="Run series matching for selected points (or the active point)">Match series…</button>
-        </div>
-      </div>
+    <section id="scope-points-section" data-block="series-points" aria-labelledby="h-scope-points">
+      <h2 id="h-scope-points">Points in this series</h2>
       <div class="tablebox">
-        <table id="series-table" class="grid" aria-label="Series">
+        <table id="scope-points" class="grid" aria-label="Points in this series">
           <thead><tr>
-            <th>Series</th>
-            <th class="num">Images</th>
-            <th>Master</th>
+            <th title="point label (click: select, as in the Points tab)">Point</th>
+            <th title="image the templates are cut from; none: the point is not measured in this series">Reference</th>
+            <th class="num" title="images of this series where the point is measured">Img</th>
+            <th class="num" title="matches of this series waiting for review">Pend.</th>
+            <th class="num" title="matches of this series that were rejected">Rej.</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
-      <p id="series-hint" class="muted small hint"></p>
+    </section>
+    <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
+      <h2 id="h-scope-epochs">Epochs</h2>
+      <div class="tablebox">
+        <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
+          <thead><tr>
+            <th title="image of the series (M: master); click to open">Image</th>
+            <th class="num" title="points measured in this image">Img</th>
+            <th class="num" title="matches waiting for review">Pend.</th>
+            <th title="motion between the master and this image, fitted from the matched points">Drift to master</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
     <section id="review-section" data-block="review" aria-labelledby="h-review">
       <h2 id="h-review">Review <span id="review-count" class="muted small"></span></h2>
+      <div id="review-mode-row" class="small">
+        <label class="option"><input type="radio" name="review-mode" value="point" checked> by point</label>
+        <label class="option"><input type="radio" name="review-mode" value="epoch"> by epoch</label>
+      </div>
       <p class="muted small"><b>Y</b> accepts, <b>X</b> rejects, <b>]</b> / <b>[</b> jump between
         images to review. Ctrl / Shift+click select several.</p>
       <label class="small"><input type="checkbox" id="review-advance" checked>
@@ -397,10 +428,12 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         </section>
         <section data-panel="match" hidden>
           <h4>Series and template matching</h4>
-          <p>Images in folders (<code>p2/…</code>) form a <b>series</b> of one camera. Set the <i>master</i> (the epoch where the points are measured) with <i>Master = this image</i>.</p>
+          <p>Images in folders (<code>p2/…</code>) form a <b>series</b> of one camera, shown with a coloured tag. The <b>Points</b> tab sees all points and images; the <b>Series</b> tab works on <b>one series</b>, chosen at its top: its master, the points measured in it, its epochs (images) and the review. Markers are shared by label, so every series sees the same points.</p>
           <ul class="bullets">
-            <li><kbd>R</kbd> finds the active point in the current image; <i>Match series…</i> finds the selected points in every image of the series.</li>
-            <li>Matches go to the <b>Review</b> list: <kbd>Y</kbd> accepts, <kbd>X</kbd> rejects; <kbd>]</kbd> / <kbd>[</kbd> jump to the next / previous image with a pending match.</li>
+            <li><kbd>R</kbd> finds the active point in the current image; <i>Match selected…</i> / <i>Match all measured…</i> find points in every image of the chosen series.</li>
+            <li>Set the <i>master</i> (the epoch where the points are measured) with <i>Master = this image</i>. The <i>Epochs</i> table shows the pending matches and the drift to the master of each image.</li>
+            <li><b>Review</b> lists the pending matches of this series, <i>by point</i> (the active point in all epochs) or <i>by epoch</i> (all points in the active image, accepted together). <kbd>Y</kbd> accepts, <kbd>X</kbd> rejects; <kbd>]</kbd> / <kbd>[</kbd> jump to the next / previous image with a pending match.</li>
+            <li>While the Series tab is open, <kbd>N</kbd> / <kbd>P</kbd> stay in the chosen series; in the Points tab the <i>series</i> filter above the Images table does the same.</li>
             <li>With the policy <i>auto</i>, matches that pass the criteria are accepted directly.</li>
           </ul>
           <p class="muted">Matching needs the <code>match</code> extra (OpenCV) and is not part of the online demo.</p>

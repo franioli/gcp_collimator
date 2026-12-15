@@ -264,8 +264,8 @@ def test_series_master_endpoint_and_state(scene, tmp_path):
     client = create_app(Session(scene, tmp_path / "p.json")).test_client()
     state = client.get("/api/state").get_json()
     assert state["series"] == {
-        "camA": {"n": 3, "master": None},
-        "camB": {"n": 3, "master": None},
+        "camA": {"n": 3, "master": None, "pending": 0},
+        "camB": {"n": 3, "master": None, "pending": 0},
     }
     assert {im["name"]: im["series"] for im in state["images"]}[
         "camA/epoch1.png"

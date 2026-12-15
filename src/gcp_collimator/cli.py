@@ -100,6 +100,14 @@ def _parser() -> argparse.ArgumentParser:
         "predict points before any measurement",
     )
     p.add_argument(
+        "--project-type",
+        choices=("auto", "series", "block"),
+        help="series: fixed cameras over time, one folder per camera (shows the "
+        "Series tools); block: no series; auto: series if a sub-folder has two or "
+        "more images. Saved in the project; without it a stored choice is kept "
+        "(a new project is auto)",
+    )
+    p.add_argument(
         "--import",
         dest="import_file",
         type=Path,
@@ -349,6 +357,10 @@ def main(argv: list[str] | None = None) -> None:
         src.reconstruction = args.reconstruction.resolve()
     if args.georeferenced:
         src.georeferenced = True
+    if args.project_type is not None:
+        project.series_mode = {"auto": None, "series": True, "block": False}[
+            args.project_type
+        ]
 
     if args.world is not None:
         print(f"imported {merge_world(project, read_world_csv(args.world))} points")

@@ -110,3 +110,28 @@ def test_import_report_explains_skipped_rows(tmp_path):
 
     none = merge_imported(Project(), Imported(observations=rows), ["zzz.jpg"])
     assert none.level == "problem" and none.summary()[0].startswith("Nothing imported")
+
+
+def test_cli_project_type(tmp_path, monkeypatch):
+    from flask import Flask
+
+    from gcp_collimator import cli
+
+    monkeypatch.setattr(Flask, "run", lambda *a, **k: None)  # do not serve
+    images = tmp_path / "imgs"
+    images.mkdir()
+    path = tmp_path / "p.json"
+
+    def stored() -> object:
+        return json.loads(path.read_text()).get("series_mode", "auto")
+
+    cli.main([str(images), "--project", str(path), "--no-browser"])
+    assert stored() == "auto"
+    cli.main([str(path), "--project-type", "block", "--no-browser"])
+    assert stored() is False
+    cli.main([str(path), "--no-browser"])  # a stored choice is kept
+    assert stored() is False
+    cli.main([str(path), "--project-type", "series", "--no-browser"])
+    assert stored() is True
+    cli.main([str(path), "--project-type", "auto", "--no-browser"])
+    assert stored() == "auto"

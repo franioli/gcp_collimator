@@ -596,7 +596,7 @@ def _log_report(report: MatchReport, started: float) -> None:
         )
 
 
-def _series_reference(
+def series_reference(
     point: Point, members: list[str], pinned: str | None, masters: set[str]
 ) -> str | None:
     """Reference image of a point in a series: pinned, a master, else the earliest."""
@@ -681,7 +681,7 @@ def _match_series(
             pairs: dict[str, list[Pair]] = {}
             for label in labels:
                 point = project.points[label]
-                ref = _series_reference(
+                ref = series_reference(
                     point, members, (references or {}).get(label), masters
                 )
                 if ref is None:
