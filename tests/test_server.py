@@ -369,3 +369,25 @@ def test_world_coordinates_edit_without_reconstruction(tmp_path):
     assert project.points["D63"].world is None
     assert client.patch("/api/points/D63", json={"check": True}).status_code == 200
     assert project.points["D63"].check is True
+
+
+def test_world_import_preview_lists_changes(tmp_path):
+    import io
+
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    project.point("D63").world = [1.0, 2.0, 3.0]
+    project.point("D66")
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    world = b"Label;X;Y;Z\nD63;1.5;2;3\nD66;4;5;6\nD68;7;8;9\n"
+    r = client.post(
+        "/api/import/markers",
+        data={"world": (io.BytesIO(world), "w.csv"), "preview": "true"},
+        content_type="multipart/form-data",
+    )
+    got = r.get_json()
+    assert got["changed"] == {"D63": {"old": [1.0, 2.0, 3.0], "new": [1.5, 2.0, 3.0]}}
+    assert got["new"] == ["D66", "D68"] and got["unchanged"] == 0
+    assert project.points["D63"].world == [1.0, 2.0, 3.0]  # nothing saved
+    assert "D68" not in project.points

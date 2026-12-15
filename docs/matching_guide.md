@@ -182,7 +182,7 @@ than 5 px from the `triangulated` / `world` prediction; with `depth`, it is more
    Measure **at least three** points: the drift between epochs is fitted from them
    (see below).
 4. **Set the master:** open the master image in the active window and press
-   **Master = this image** in the *Series* panel (again: *Clear master*). It is saved
+   **Set current image as master** in the *Series* panel (again: *Clear master*). It is saved
    in the project and is used by the app, the command line and Python. Without a
    master, the earliest measured image of each point is used.
 5. Existing measurements of the same images can be loaded from *Import markers…*; names are
@@ -304,7 +304,7 @@ master and the points to process.
 | masks | none | folder of masks, one `.png` per image | Masks folder | `--masks` | `masks_dir=` |
 | points | all | which points | selection | `--labels` | `labels=` |
 | images | all lacking the point | where to search | – | `--images` | `images=` |
-| master | earliest measured image | where the templates are cut | *Master = this image* | `--master` | `masters=` |
+| master | earliest measured image | where the templates are cut | *Set current image as master* | `--master` | `masters=` |
 | match rejected again | off | | Rejected before | `--retry-rejected` | `retry_rejected=` |
 
 The defaults live in the `AcceptPolicy` class (`src/gcp_collimator/refine.py`) and in

@@ -905,7 +905,7 @@ function setupColumns(table) {
 }
 
 function columnKey(table) {
-  return `gcp-collimator.columns.${table.id}`;
+  return `gcp-collimator.columns2.${table.id}`; // v2: the Points columns were reordered
 }
 
 // Fixed layout: each column keeps the width it has now, the table keeps their sum.
@@ -1007,8 +1007,6 @@ function renderPoints() {
       setCheck(p.label, box.checked).catch((err) => msgError(err));
     };
     chk.append(box);
-    cell(tr, n || "", "num " + (n ? "measured" : "muted"));
-    cell(tr, p.pending || "", "num pendcol " + (p.pending ? "pending" : "muted"));
     const bad = p.stats.reproj_px != null && p.stats.reproj_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(p.stats.reproj_px, 2), "num statcol " + (bad ? "bad" : ""));
     const worst = p.stats.max_px != null && p.stats.max_px > RESIDUAL_WARN_PX;
@@ -1022,6 +1020,8 @@ function renderPoints() {
       c.ondblclick = (e) => { e.stopPropagation(); editWorld(p).catch((err) => msgError(err)); };
     }
     cell(tr, fmt(p.stats.world_m, 3), "num statcol worldcol");
+    cell(tr, n || "", "num " + (n ? "measured" : "muted"));
+    cell(tr, p.pending || "", "num pendcol " + (p.pending ? "pending" : "muted"));
     tr.onclick = (e) => clickPoint(e, p.label).catch((err) => msgError(err));
     body.append(tr);
   }
@@ -1888,7 +1888,8 @@ async function reloadState() {
   S.matching = !!st.matching;
   $("project-path").textContent = st.project_path;
   renderProjectBar();
-  $("project-crs-row").hidden = !st.sources.georeferenced;
+  // the CRS names the world coordinates: shown when there are some, with or without a reconstruction
+  $("project-crs-row").hidden = !(st.sources.georeferenced || st.points.some((p) => p.world));
   $("filter-row").hidden = $("scale-row").hidden = !S.oriented;
   renderSources(st.sources);
   renderWorkflowHints();
@@ -2141,6 +2142,25 @@ $("mk-form").onsubmit = async (e) => {
   const result = $("mk-result");
   try {
     await withBusy(e.target.querySelector("button[type='submit']"), "Importing…", async () => {
+      // a world file replaces the coordinates of the markers that have some: ask first
+      const world = e.target.querySelector("input[name='world']").files[0];
+      if (world) {
+        const fd = new FormData();
+        fd.append("world", world);
+        fd.append("preview", "true");
+        const diff = await parseResponse(await fetch("/api/import/markers", { method: "POST", body: fd }));
+        const names = Object.keys(diff.changed || {});
+        if (names.length) {
+          const shown = names.slice(0, 8).map((lb) => `${lb}: ${diff.changed[lb].old.map((v) => v.toFixed(3)).join(" ")} → ${diff.changed[lb].new.map((v) => v.toFixed(3)).join(" ")}`);
+          const more = names.length > 8 ? `\n… and ${names.length - 8} more` : "";
+          if (!window.confirm(`Replace the world coordinates of ${names.length} marker${names.length === 1 ? "" : "s"} already in the project?\n\n${shown.join("\n")}${more}\n\n` +
+            `${diff.new.length} marker${diff.new.length === 1 ? "" : "s"} get coordinates for the first time. Continue?`)) {
+            result.className = "small";
+            result.textContent = "Import cancelled: nothing changed.";
+            return;
+          }
+        }
+      }
       result.className = "small";
       result.textContent = "Importing markers…";
       const r = await parseResponse(await fetch("/api/import/markers", { method: "POST", body: new FormData(e.target) }));
@@ -2582,7 +2602,15 @@ function updateMasterButton() {
   const key = seriesOf(name);
   const button = $("btn-master");
   button.disabled = !key || key !== S.scope;
-  button.textContent = key && S.series[key] && S.series[key].master === name ? "Clear master" : "Master = this image";
+  button.textContent = key && S.series[key] && S.series[key].master === name ? "Clear master" : "Set current image as master";
+  $("btn-show-master").disabled = !(S.scope && S.series[S.scope] && S.series[S.scope].master);
+}
+
+// Shows the master of the series in the active window (keeps its zoom, as N / P do).
+function showMaster() {
+  const master = S.scope && S.series[S.scope] ? S.series[S.scope].master : null;
+  if (!master) { msg(`${S.scope || "this series"}: no master set (Set current image as master)`, { level: "warn" }); return Promise.resolve(); }
+  return openImage(master, true, activePane());
 }
 
 async function toggleMaster() {
@@ -2874,7 +2902,7 @@ async function refreshDifference(pane) {
   if (!master) {
     pane.overlay = null;
     pane.render();
-    msg("no master to compare with: set one (Master = this image)", { level: "warn" });
+    msg("no master to compare with: set one (Set current image as master)", { level: "warn" });
     return;
   }
   const key = seriesOf(name);
@@ -2907,7 +2935,7 @@ function toggleSwap() {
     return openImage(back, true, pane);
   }
   const master = masterOf(pane.name);
-  if (!master) { msg("no master to show: set one (Master = this image)", { level: "warn" }); return Promise.resolve(); }
+  if (!master) { msg("no master to show: set one (Set current image as master)", { level: "warn" }); return Promise.resolve(); }
   const from = pane.name;
   return openImage(master, true, pane).then(() => { pane.swapFrom = from; pane.updateHead(); });
 }
@@ -2918,7 +2946,7 @@ function showMasterBeside() {
   const key = seriesOf(pane.name);
   if (!key) { msg("The active image is not in a series folder (e.g. p2/…)", { level: "warn" }); return Promise.resolve(); }
   const master = S.series[key].master;
-  if (!master) { msg(`${key}: set a master first (Master = this image)`, { level: "warn" }); return Promise.resolve(); }
+  if (!master) { msg(`${key}: set a master first (Set current image as master)`, { level: "warn" }); return Promise.resolve(); }
   if (master === pane.name) { msg("The active image is the master of its series", { level: "warn" }); return Promise.resolve(); }
   if (W.layout < 2) setLayout(2, false);
   const other = PANES[pane.index === 0 ? 1 : 0];
@@ -3080,6 +3108,7 @@ function renderReview() {
   renderWorkflowHints();
 }
 
+$("btn-show-master").onclick = (e) => { e.currentTarget.blur(); showMaster().catch((err) => msgError(err)); };
 $("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => toggleMaster()).catch((err) => msgError(err));
 $("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchScope(false)).catch((err) => msgError(err));
 $("btn-match-all").onclick = () => withBusy("btn-match-all", "Matching…", () => matchScope(true)).catch((err) => msgError(err));

@@ -59,15 +59,15 @@
           <thead><tr>
             <th data-key="label" title="point label">Point</th>
             <th data-key="check" title="check point: held out of any adjustment and only used to measure accuracy (unchecked: control point)">Chk</th>
-            <th data-key="n" class="num" title="number of images with a measurement">Img</th>
-            <th data-key="pending" class="num" title="matches found by template matching, waiting for review (Y accepts, X rejects)">Pend.</th>
-            <th data-key="reproj" class="num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
-            <th data-key="max" class="num" title="largest reprojection error of the measurements [px]; red above 3 px">Max px</th>
-            <th data-key="angle" class="num" title="largest intersection angle between two of the rays [degrees]; amber below 10°: the depth is poorly constrained">Angle°</th>
+            <th data-key="reproj" class="statcol num" title="mean reprojection error of the measurements against the triangulated point [px]">Reproj px</th>
+            <th data-key="max" class="statcol num" title="largest reprojection error of the measurements [px]; red above 3 px">Max px</th>
+            <th data-key="angle" class="statcol num" title="largest intersection angle between two of the rays [degrees]; amber below 10°: the depth is poorly constrained">Angle°</th>
             <th class="num wxyz" title="world X coordinate of the point; double-click a row's X, Y or Z to set X Y Z">X</th>
             <th class="num wxyz" title="world Y coordinate of the point; double-click a row's X, Y or Z to set X Y Z">Y</th>
             <th class="num wxyz" title="world Z coordinate of the point; double-click a row's X, Y or Z to set X Y Z">Z</th>
-            <th data-key="world" class="num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
+            <th data-key="world" class="statcol worldcol num" title="distance between the triangulated point and its world coordinates [m]; only when the reconstruction is georeferenced">World m</th>
+            <th data-key="n" class="num" title="number of images in which the point is measured (its projections)">Projections</th>
+            <th data-key="pending" class="pendcol num" title="matches found by template matching, waiting for review (Y accepts, X rejects)">Pend.</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -117,7 +117,8 @@
       </div>
       <div id="master-row" class="scope-row">
         <span class="small">Master <span id="scope-master" class="muted"></span></span>
-        <button id="btn-master" type="button" class="secondary" title="Set the active image as the series master (press again to clear)">Master = this image</button>
+        <button id="btn-master" type="button" class="secondary" title="Set the active image as the series master (press again to clear)">Set current image as master</button>
+        <button id="btn-show-master" type="button" class="secondary" title="Show the master of this series in the active window">Show master</button>
       </div>
       <p id="master-help" class="muted small">The <b>master</b> is the epoch where the points are
         measured: templates are cut there.</p>
@@ -455,7 +456,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <p>Images in folders (<code>p2/…</code>) form a <b>series</b> of one camera, shown with a coloured tag. The <b>Points</b> tab sees all points and images; the <b>Series</b> tab works on <b>one series</b>, chosen at its top: its master, the points measured in it, its epochs (images) and the review. Markers are shared by label, so every series sees the same points.</p>
           <ul class="bullets">
             <li><kbd>R</kbd> finds the active point in the current image; <i>Match selected…</i> / <i>Match all measured…</i> find points in every image of the chosen series.</li>
-            <li>Set the <i>master</i> (the epoch where the points are measured) with <i>Master = this image</i>. The <i>Epochs</i> table shows the pending matches and the drift to the master of each image.</li>
+            <li>Set the <i>master</i> (the epoch where the points are measured) with <i>Set current image as master</i>. The <i>Epochs</i> table shows the pending matches and the drift to the master of each image.</li>
             <li><b>Review</b> lists the pending matches of this series, <i>by point</i> (the active point in all epochs) or <i>by epoch</i> (all points in the active image, accepted together). <kbd>Y</kbd> accepts, <kbd>X</kbd> rejects; <kbd>]</kbd> / <kbd>[</kbd> jump to the next / previous image with a pending match.</li>
             <li>While the Series tab is open, <kbd>N</kbd> / <kbd>P</kbd> stay in the chosen series; in the Points tab the <i>series</i> filter above the Images table does the same.</li>
             <li>With the policy <i>auto</i>, matches that pass the criteria are accepted directly.</li>
@@ -504,7 +505,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <label id="project-crs-row" class="setting" hidden>
             <span class="setting-label">Project CRS</span>
             <input id="crs" placeholder="EPSG:32632, PROJ string or WKT" spellcheck="false">
-            <span class="setting-help">Optional, for georeferenced projects: written by the formats that carry it. Metashape XML takes WKT only; without it, importing in Metashape resets the chunk CRS to Local.</span>
+            <span class="setting-help">Optional, for projects with world coordinates: the CRS of the X, Y, Z values. Written by the formats that carry it. Metashape XML takes WKT only; without it, importing in Metashape resets the chunk CRS to Local.</span>
           </label>
         </section>
         <section data-panel="viewer" hidden>

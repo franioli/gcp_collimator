@@ -69,6 +69,26 @@ def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def world_changes(session: Session, text: str) -> dict[str, Any]:
+    """Markers of a world file that are new, changed, or unchanged in the project."""
+    incoming = parse_world_csv(text)
+    with session.lock:
+        points = session.project.points
+        new = [lb for lb in incoming if lb not in points or points[lb].world is None]
+        changed = {
+            lb: {"old": points[lb].world, "new": [float(v) for v in xyz]}
+            for lb, xyz in incoming.items()
+            if lb in points
+            and points[lb].world is not None
+            and points[lb].world != [float(v) for v in xyz]
+        }
+    return {
+        "new": new,
+        "changed": changed,
+        "unchanged": len(incoming) - len(new) - len(changed),
+    }
+
+
 class Session:
     """State shared by the request handlers.
 
@@ -536,6 +556,9 @@ def create_app(session: Session) -> Flask:
         )
         if not (world_text or obs_text or project_text or other_text):
             abort(400, "choose at least one file")
+        if request.form.get("preview") == "true":
+            # what a world import would change, nothing is saved
+            return jsonify(world_changes(session, world_text) if world_text else {})
         fmt = request.form.get("format")
         if other_text and not fmt:
             abort(400, "choose the format of the file from other software")
