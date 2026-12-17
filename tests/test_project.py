@@ -84,7 +84,7 @@ def test_check_point_flag(tmp_path):
     save_project(project, path)
 
     data = json.loads(path.read_text())["points"]
-    assert "check" not in data["D63"] and data["K1"]["check"] is True
+    assert data["D63"]["type"] == "control" and data["K1"]["type"] == "check"
     loaded = load_project(path)
     assert (loaded.points["D63"].check, loaded.points["K1"].check) == (False, True)
 
@@ -123,7 +123,7 @@ def test_cli_project_type(tmp_path, monkeypatch):
     path = tmp_path / "p.json"
 
     def stored() -> object:
-        return json.loads(path.read_text()).get("series_mode", "auto")
+        return json.loads(path.read_text())["settings"].get("series_mode", "auto")
 
     cli.main([str(images), "--project", str(path), "--no-browser"])
     assert stored() == "auto"
@@ -135,6 +135,21 @@ def test_cli_project_type(tmp_path, monkeypatch):
     assert stored() is True
     cli.main([str(path), "--project-type", "auto", "--no-browser"])
     assert stored() == "auto"
+
+
+def test_cli_sets_the_coregistration_model_and_robust_fit(tmp_path, monkeypatch):
+    from flask import Flask
+
+    from gcp_collimator import cli
+
+    monkeypatch.setattr(Flask, "run", lambda *a, **k: None)
+    (tmp_path / "imgs").mkdir()
+    path = tmp_path / "p.json"
+    args = [str(tmp_path / "imgs"), "--project", str(path), "--no-browser"]
+    cli.main([*args, "--drift-model", "similarity", "--drift-robust", "lmeds"])
+    settings = json.loads(path.read_text())["settings"]
+    assert settings["coregistration_model"] == "similarity"
+    assert settings["coregistration_robust"] == "lmeds"
 
 
 def test_project_records_the_app_version_and_refuses_a_newer_one(tmp_path):

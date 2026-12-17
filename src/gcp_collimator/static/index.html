@@ -161,7 +161,7 @@
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
       <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
-      <p class="muted small">Displacements are from the reference image (the master, or the one marked <i>ref</i>) to each image, in pixels. <b>Pt dx, Pt dy</b>: the <b>selected point</b> (the mean if several are selected). <b>Mean dx, Mean dy, Mean shift</b>: the mean displacement of <b>all the markers</b> measured in both images, as components and as the length of the vector; <b>Spread</b>: how much their displacements differ from each other around that mean (an RMS; large values point to rotation, scale or a wrong marker). <b>Model</b> and the columns after it: one <b>model of the motion of the whole image</b> (translation, similarity or homography) fitted from all those markers and chosen automatically; <b>Model dx, Model dy</b> are the shift of the image centre under it, <b>Pts</b> the markers it agrees with, <b>RMS</b> their residual.</p>
+      <p class="muted small">Displacements are from the reference image (the master, or the one marked <i>ref</i>) to each image, in pixels. <b>Pt dx, Pt dy</b>: the <b>selected point</b> (the mean if several are selected). <b>Mean dx, Mean dy, Mean shift</b>: the mean displacement of <b>all the markers</b> measured in both images, as components and as the length of the vector; <b>Spread</b>: how much their displacements differ from each other around that mean (an RMS; large values point to rotation, scale or a wrong marker). <b>Model</b> and the columns after it: the <b>transform of the image to the master</b> (image → master; translation, similarity or homography) fitted from all those markers; <b>Model dx, Model dy</b> are the displacement of the image centre that the transform undoes (the same sign as the marker displacements, so they compare), <b>Pts</b> the markers it agrees with, <b>RMS</b> their residual, <b>LOO</b> the error of predicting each agreeing marker from the others (it is not 0 when RMS is, and is empty when there is no marker to spare). A <b>!</b> after the model: <i>minimal</i>, no marker to spare so the fit cannot be checked, or <i>by prior</i>, equal fits told apart by the fixed-camera prior.</p>
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
@@ -181,6 +181,7 @@
             <th data-key="fdy" class="num" title="Model: shift of the image centre in y [px] under the fitted model">Model dy</th>
             <th data-key="pts" class="num" title="Model: markers the fit agrees with (within 3 px) / markers it used">Pts</th>
             <th data-key="rms" class="num" title="Model: rms of the fit residuals of the agreeing markers [px]. 0 with a single marker, and with a model that has as many parameters as the markers fix: there is nothing to disagree with">RMS</th>
+            <th data-key="loo" class="num" title="Model: leave-one-out error [px]. Each agreeing marker is predicted by the model fitted without it. Not 0 when RMS is; empty when no marker can be left out">LOO</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -631,9 +632,19 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
                   <option value="similarity">Similarity: shift, rotation, scale</option>
                   <option value="homography">Homography: change of view</option>
                 </select>
-                <span class="setting-help"><b>What it is.</b> The camera is fixed but moves a little between epochs (wind, ground, temperature), so the same marker sits at a different pixel in each image. This model describes how the whole image moved relative to the master. It is fitted to the markers measured in both images, which coregisters the images.</span>
+                <span class="setting-help"><b>What it is.</b> The camera is fixed but moves a little between epochs (wind, ground, temperature), so the same marker sits at a different pixel in each image. The <b>transform</b> maps each image onto the <b>master</b> of its series: a point at (u, v) in the image is at H·(u, v) in the master, and warping the image with H removes the apparent displacement. It is fitted to the markers measured in both images. Your measurements always stay in the pixels of their own image; the transform is stored and exported next to them.</span>
                 <span class="setting-help"><b>What it is used for.</b> Matching uses it to predict where each point is, so only a small window is searched and a match that disagrees with it is flagged. The predictions in the viewer, the <i>Model</i> columns of the Epochs table and the difference view (D) use it too.</span>
-                <span class="setting-help"><b>The choices.</b> <i>Auto</i> takes the simplest model the markers can check: translation for 1 or 2 markers, similarity from 3, homography from 6. <i>Translation</i>: a shift only. <i>Similarity</i>: a shift, a rotation and one scale (from 2 markers). <i>Homography</i>: a full change of view, exact if the camera only turned (from 4 markers, and 6 to check it). With fewer markers than the model needs, the next simpler one is used; the <i>Model</i> column of the Epochs table shows which. It is saved in the project, and changing it fits the stored drifts again.</span>
+                <span class="setting-help"><b>The choices.</b> <i>Auto</i> takes the simplest model the markers can check: translation for 1 or 2 markers, similarity from 3, homography from 6. <i>Translation</i>: a shift only. <i>Similarity</i>: a shift, a rotation and one scale (from 2 markers). <i>Homography</i>: a full change of view, exact if the camera only turned (from 4 markers, and 6 to check it). With fewer markers than the model needs, the next simpler one is used; the <i>Model</i> column of the Epochs table shows which. It is saved in the project, and changing it fits the transforms again.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Robust fit</span>
+                <select id="match-robust">
+                  <option value="exhaustive">Exhaustive (recommended)</option>
+                  <option value="ransac">RANSAC (OpenCV)</option>
+                  <option value="lmeds">LMedS (OpenCV)</option>
+                  <option value="magsac">MAGSAC++ (OpenCV, homography)</option>
+                  <option value="least_squares">Least squares (no rejection)</option>
+                </select>
+                <span class="setting-help"><b>What it is.</b> How the fit ignores a wrong marker. A model of <i>k</i> markers (translation 1, similarity 2, homography 4) can tell which one is wrong only with <i>k</i> + 2 or more; with fewer it can only notice that something disagrees. <i>Exhaustive</i> tries every minimal subset (up to 500), keeps the one the most markers agree with, and where two fit equally well prefers the one that moves the image least beyond a shift, as a fixed camera does. It gives the same result every run and is meant for the few markers of a series. <i>RANSAC</i> and <i>LMedS</i> are the OpenCV estimators (LMedS needs no pixel tolerance); <i>MAGSAC++</i> applies to the homography only (the others use <i>exhaustive</i>); <i>least squares</i> uses every marker with no rejection, to see what the robust fit removed. The same method is used by tracking. Saved in the project.</span>
               </label>
               <label class="setting"><span class="setting-label">Template bank</span>
                 <input type="number" id="match-bank" min="0" step="1" value="0">

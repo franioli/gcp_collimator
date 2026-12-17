@@ -8,7 +8,7 @@ from PIL import Image
 from gcp_collimator import AcceptPolicy, NoOrientation, Point, Project, match_points
 from gcp_collimator.predict import predict_point
 from gcp_collimator.project import load_project, save_project
-from gcp_collimator.series import fit_drift, group_series, series_key
+from gcp_collimator.series import coregister, fit_drift, group_series, series_key
 from gcp_collimator.server import Session, create_app
 
 SIZE = 400
@@ -140,14 +140,18 @@ def test_a_drift_from_too_few_points_goes_to_review(scene):
 
 def test_series_prediction_survives_saving(scene, tmp_path):
     match_points(scene, mode="series")
-    for point in scene.points.values():  # keep only the reference measurement
-        for name in ("camA/epoch1.png", "camA/epoch2.png"):
-            point.observations.pop(name, None)
+    for name in ("camA/epoch1.png", "camA/epoch2.png"):  # P2 only at the reference
+        scene.points["P2"].observations.pop(name, None)
+    names = ["camA/epoch0.png", "camA/epoch1.png", "camA/epoch2.png"]
+    coregister(scene, names)  # the other five markers give the transforms
     save_project(scene, tmp_path / "p.json")
     loaded = load_project(tmp_path / "p.json")
-    names = ["camA/epoch0.png", "camA/epoch1.png", "camA/epoch2.png"]
     status = predict_point(
-        NoOrientation(), loaded.points["P2"], names, drift=loaded.drift
+        NoOrientation(),
+        loaded.points["P2"],
+        names,
+        transforms=loaded.transforms,
+        references=loaded.reference_images(),
     )
     assert status["camA/epoch0.png"].source is None  # measured there
     for name in names[1:]:
@@ -173,14 +177,20 @@ def test_points_without_a_measurement_are_reported(scene):
 
 def test_fit_drift_rejects_an_outlier_and_grows_with_the_pairs():
     ref = [(100.0, 100.0), (300.0, 120.0), (150.0, 300.0), (320.0, 310.0)]
-    pairs = [(r, (r[0] + 5.0, r[1] - 3.0)) for r in ref]
+
+    def move(r):  # a shift and a 0.6 degree rotation
+        return (r[0] + 5.0 - 0.01 * r[1], r[1] - 3.0 + 0.01 * r[0])
+
+    pairs = [(r, move(r)) for r in ref]
     one = fit_drift(pairs[:1])
-    assert one.kind == "translation" and one.matrix[2] == pytest.approx(5.0)
+    assert one.kind == "translation" and one.matrix[2] == pytest.approx(4.0)
     assert fit_drift(pairs).kind == "similarity"
+    # a pure shift needs no richer model
+    assert fit_drift([(r, (r[0] + 5.0, r[1] - 3.0)) for r in ref]).kind == "translation"
     bad = [*pairs, ((200.0, 200.0), (260.0, 240.0))]  # a wrong match
     drift = fit_drift(bad, tol=3.0)
     assert drift.n == 5 and drift.n_inliers == 4
-    assert drift.apply((250.0, 250.0)) == pytest.approx((255.0, 247.0), abs=0.5)
+    assert drift.apply((250.0, 250.0)) == pytest.approx(move((250.0, 250.0)), abs=0.5)
     assert fit_drift([]) is None
 
 
@@ -607,8 +617,8 @@ def test_a_chosen_model_is_fitted_whatever_the_number_of_markers():
     assert fit_drift(pairs, model="translation").kind == "translation"
     similarity = fit_drift(pairs, model="similarity")
     assert similarity.kind == "similarity" and similarity.rms_px < 0.05
-    # the translation cannot follow the rotation: no marker agrees with it within 3 px
-    assert fit_drift(pairs, model="translation").n_inliers == 0
+    # the translation cannot follow the rotation: at most one marker agrees with it
+    assert fit_drift(pairs, model="translation").n_inliers <= 1
     assert similarity.n_inliers == 4
     assert fit_drift(pairs, model="homography").kind == "homography"
     # a similarity from 2 markers, where auto would only fit a translation
@@ -643,23 +653,34 @@ def test_the_model_is_saved_in_the_project_and_used_by_matching(scene, tmp_path)
     assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "similarity"
 
 
-def test_the_model_can_be_set_and_refits_the_stored_drifts(scene, tmp_path):
+def test_the_model_and_robust_fit_can_be_set_and_refit_the_transforms(scene, tmp_path):
     match_points(scene, mode="series")  # six markers: auto fits a similarity
-    stored = scene.drift["camA/epoch1.png"]["camA/epoch0.png"]
-    assert stored.kind == "similarity"
-    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
-    assert client.get("/api/state").get_json()["drift_model"] == "auto"
+    session = Session(scene, tmp_path / "p.json")
+    client = create_app(session).test_client()
+    assert scene.transforms["camA/epoch1.png"].kind == "similarity"
+    state = client.get("/api/state").get_json()
+    assert (state["drift_model"], state["drift_robust"]) == ("auto", "exhaustive")
 
     r = client.post("/api/project/drift-model", json={"model": "translation"})
     assert r.get_json() == {"drift_model": "translation"}
-    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "translation"
-    assert load_project(tmp_path / "p.json").drift_model == "translation"
-    assert client.get("/api/state").get_json()["drift_model"] == "translation"
+    assert scene.transforms["camA/epoch1.png"].kind == "translation"
+    saved = load_project(tmp_path / "p.json")
+    assert saved.drift_model == "translation"
+    assert saved.transforms["camA/epoch1.png"].kind == "translation"
     assert (
         client.post("/api/project/drift-model", json={"model": "x"}).status_code == 400
     )
 
-    # the table of the series follows: its drifts are fitted with the model too
+    r = client.post("/api/project/drift-robust", json={"robust": "lmeds"})
+    assert r.get_json() == {"drift_robust": "lmeds"}
+    assert scene.transforms["camA/epoch1.png"].robust == "lmeds"
+    assert load_project(tmp_path / "p.json").drift_robust == "lmeds"
+    assert (
+        client.post("/api/project/drift-robust", json={"robust": "x"}).status_code
+        == 400
+    )
+
+    # the table of the series follows: its transforms are fitted with the model too
     detail = client.get("/api/series/camA").get_json()
     kinds = {i["drift"]["kind"] for i in detail["images"] if i["drift"]}
-    assert kinds == {"translation"}
+    assert kinds == {"translation"} and detail["direction"] == "image_to_master"

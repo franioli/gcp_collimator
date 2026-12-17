@@ -146,9 +146,10 @@ def test_matches_survive_saving_and_old_files_load(tmp_path):
     assert math.isclose(
         loaded.matches["cam2.png"].peak_ratio,
         project.points["P"].matches["cam2.png"].peak_ratio,
+        abs_tol=1e-4,  # stored with 4 decimals
     )
     data = project_to_dict(project)
-    del data["points"]["P"]["matches"]  # a file written before matching existed
+    del data["points"]["P"]["candidates"]  # a file written before matching existed
     assert project_from_dict(data).points["P"].matches == {}
 
 

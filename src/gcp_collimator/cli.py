@@ -28,6 +28,7 @@ from .log import ENV_LEVEL, LEVELS, setup_logging
 from .project import (
     CSV_STYLES,
     DRIFT_MODELS,
+    DRIFT_ROBUST,
     Project,
     ProjectVersionError,
     backup_project,
@@ -106,6 +107,13 @@ def _parser() -> argparse.ArgumentParser:
         choices=DRIFT_MODELS,
         help="series: the model fitted to the motion between the images, to "
         "coregister them (auto: from the number of markers; saved in the project)",
+    )
+    p.add_argument(
+        "--drift-robust",
+        choices=DRIFT_ROBUST,
+        help="series: how the fit resists wrong markers (exhaustive: every minimal "
+        "subset, for few markers; ransac, lmeds, magsac: OpenCV; least_squares: "
+        "no rejection; saved in the project)",
     )
     p.add_argument(
         "--project-type",
@@ -392,6 +400,8 @@ def main(argv: list[str] | None = None) -> None:
         src.georeferenced = True
     if args.drift_model is not None:
         project.drift_model = args.drift_model
+    if args.drift_robust is not None:
+        project.drift_robust = args.drift_robust
     if args.project_type is not None:
         project.series_mode = {"auto": None, "series": True, "block": False}[
             args.project_type

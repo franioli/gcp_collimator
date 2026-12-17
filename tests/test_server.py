@@ -348,7 +348,7 @@ def test_series_detail_drift_scores_and_valid_json(tmp_path):
     rows = {i["name"]: i for i in got["images"]}
     drift = rows["p2/1.jpg"]["drift"]
     assert drift["kind"] == "translation" and drift["n"] == 2
-    assert drift["matrix"][2:6:3] == [5.0, -2.0]  # tx, ty
+    assert drift["matrix"][2:6:3] == [-5.0, 2.0]  # tx, ty: image -> reference
     assert rows["p2/0.jpg"]["drift"] is None  # the reference itself
     assert rows["p2/2.jpg"]["drift"] is None  # no marker measured there
     # the weakest match of the image; the missing ratio is ignored

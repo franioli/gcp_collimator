@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .orientation import Orientation
-from .project import Drift, Point
+from .project import Drift, Point, series_key
 
 _EPIPOLAR_SAMPLES = 256  # a quarter of them are the start, the rest refine it
 _MAX_GAP_PX = 20.0  # largest distance between neighbouring samples of the curve
@@ -283,12 +283,47 @@ def locate_point(
     return None, None, rays
 
 
+def _through_master(
+    point: Point,
+    name: str,
+    transforms: dict[str, Drift],
+    references: dict[str, str],
+) -> tuple[float, float] | None:
+    """Where `name` shows the point, from a measurement in another image of its series.
+
+    `uv_name = inv(H_name) @ H_ref @ uv_ref`, H the transform to the master (identity
+    for the master itself); the reference with the most inliers is used.
+    """
+    key = series_key(name)
+    master = references.get(key) if key else None
+    if master is None or (name != master and name not in transforms):
+        return None
+    candidates = [
+        (1 << 30 if ref == master else transforms[ref].n_inliers, ref)
+        for ref in point.observations
+        if ref != name
+        and series_key(ref) == key
+        and (ref == master or ref in transforms)
+    ]
+    if not candidates:
+        return None
+    ref = max(candidates)[1]
+    u, v = point.observations[ref]
+    if ref != master:
+        u, v = transforms[ref].apply((u, v))
+    h = np.eye(3) if name == master else np.array(transforms[name].matrix).reshape(3, 3)
+    x = np.linalg.solve(h, [u, v, 1.0])
+    return float(x[0] / x[2]), float(x[1] / x[2])
+
+
 def predict_point(
     orientation: Orientation,
     point: Point,
     image_names: Iterable[str],
     use_world: bool = False,
     drift: dict[str, dict[str, Drift]] | None = None,
+    transforms: dict[str, Drift] | None = None,
+    references: dict[str, str] | None = None,
 ) -> dict[str, ImageStatus]:
     """Status of one point in every image.
 
@@ -297,10 +332,14 @@ def predict_point(
         point: The point with its measurements and optional world coordinates.
         image_names: Images to report on.
         use_world: Trust `point.world` to be in the orientation's frame.
-        drift: Image motion of a fixed camera, by target then reference image
-            (`Project.drift`): where the orientation gives no prediction, the
-            point is predicted from a measurement in the reference image
-            (`source == "series"`).
+        drift: Tracking drift of a fixed camera, by target then reference image
+            (`Project.drift`; kept for a session only): a fallback where the
+            orientation and the transforms give no prediction.
+        transforms: Coregistration transform of each image to the master of its
+            series (`Project.transforms`). Where the orientation gives no
+            prediction, the point is predicted from a measurement in another image
+            of the series, through the master (`source == "series"`).
+        references: The image each series maps to (`Project.reference_images()`).
 
     Returns:
         `ImageStatus` per image name.
@@ -322,6 +361,10 @@ def predict_point(
                 status.predicted, status.source = (float(uv[0]), float(uv[1])), source
             elif source != "depth":
                 status.residual_px = float(np.linalg.norm(uv - np.asarray(measured)))
+        if measured is None and status.predicted is None and transforms:
+            pred = _through_master(point, name, transforms, references or {})
+            if pred is not None:
+                status.predicted, status.source = pred, "series"
         if measured is None and status.predicted is None and drift and name in drift:
             known = [(d, r) for r, d in drift[name].items() if r in point.observations]
             if known:

@@ -33,10 +33,10 @@ a *master* image and searched in another image, near where the point should be. 
 position found is stored as a **match** with its quality values.
 
 **Matches are not measurements.** Your clicks and the *accepted* matches are
-`observations`: only those enter triangulation, statistics and exports. A match is
-`pending` (waiting for review), `accepted` (also copied into the observations),
-`rejected` (kept so that it is not proposed again), or the search failed
-(`not found`, nothing is stored).
+measurements: only those enter triangulation, statistics and exports. A match is
+`pending` (waiting for review), `accepted` (it becomes a measurement), `rejected` (kept so
+that it is not proposed again), or the search failed (`not found`, nothing is stored). A
+match you correct by hand becomes a measurement marked `corrected`, without a score.
 
 **Quality values** shown with each match:
 
@@ -50,8 +50,10 @@ position found is stored as a **match** with its quality values.
 that passes all the criteria is accepted at once; one that fails stays pending (or is
 rejected, if you choose).
 
-**Where results are saved.** In the project file: `matches` per point, and, for
-series, `drift`, `series_masters` and `series_mode`. Nothing else changes.
+**Where results are saved.** In the project file: the measurements of each point, its
+`candidates` (pending and rejected matches), and, for series, the master of each series and
+the coregistration transform of each image. Nothing else changes. All positions are in the
+pixels of their own image: nothing here moves a stored point.
 
 ## 2. Which mode: block or series
 
@@ -121,6 +123,7 @@ the current point and keeps what was matched.
 | Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
 | Search band | block mode only (needs oriented images), one measurement: distance [px] from the epipolar curve (default 4; 15-40 if the orientation is rough) | `--band-px` |
 | Image coregistration model | series projects only: the model fitted to the motion of each image from the markers, to predict the points and coregister the images: auto, translation, similarity or homography; saved in the project (see [the model](#the-coregistration-model)) | `--drift-model` |
+| Robust fit | series projects only: how the fit ignores a wrong marker: exhaustive (default), ransac, lmeds, magsac (homography) or least_squares; saved in the project (see [robust fit](#robust-fit)) | `--drift-robust` |
 | Template bank | series projects only: also try the templates of this many nearest marked images, keep the best score (0: reference only); see [the template bank](#the-template-bank) | `--bank` |
 | Back-check limit | block mode only: the match is searched back in the reference image and must land within this distance [px] of the original point (0: off) | `--max-back-px` |
 | Masks folder | folder **on the machine running the app** with one `.png` per image, same relative path (`a/b.jpg` → `a/b.png`); black pixels of the reference are not used | `--masks` |
@@ -235,8 +238,9 @@ app on the project first.
 3. **Local search.** Every point is matched again, ±8 px around the position the drift
    predicts. This match must agree with that position (within 3 px), and the drift must
    agree with enough points.
-4. The result is stored as pending or accepted, as the policy says. The drift is kept in
-   the project and gives the app `series` predictions on those images.
+4. The result is stored as pending or accepted, as the policy says. This *tracking drift*
+   only guides the run (and the predictions until you reload); it is not saved. The
+   transforms that are saved are fitted from your measurements afterwards (next section).
 
 With the policy *auto*, a match is accepted when: peak ratio ≥ 1.3, within 3 px of the
 drift prediction, the drift agrees with at least 1 point, and no refinement step
@@ -245,19 +249,31 @@ failed.
 ### The coregistration model
 
 A fixed camera still moves a little between epochs (wind, ground, temperature), so a marker is
-at a slightly different pixel in each image. The **coregistration model** describes how the
-whole image moved relative to the master (or, without a master, the first image with a
-marker). It is fitted to the markers measured in both images, robustly (RANSAC, markers
-within 3 px agree), and it is used to:
+at a slightly different pixel in each image. The **transform** of an image maps it onto the
+**master** of its series (or, without a master, the first image with a marker):
 
-- predict where each point is in an image, so only a small window is searched and a match
+```text
+[u_master, v_master, 1]  ~  H · [u, v, 1]          (H: image → master)
+```
+
+A point measured at (u, v) in the image is at H·(u, v) in the master, and **warping the image
+with H gives a coregistered image**, with no apparent displacement left. Your measurements are
+never changed by it: they stay in the pixels of their own image, and the transform is stored
+next to them. Points and images are transformed or warped afterwards, by whoever uses the
+[export](usage.md#7-import-and-export).
+
+It is fitted to the markers measured in both images (manual and accepted, not pending), in
+the image → master direction so that the residuals are in master pixels, and refitted after
+every edit. It is used inside the app only for guesses and display:
+
+- to predict where each point is in an image, so only a small window is searched and a match
   that disagrees with the prediction is flagged;
-- give the `series` predictions in the viewer, in images where the point is not measured;
-- fill the *Model* columns of the Epochs table, and align the master with the image in the
-  difference view (**D**).
+- for the `series` predictions in the viewer, where the point is not measured;
+- for the *Model* columns of the Epochs table, and the difference view (**D**: the image
+  coregistered onto the master).
 
 The model is chosen in *Settings → Matching → Series projects → Image coregistration model*,
-or with `--drift-model`, and it is saved in the project. Changing it fits the stored drifts
+or with `--drift-model`, and it is saved in the project. Changing it fits the transforms
 again from the current markers.
 
 | Model | What it describes | Markers needed |
@@ -265,13 +281,45 @@ again from the current markers.
 | translation | a shift of the whole image | 1 |
 | similarity | a shift, a rotation and one scale | 2 (auto: 3, to have one to check) |
 | homography | a full change of view, exact for a camera that only turned or for a flat scene | 4 (auto: 6) |
-| **auto** (default) | the simplest model the markers can check, richer only if it fits more markers or the same ones clearly better, and only if plausible for a fixed camera (scale within 10 %, rotation within 10 degrees) | |
+| **auto** (default) | the simplest model the markers can check, richer only if it fits more markers or the same ones better by at least 0.01 px, and only if plausible for a fixed camera (scale within 10 %, rotation within 10 degrees) | |
 
 With a chosen model the plausibility limits are not applied. With fewer markers than the model
 needs, the next simpler one is used; the *Model* column of the Epochs table shows which. Only
-what the markers cover is reliable: far from them the model extrapolates, and a camera that
-shifted adds a parallax that one model cannot describe (the *Spread* and *RMS* columns show
-how well it fits). With three markers a homography cannot be fitted.
+what the markers cover is reliable: far from them the transform extrapolates, and a camera that
+shifted adds a parallax that one model cannot describe. With three markers a homography cannot
+be fitted.
+
+**Reading the Epochs table.** *Model dx, dy* is the displacement of the image centre that the
+transform undoes, with the same sign as the marker displacements (image − master), so they
+compare. *Pts* is the markers the transform agrees with (within 3 px) of those used. *RMS* is
+the residual of those. With no spare marker (as many agreeing markers as the model needs) the
+RMS is 0 and says nothing: the **!** after the model says so (*minimal*), and *LOO* helps where
+it can: the leave-one-out error, in which each agreeing marker is predicted by the model fitted
+without it. It is empty when no marker can be left out.
+
+### Robust fit
+
+A wrong marker (a bad match, a slip of the mouse) must not bend the transform. A model needs
+*k* markers to be fixed exactly (translation 1, similarity 2, homography 4). With *k* + 1 markers
+the fit can notice that something disagrees but not which marker; it needs *k* + 2 to find it
+(the usual consensus argument of RANSAC; Fischler & Bolles 1981). With the three markers of
+a typical series a similarity is on that limit. Choose the method in *Settings → Matching → Series
+projects → Robust fit*, or with `--drift-robust`; it is saved in the project and tracking uses the
+same one.
+
+| Method | What it does |
+|---|---|
+| **exhaustive** (default) | tries every minimal subset of markers (up to 500, drawn with a fixed seed beyond that) and keeps the one that the most markers agree with, scored by the MSAC cost (the sum of min(r², tolerance²): of equal counts, the better fit wins). Where two fit equally well, the one that moves the image least beyond a shift wins (a fixed camera does not rotate much): the table then shows *by prior*. The winner is refitted by least squares on its markers. The same result every run |
+| ransac | OpenCV RANSAC, random subsets |
+| lmeds | OpenCV least median of squares: no pixel tolerance, up to 50 % wrong markers |
+| magsac | OpenCV MAGSAC++, for the homography only (the others use *exhaustive*) |
+| least_squares | every marker, no rejection: to see what the robust fit removed |
+
+On the three markers of the Belvedere p2 series, with one marker 40 px off in a synthetic test,
+OpenCV RANSAC with the similarity kept the wrong marker and dropped a good one, while
+*exhaustive* chose right. This is one example, not a benchmark. The references for the methods
+(Torr & Zisserman 2000 for MSAC, Rousseeuw 1984 for LMedS, Barath et al. 2020 for MAGSAC++) are
+from memory and not yet checked.
 
 ### The template bank
 
@@ -349,7 +397,12 @@ The same in both kinds of project.
 - Accepting copies the position into your measurements (green cross) and into every
   export; rejecting keeps the match as rejected, so matching again does not propose it
   (use the *retry* option to match those images again).
-- A manual measurement or the deletion of one removes the match of that image.
+- **Correcting a match by hand.** Click the yellow ring (or press **M**) to pick it, then drag it
+  or nudge it with the arrow keys (0.1 px, Shift: 1 px); clicking elsewhere in the image places the
+  point there. Either way the match becomes a **measurement** marked `corrected`: its score and
+  ratio are dropped (they described the position the matcher found, not yours), it leaves the
+  Review list in both modes, and matching does not propose it again. Deleting a measurement removes
+  the match of that image too.
 
 **Judging a match.** Look at the image: the same structure should lie under the ring and
 the reference. A higher peak ratio is more reliable. In a check on the Belvedere p2 series

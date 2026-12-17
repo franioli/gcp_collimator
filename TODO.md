@@ -3,6 +3,7 @@
 The most important things to do, in order. Details, and the longer-term ideas
 (bundle adjustment, SQLite storage, per-point accuracy, ...), are in [PLAN.md](PLAN.md).
 
+- online demo version is broken after the recent chages. fix it.
 - **Template matching: finish.** Engine, review UI, options panel, progress and cancel
    are done. Left, in order (details in PLAN_MATCHING.md): click through the options panel
    in a browser; choose the warp plane per point; re-triangulate with all matches;

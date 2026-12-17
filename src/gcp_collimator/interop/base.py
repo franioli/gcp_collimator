@@ -54,6 +54,7 @@ class Format:
     write: Callable[[Project, ImageSizes, dict[str, str]], Exported] | None = None
     read: Callable[[str], Imported] | None = None
     needs_sizes: bool = False  # the writer needs the image sizes
+    all_images: bool = False  # ... of every image of the folder, not only the measured
     label: str = ""  # short name in the export menu; "" : the name
     coords: str = ""  # what it holds: "image", "world" or "image and world"
     software: str = (

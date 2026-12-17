@@ -112,6 +112,7 @@ async function refreshPoints() {
   const st = await api("GET", "/api/state");
   S.points = st.points;
   S.summary = st.summary;
+  S.series = st.series || {}; // the pending counts of the series
   renderPoints();
 }
 
@@ -261,7 +262,7 @@ class Pane {
       let marker = null; // grabbed the picked marker: dragging moves it instead of panning
       const pk = W.pick;
       if (e.button === 0 && pk && pk.pane === this && pk.name === this.name && pk.label === S.label) {
-        const measured = statusOf(this.name).measured;
+        const measured = placeOf(this.name);
         if (measured) {
           const r = this.canvas.getBoundingClientRect();
           const [mx, my] = this.toScreen(...measured);
@@ -530,10 +531,12 @@ function flashMarker(pane) {
 function handleClick(pane, sx, sy, x, y) {
   const name = pane.name;
   const measured = S.label ? !!statusOf(name).measured : false;
-  if (W.pick && (W.pick.pane !== pane || W.pick.label !== S.label || W.pick.name !== name || !measured)) clearPick(true);
+  const held = S.label ? placeOf(name) : null; // the measurement, or the match waiting for review
+  const onHeld = !!held && Math.hypot(...pane.toScreen(...held).map((v, i) => v - [sx, sy][i])) <= HIT_PX;
+  if (W.pick && (W.pick.pane !== pane || W.pick.label !== S.label || W.pick.name !== name || !held)) clearPick(true);
   const hit = markerAt(pane, sx, sy);
   if (W.pick) {
-    if (hit === W.pick.label) return null; // on the picked marker: stays picked
+    if (hit === W.pick.label || onHeld) return null; // on the picked marker: stays picked
     clearPick(true);                       // anywhere else: release it, nothing moves
     if (hit && hit !== S.label) return selectPoint(hit);
     msg(`${S.label} released`);
@@ -541,6 +544,7 @@ function handleClick(pane, sx, sy, x, y) {
   }
   if (hit && hit !== S.label) return selectPoint(hit);
   if (!S.label) { msg("select or add a point first"); return null; }
+  if (!measured && onHeld) { startPick(pane); return null; } // a match to review: pick it to correct it
   if (!measured) return setObservation(name, x, y);
   if (hit === S.label) { startPick(pane); return null; }
   flashMarker(pane);
@@ -669,8 +673,10 @@ function drawOverlay(pane, ctx) {
   }
   const pending = S.detail && S.detail.matches && S.detail.matches[name];
   if (pending && pending.status === "pending") {
-    const [px, py] = pane.toScreen(pending.x, pending.y);
+    const pickedPending = W.pick && W.pick.pane === pane && W.pick.name === name && W.pick.label === S.label;
+    const [px, py] = pane.toScreen(...(pickedPending && pane.dragPos ? pane.dragPos : [pending.x, pending.y]));
     stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.arc(px, py, 9, 0, 2 * Math.PI); }, "#ffd84d", 1.5);
+    if (pickedPending) stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([5, 4]); ctx.arc(px, py, 26, 0, 2 * Math.PI); }, "#ffd84d", 2);
     label(ctx, `${S.label}? ratio ${fmt(pending.peak_ratio, 1)}`, px, py, "#ffd84d");
   }
   const waiting = pending && pending.status === "pending"; // the pending ring replaces the prediction
@@ -726,7 +732,7 @@ function updateHintChip(pane) {
       const k = (key) => `<kbd>${key}</kbd>`;
       const name = `<b>${escapeHtml(S.label)}</b>`;
       if (W.pick && W.pick.pane === pane) text = `${name} picked: drag it to move · ${k("Esc")} release`;
-      else if (match && match.status === "pending") text = `${name} match to review: ${k("Y")} accept · ${k("X")} reject`;
+      else if (match && match.status === "pending") text = `${name} match to review: ${k("Y")} accept · ${k("X")} reject · click its ring or ${k("M")} to correct it (arrows nudge)`;
       else if (st.measured) text = `${name} measured · click its marker or ${k("M")} to move · ${k("Del")} delete · ${k("J")} next point`;
       else if (st.predicted && st.source === "depth") text = `${name} rough guess from one measurement · click the point on the cyan line`;
       else if (st.predicted) text = `${name} predicted (${escapeHtml(st.source || "")}) · ${k("Space")} accept or click the point`;
@@ -742,6 +748,22 @@ const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 // -------------------------------------------------------------------- lists
 function statusOf(name) {
   return (S.detail && S.detail.status[name]) || {};
+}
+
+// Where the active point sits in an image that the user can move: its measurement, else the match
+// waiting for review (moving that one corrects the match). Null if neither.
+function placeOf(name) {
+  const st = statusOf(name);
+  if (st.measured) return st.measured;
+  const m = pendingOf()[name];
+  return m && m.status === "pending" ? [m.x, m.y] : null;
+}
+
+// After an edit the series data (pending matches, the Epochs table) is read again, so a match that
+// was corrected or deleted leaves the review list in both review modes.
+async function refreshScope() {
+  if (S.scope && S.view === "matching") await loadScope();
+  else renderReview();
 }
 
 function hasAnyInfo() {
@@ -1237,7 +1259,7 @@ async function setObservation(name, x, y) {
   S.detail = await api("PUT", obsUrl(S.label, name), { x, y });
   await refreshPoints();
   renderImages();
-  renderReview(); // the measurement may have replaced a pending match of this image
+  await refreshScope(); // the measurement may have replaced a pending match of this image
   draw();
   msg(`${S.label} @ ${x.toFixed(2)}, ${y.toFixed(2)} saved`);
 }
@@ -1414,6 +1436,7 @@ async function deleteObservation() {
   S.detail = await api("DELETE", obsUrl(S.label, name));
   await refreshPoints();
   renderImages();
+  await refreshScope();
   draw();
   msg(`${S.label} removed from ${name}`);
 }
@@ -1535,7 +1558,7 @@ const SHORTCUTS = [
     [["Tab", "Shift+Tab"], "next / previous window (when no button or field has the focus)"],
     [["L"], "cycle the number of windows (1 to 4)"],
     [["B"], "show the master of the active image's series in the other window, to compare with the active image"],
-    [["D"], "difference with the master in the active window: red brighter than the master, blue darker (aligned with the drift)"],
+    [["D"], "difference with the master in the active window: red brighter than the master, blue darker (aligned with the transform of the image to the master)"],
     [["S"], "swap the active window between its image and the master (again: back)"],
     [["wheel"], "zoom"],
     [["F"], "fit the image"],
@@ -1682,7 +1705,7 @@ window.addEventListener("keydown", (e) => {
     case "m": case "M":
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (W.pick && W.pick.pane === pane) { clearPick(); break; }
-      if (!S.label || !st.measured) { msg("M picks the marker of the active point in this window: it is not measured here"); break; }
+      if (!S.label || !placeOf(pane.name)) { msg("M picks the marker of the active point in this window: it is not measured here, and has no match to review"); break; }
       startPick(pane);
       break;
     case "Tab": setActive((W.active + (e.shiftKey ? -1 : 1) + W.layout) % W.layout); break;
@@ -1708,9 +1731,10 @@ window.addEventListener("keydown", (e) => {
     case "y": case "Y": run(reviewActive("accepted")); break;
     case "x": case "X": run(reviewActive("rejected")); break;
     case "ArrowLeft": case "ArrowRight": case "ArrowUp": case "ArrowDown": {
-      if (!st.measured) return;
+      const here = placeOf(pane.name);
+      if (!here) return;
       const d = e.shiftKey ? 1 : 0.1;
-      const [x, y] = st.measured;
+      const [x, y] = here;
       const dx = { ArrowLeft: -d, ArrowRight: d }[e.key] || 0;
       const dy = { ArrowUp: -d, ArrowDown: d }[e.key] || 0;
       run(setObservation(pane.name, x + dx, y + dy));
@@ -1889,6 +1913,7 @@ async function reloadState() {
   S.seriesMode = st.series_mode;
   loadLinkMode(); // the default depends on the project type
   $("match-model").value = st.drift_model || "auto";
+  $("match-robust").value = st.drift_robust || "exhaustive";
   $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";
@@ -2683,11 +2708,12 @@ function renderScopePoints() {
   }
 }
 
-// Shift [px] of the image centre under the fitted model of the drift (the 3x3 matrix, master ->
-// image); null without a drift. For a translation it is the shift of every pixel.
+// Displacement [px] of the image centre that the transform undoes: the transform is the 3x3 matrix
+// image -> master, so this is inv(H)(c) - c, the same sign as the marker displacements (image -
+// master); null without a transform. For a translation it is the shift of every pixel.
 function driftShift(im) {
   if (!im.drift) return null;
-  const m = im.drift.matrix, size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
+  const m = inverse3(im.drift.matrix), size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
   const w = m[6] * cx + m[7] * cy + m[8];
   const dx = (m[0] * cx + m[1] * cy + m[2]) / w - cx, dy = (m[3] * cx + m[4] * cy + m[5]) / w - cy;
   return { dx, dy };
@@ -2742,6 +2768,7 @@ function epochValue(im, key) {
   if (key === "model") return im.drift ? im.drift.kind : null;
   if (key === "pts") return im.drift ? im.drift.n_inliers : null;
   if (key === "rms") return im.drift ? im.drift.rms_px : null;
+  if (key === "loo") return im.drift ? im.drift.loo_rms_px : null;
   if (key === "fdx" || key === "fdy") { const s = driftShift(im); return s ? s[key.slice(1)] : null; }
   if (key === "mdx" || key === "mdy" || key === "mshift" || key === "mspread") {
     const s = markerStats(im.name);
@@ -2807,11 +2834,13 @@ function renderScopeEpochs() {
     // the model of the motion of the whole image
     const dr = im.drift;
     const fit = driftShift(im);
-    cell(tr, dr ? dr.kind : "", "small muted");
+    const marks = dr ? dr.warnings.map((w) => ({ minimal: "minimal: no marker to spare, the fit cannot be checked", outlier_by_prior: "by prior: equal fits, the one that moves the image least was taken" })[w] || w) : [];
+    cell(tr, dr ? dr.kind + (marks.length ? " !" : "") : "", "small muted").title = dr ? (marks.join("\n") || `${dr.kind}, image -> master, ${dr.robust || "robust fit unknown"}`) : "";
     cell(tr, fit ? signedPt(fit.dx) : "", "num");
     cell(tr, fit ? signedPt(fit.dy) : "", "num");
     cell(tr, dr ? `${dr.n_inliers}/${dr.n}` : "", "num muted");
     cell(tr, dr ? fmt(dr.rms_px, 2) : "", "num muted");
+    cell(tr, dr && dr.loo_rms_px != null ? fmt(dr.loo_rms_px, 2) : "", "num muted");
     tr.onclick = (e) => clickEpoch(e, im.name).catch((err) => msgError(err));
     body.append(tr);
   }
@@ -3037,10 +3066,23 @@ $("match-model").onchange = async (e) => {
   try {
     await api("POST", "/api/project/drift-model", { model: e.target.value });
     await reloadState();
-    msg(`Coregistration model: ${e.target.value}; the drifts were fitted again`, { level: "ok" });
+    msg(`Coregistration model: ${e.target.value}; the transforms were fitted again`, { level: "ok" });
   } catch (err) {
     msgError(err);
     await reloadState(); // show what the project has
+  }
+};
+
+// How the fit resists wrong markers (saved in the project); the transforms are fitted again.
+$("match-robust").onchange = async (e) => {
+  e.target.blur();
+  try {
+    await api("POST", "/api/project/drift-robust", { robust: e.target.value });
+    await reloadState();
+    msg(`Robust fit: ${e.target.value}; the transforms were fitted again`, { level: "ok" });
+  } catch (err) {
+    msgError(err);
+    await reloadState();
   }
 };
 
@@ -3203,7 +3245,7 @@ function lumaOf(img, f) {
   return { w: c.width, h: c.height, scale: f, L, mean, std };
 }
 
-// Difference of `target` from `master`, aligned with the drift (master -> target, full resolution):
+// Difference of `target` from `master`, aligned with the transform (image -> master, full resolution):
 // grey where the two look alike, red where the target is brighter than the master, blue where
 // darker, in units of each image's own spread (so a change of light does not show as a change).
 async function differenceCanvas(target, master, matrix) {
@@ -3211,8 +3253,8 @@ async function differenceCanvas(target, master, matrix) {
   const [ti, mi] = await Promise.all([loadImage(target), loadImage(master)]);
   const scale = (img) => Math.min(1, MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
   const t = lumaOf(ti, scale(ti)), m = lumaOf(mi, scale(mi));
-  const inv = matrix ? inverse3(matrix) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  const [a, b, c, d, e, f, g, h, i] = inv;
+  const toMaster = matrix || [1, 0, 0, 0, 1, 0, 0, 0, 1]; // the stored transform, image -> master
+  const [a, b, c, d, e, f, g, h, i] = toMaster;
   const out = document.createElement("canvas");
   out.width = t.w;
   out.height = t.h;
@@ -3268,7 +3310,7 @@ async function refreshDifference(pane) {
   pane.overlay = result.canvas;
   pane.overlayScale = result.scale;
   pane.render();
-  if (!drift) msg("no drift fitted for this image: the difference is not aligned", { level: "warn" });
+  if (!drift) msg("no transform fitted for this image: the difference is not aligned", { level: "warn" });
 }
 
 // D: the difference with the master, in the active window.
@@ -3277,7 +3319,7 @@ function toggleDifference() {
   pane.compare = !pane.compare;
   if (!pane.compare) { pane.overlay = null; pane.updateHead(); pane.render(); msg("difference off"); return Promise.resolve(); }
   pane.updateHead();
-  return refreshDifference(pane).then(() => msg("difference with the master: red brighter, blue darker (D: back)", { level: "ok" }));
+  return refreshDifference(pane).then(() => msg("image coregistered onto the master: red brighter, blue darker (D: back)", { level: "ok" }));
 }
 
 // S: the active window shows the master instead of its image; S again goes back.

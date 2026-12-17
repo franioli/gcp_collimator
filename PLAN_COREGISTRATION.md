@@ -1,8 +1,41 @@
 # Coregistration transforms: storage, export, project format v2
 
-**Status:** plan, nothing implemented (2026-12-17, revised after a full p2 tracking run).
-Builds on the uncommitted coregistration-model work (`CONTEXT_coregistration_model.md`):
-commit that first.
+**Status:** steps 2-10 implemented on 2026-12-17, **not committed** (see "Implementation
+notes" below). The plan text that follows is kept as designed.
+Builds on the coregistration-model work (`CONTEXT_coregistration_model.md`), committed.
+
+## Implementation notes (2026-12-17)
+
+Done: robust fit (`series.py`), transforms image -> master, project format 2, server,
+prediction through the master, `coregistration-json` export, GUI (robust-fit setting, LOO
+column, `!` marks, direction texts, difference view), review fix, docs. 139 tests.
+
+Where the code differs from the text below:
+- **Tracking drift** stays in `Project.drift` in memory, as section 2 says, and is not
+  written (step 7 said "stops writing `project.drift`": that means the file, not memory).
+- **`residuals_px`** per marker is not stored in the project (derivable); it is in the export.
+- **Export** has no `project` name: a writer does not know the file name.
+- **Prior tie-break** (section 4.1) uses a nominal 4000 x 3000 image: only the ranking of the
+  hypotheses is used. Equal priors fall back to the lowest MSAC cost.
+- **`auto`** needs the richer model to lower the RMS by 0.01 px as well as to 0.8 of it: with
+  exact data both models had an RMS of 1e-15 and the choice was floating-point noise.
+- **Default `exhaustive` also changes tracking** (was OpenCV RANSAC / median): matches made by
+  0.2.0 may differ a little when run again.
+- **Speed:** a cache keyed by the marker pairs, model and method makes an edit cost ~40 ms.
+  A first full fit takes 0.2-0.4 s per 1,000 images with 3 markers, ~13 s per 300 images with
+  15 markers and a homography (the 500 hypotheses are a Python loop; vectorising is open).
+- **Difference view** still draws in the frame of the image (the master is looked up through
+  the stored matrix), not on the master's grid; the result is the same comparison.
+- **Open:** the stored transforms make the file bigger than format 1. They are refitted at load, so
+  they could be written more compactly (a translation needs 2 numbers, not 9) or not at all.
+- **Review:** the "advance to the next" option after a correction (section 5, item 1) is not built.
+
+Checked: on a copy of the real Belvedere project (port 8792) the v1 file upgrades without losing a
+measurement (596 KB -> 335 KB without the stored transforms; **815 KB with them**, 1,034 transforms at
+about 0.4 KB each: derived data that costs more than it saves, see open point below), the scope reloads after a correction, a pending match can be picked
+by click and nudged, and the difference view aligns best with the stored matrix (and worst with its
+inverse). Not checked: the robust methods on a real full run of matching; the Metashape formats after
+the `series_markers` change (their tests pass); the references in the docs.
 
 ## 1. Decisions
 

@@ -5,20 +5,32 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import shutil
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+FORMAT_NAME = "gcp-collimator project"
+# Positions and scores are stored to this many decimals (0.0001 px).
+_DECIMALS = 4
 
 # The model of the motion between two images of a series (`series.fit_drift`):
 # `auto` picks one from the number of markers.
 DRIFT_MODELS = ("auto", "translation", "similarity", "homography")
+# How the model is made robust to wrong markers (`series.fit_drift`).
+DRIFT_ROBUST = ("exhaustive", "ransac", "lmeds", "magsac", "least_squares")
+
+
+def series_key(name: str) -> str | None:
+    """First folder of an image name (`p2/x.jpg` -> `p2`); None at the top level."""
+    head, sep, _ = name.partition("/")
+    return head if sep else None
 
 
 class ProjectVersionError(ValueError):
@@ -92,9 +104,10 @@ class Match:
 class Drift:
     """Image motion between two images of a fixed camera (series mode).
 
-    Maps pixels of the reference image to the target image with a 3x3 matrix in
-    COLMAP pixel coordinates, estimated from the points seen in both
-    (`series.fit_drift`).
+    A 3x3 matrix in COLMAP pixel coordinates, estimated from the points seen in
+    both images (`series.fit_drift`). It maps the first image of the pairs to the
+    second: reference -> target for the tracking drift, image -> master for a
+    coregistration transform (`Project.transforms`).
 
     Attributes:
         kind: `translation`, `similarity` or `homography`.
@@ -102,6 +115,12 @@ class Drift:
         n: Number of point pairs the fit used.
         n_inliers: Pairs agreeing with the model.
         rms_px: Root mean square residual of the inliers [px].
+        robust: The robust method used (`DRIFT_ROBUST`); empty if not known.
+        loo_rms_px: Leave-one-out RMS of the inliers [px]: each is predicted by the
+            model fitted without it. None when the inliers are no more than the
+            model needs.
+        warnings: `minimal` (no spare marker to check the fit) or
+            `outlier_by_prior` (the fixed-camera prior chose between equal fits).
     """
 
     kind: str
@@ -109,6 +128,9 @@ class Drift:
     n: int = 0
     n_inliers: int = 0
     rms_px: float = 0.0
+    robust: str = ""
+    loo_rms_px: float | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def apply(self, uv: tuple[float, float]) -> tuple[float, float]:
         """Position in the target image of the pixel `uv` of the reference."""
@@ -133,6 +155,9 @@ class Point:
     observations: dict[str, tuple[float, float]] = field(default_factory=dict)
     check: bool = False
     matches: dict[str, Match] = field(default_factory=dict)
+    # images where the measurement is a hand correction of a match (`source:
+    # "corrected"` in the file): it has no score, and tracking does not redo it
+    corrected: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -166,8 +191,22 @@ class Project:
     series_mode: bool | None = None
     # series mode: the model fitted to the motion between the images (`DRIFT_MODELS`)
     drift_model: str = "auto"
+    # series mode: how the fit resists wrong markers (`DRIFT_ROBUST`)
+    drift_robust: str = "exhaustive"
+    # series mode: residual [px] up to which a marker agrees with the transform
+    drift_tolerance_px: float = 3.0
+    # series mode: coregistration transform of each image, image -> master of its
+    # series (`series.coregister`), fitted from the manual and accepted measurements
+    transforms: dict[str, Drift] = field(default_factory=dict)
+    # series mode: the image the transforms of a series map to, for the series
+    # without a chosen master (the first image with a marker)
+    transform_reference: dict[str, str] = field(default_factory=dict)
     # images taken out of the project (their files stay in the folder)
     excluded_images: set[str] = field(default_factory=set)
+
+    def reference_images(self) -> dict[str, str]:
+        """Image each series' transforms map to: the master, else the first measured."""
+        return {**self.transform_reference, **self.series_masters}
 
     def point(self, label: str) -> Point:
         """Get a point, creating it if missing."""
@@ -241,8 +280,10 @@ def exclude_images(project: Project, names: Iterable[str]) -> int:
             if point.observations.pop(name, None) is not None:
                 dropped += 1
             point.matches.pop(name, None)
+            point.corrected.discard(name)
     for name in names:
         project.drift.pop(name, None)
+        project.transforms.pop(name, None)
     for refs in project.drift.values():
         for name in names:
             refs.pop(name, None)
@@ -266,8 +307,17 @@ def project_subset(project: Project, names: Iterable[str], image_dir: Path) -> P
             p,
             observations={n: uv for n, uv in p.observations.items() if n in keep},
             matches={n: m for n, m in p.matches.items() if n in keep},
+            corrected={n for n in p.corrected if n in keep},
         )
         for label, p in project.points.items()
+    }
+    masters = {k: v for k, v in project.series_masters.items() if v in keep}
+    reference = {k: v for k, v in project.transform_reference.items() if v in keep}
+    transforms = {
+        n: d
+        for n, d in project.transforms.items()
+        if n in keep
+        and (masters.get(series_key(n)) or reference.get(series_key(n))) is not None
     }
     drift = {
         target: {ref: d for ref, d in refs.items() if ref in keep}
@@ -279,7 +329,9 @@ def project_subset(project: Project, names: Iterable[str], image_dir: Path) -> P
         points=points,
         sources=replace(project.sources, image_dir=image_dir),
         drift={t: r for t, r in drift.items() if r},
-        series_masters={k: v for k, v in project.series_masters.items() if v in keep},
+        series_masters=masters,
+        transforms=transforms,
+        transform_reference=reference,
         excluded_images=set(),
     )
 
@@ -305,11 +357,117 @@ def set_match_status(point: Point, image: str, status: str) -> None:
         point.observations.pop(image, None)
 
 
+def _r(value: float) -> float | None:
+    """A stored coordinate or score: rounded, and null for NaN."""
+    v = _num(value)
+    return None if v is None else round(v, _DECIMALS)
+
+
+def _match_fields(m: Match) -> dict[str, Any]:
+    """Quality and provenance of a match; what is empty or unknown is left out."""
+    out: dict[str, Any] = {}
+    for key, value in (
+        ("score", m.score),
+        ("peak_ratio", m.peak_ratio),
+        ("snr", m.snr),
+    ):
+        if _num(value) is not None:
+            out[key] = _r(value)
+    if m.reference:
+        out["reference"] = m.reference
+    if m.method:
+        out["method"] = m.method
+    if m.flags:
+        out["flags"] = list(m.flags)
+    if m.reason:
+        out["reason"] = m.reason
+    return out
+
+
+def _measurement_to_dict(p: Point, name: str) -> dict[str, Any]:
+    x, y = p.observations[name]
+    out: dict[str, Any] = {"x": _r(x), "y": _r(y)}
+    m = p.matches.get(name)
+    if name in p.corrected:
+        out["source"] = "corrected"
+    elif m is not None and m.status == "accepted" and m.uv == (x, y):
+        out["source"] = "match"
+        out.update(_match_fields(m))
+    else:
+        out["source"] = "manual"
+    return out
+
+
+def _point_to_dict(p: Point) -> dict[str, Any]:
+    measurements = {n: _measurement_to_dict(p, n) for n in p.observations}
+    # an accepted match is a measurement already; every other match is a candidate
+    candidates = {
+        n: {"x": _r(m.uv[0]), "y": _r(m.uv[1]), "status": m.status, **_match_fields(m)}
+        for n, m in p.matches.items()
+        if measurements.get(n, {}).get("source") != "match"
+    }
+    return {
+        "world": None if p.world is None else list(p.world),
+        "type": "check" if p.check else "control",
+        "measurements": measurements,
+        **({"candidates": candidates} if candidates else {}),
+    }
+
+
+def _transform_to_dict(d: Drift) -> dict[str, Any]:
+    m = d.matrix
+    return {
+        "model": d.kind,
+        "matrix": [m[0:3], m[3:6], m[6:9]],
+        "robust": d.robust,
+        "n": d.n,
+        "n_inliers": d.n_inliers,
+        "rms_px": _num(d.rms_px),
+        "loo_rms_px": None if d.loo_rms_px is None else _num(d.loo_rms_px),
+        "warnings": list(d.warnings),
+    }
+
+
+def _transform_from_dict(d: dict[str, Any]) -> Drift:
+    rms = d.get("rms_px")
+    return Drift(
+        d["model"],
+        [float(v) for row in d["matrix"] for v in row],
+        int(d.get("n", 0)),
+        int(d.get("n_inliers", 0)),
+        math.nan if rms is None else float(rms),
+        d.get("robust", ""),
+        d.get("loo_rms_px"),
+        list(d.get("warnings", [])),
+    )
+
+
 def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
-    """Serialise a project; source paths are written relative to `base`."""
+    """Serialise a project (format 2); source paths are written relative to `base`.
+
+    The tracking drifts (`Project.drift`) are not written: they only guide a
+    matching run. See PLAN_COREGISTRATION.md section 7.
+    """
     base = Path(base).resolve()
     src = project.sources
+    keys = sorted(
+        set(project.series_masters)
+        | set(project.transform_reference)
+        | {k for n in project.transforms if (k := series_key(n)) is not None}
+    )
+    series: dict[str, Any] = {}
+    for key in keys:
+        entry: dict[str, Any] = {"master": project.series_masters.get(key)}
+        if key in project.transform_reference:
+            entry["reference"] = project.transform_reference[key]
+        entry["transforms"] = {
+            n: _transform_to_dict(d)
+            for n, d in sorted(project.transforms.items())
+            if series_key(n) == key
+        }
+        series[key] = entry
     return {
+        "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
         "app_version": app_version(),
         "pixel_convention": PIXEL_CONVENTION,
@@ -319,59 +477,71 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "georeferenced": src.georeferenced,
         },
         **({"crs": project.crs} if project.crs else {}),
+        "settings": {
+            **(
+                {"series_mode": project.series_mode}
+                if project.series_mode is not None
+                else {}
+            ),
+            "coregistration_model": project.drift_model,
+            "coregistration_robust": project.drift_robust,
+            "coregistration_tolerance_px": project.drift_tolerance_px,
+        },
         **(
             {"excluded_images": sorted(project.excluded_images)}
             if project.excluded_images
             else {}
         ),
-        **(
-            {"series_masters": dict(project.series_masters)}
-            if project.series_masters
-            else {}
-        ),
-        **(
-            {"series_mode": project.series_mode}
-            if project.series_mode is not None
-            else {}
-        ),
-        **(
-            {"drift_model": project.drift_model}
-            if project.drift_model != "auto"
-            else {}
-        ),
-        **(
-            {
-                "drift": {
-                    t: {r: asdict(d) for r, d in by_ref.items()}
-                    for t, by_ref in project.drift.items()
-                }
-            }
-            if project.drift
-            else {}
-        ),
-        "points": {
-            p.label: {
-                "world": p.world,
-                "observations": {
-                    name: {"x": x, "y": y} for name, (x, y) in p.observations.items()
-                },
-                # only written for check points: files without it stay unchanged
-                **({"check": True} if p.check else {}),
-                **(
-                    {"matches": {n: _match_to_dict(m) for n, m in p.matches.items()}}
-                    if p.matches
-                    else {}
-                ),
-            }
-            for p in project.points.values()
-        },
+        "points": {p.label: _point_to_dict(p) for p in project.points.values()},
+        **({"series": series} if series else {}),
     }
 
 
+def _load_points_v1(project: Project, data: dict[str, Any]) -> None:
+    for label, p in data.get("points", {}).items():
+        project.points[label] = Point(
+            label,
+            p.get("world"),
+            {n: (o["x"], o["y"]) for n, o in p.get("observations", {}).items()},
+            bool(p.get("check", False)),
+            {n: _match_from_dict(m) for n, m in p.get("matches", {}).items()},
+        )
+
+
+def _load_points_v2(project: Project, data: dict[str, Any]) -> None:
+    for label, p in data.get("points", {}).items():
+        point = Point(label, p.get("world"), check=p.get("type") == "check")
+        for name, m in p.get("measurements", {}).items():
+            point.observations[name] = (m["x"], m["y"])
+            if m.get("source") == "corrected":
+                point.corrected.add(name)
+            elif m.get("source") == "match":
+                point.matches[name] = _match_from_dict({**m, "status": "accepted"})
+        for name, m in p.get("candidates", {}).items():
+            point.matches[name] = _match_from_dict(m)
+        project.points[label] = point
+    settings = data.get("settings", {})
+    mode = settings.get("series_mode")
+    project.series_mode = None if mode is None else bool(mode)
+    model = settings.get("coregistration_model", "auto")
+    project.drift_model = model if model in DRIFT_MODELS else "auto"
+    robust = settings.get("coregistration_robust", "exhaustive")
+    project.drift_robust = robust if robust in DRIFT_ROBUST else "exhaustive"
+    project.drift_tolerance_px = float(settings.get("coregistration_tolerance_px", 3.0))
+    for key, entry in data.get("series", {}).items():
+        if entry.get("master"):
+            project.series_masters[key] = entry["master"]
+        if entry.get("reference"):
+            project.transform_reference[key] = entry["reference"]
+        for name, t in entry.get("transforms", {}).items():
+            project.transforms[name] = _transform_from_dict(t)
+
+
 def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
-    """Inverse of `project_to_dict`."""
-    if data.get("version", FORMAT_VERSION) > FORMAT_VERSION:
-        raise ValueError(f"unsupported project version {data['version']}")
+    """Inverse of `project_to_dict`; reads format 1 as well as 2."""
+    version = data.get("version", 1)
+    if version > FORMAT_VERSION:
+        raise ValueError(f"unsupported project version {version}")
     base = Path(base).resolve()
     src = data.get("sources", {})
     project = Project(
@@ -382,32 +552,46 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
             bool(src.get("georeferenced", False)),
         ),
     )
-    project.drift = {
-        t: {r: Drift(**d) for r, d in by_ref.items()}
-        for t, by_ref in data.get("drift", {}).items()
-    }
-    project.series_masters = dict(data.get("series_masters", {}))
     project.excluded_images = set(data.get("excluded_images", []))
+    if version >= 2:
+        _load_points_v2(project, data)
+        return project
+    # format 1: the settings were at the top level; the tracking drifts are dropped
+    project.series_masters = dict(data.get("series_masters", {}))
     mode = data.get("series_mode")
     project.series_mode = None if mode is None else bool(mode)
     model = data.get("drift_model", "auto")
     project.drift_model = model if model in DRIFT_MODELS else "auto"
-    for label, p in data.get("points", {}).items():
-        project.points[label] = Point(
-            label,
-            p.get("world"),
-            {n: (o["x"], o["y"]) for n, o in p.get("observations", {}).items()},
-            bool(p.get("check", False)),
-            {n: _match_from_dict(m) for n, m in p.get("matches", {}).items()},
-        )
+    _load_points_v1(project, data)
     return project
+
+
+def _inline(v: Any) -> bool:
+    """Whether a value is written on one line: no non-empty dict below a record."""
+    if isinstance(v, dict):
+        return all(not isinstance(x, dict) or not x for x in v.values())
+    return True
+
+
+def dump_json(v: Any, level: int = 0) -> str:
+    """JSON with one line per record: a dict that holds no dict is not split."""
+    pad = "  " * level
+    if isinstance(v, dict) and v and not _inline(v):
+        rows = [
+            f"{pad}  {json.dumps(k)}: {dump_json(x, level + 1)}" for k, x in v.items()
+        ]
+        return "{\n" + ",\n".join(rows) + f"\n{pad}}}"
+    if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+        rows = [f"{pad}  {json.dumps(x)}" for x in v]
+        return "[\n" + ",\n".join(rows) + f"\n{pad}]"
+    return json.dumps(v)
 
 
 def save_project(project: Project, path: Path | str) -> None:
     """Write the project as JSON, atomically (temp file + rename)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(project_to_dict(project, path.parent), indent=2))
+    tmp.write_text(dump_json(project_to_dict(project, path.parent)) + "\n")
     os.replace(tmp, path)
 
 
@@ -566,7 +750,17 @@ def series_markers(project: Project, names: Iterable[str]) -> Project:
         observations = {n: xy for n, xy in p.observations.items() if n in keep}
         if observations or p.world is not None:
             points[p.label] = Point(p.label, p.world, observations, p.check)
-    return Project(points=points, sources=project.sources, crs=project.crs)
+    return replace(
+        project,
+        points=points,
+        series_masters={k: v for k, v in project.series_masters.items() if v in keep},
+        transforms={n: d for n, d in project.transforms.items() if n in keep},
+        transform_reference={
+            k: v for k, v in project.transform_reference.items() if v in keep
+        },
+        drift={},
+        excluded_images=set(),
+    )
 
 
 def merge_world(project: Project, world: dict[str, list[float]]) -> int:
@@ -625,7 +819,7 @@ MARKER_COLUMN_HELP = {
     "Z": "world Z coordinate of the marker (empty without)",
     "type": "control or check point",
     "series": "series of the image (first folder of its name)",
-    "source": "manual measurement, or accepted match",
+    "source": "manual measurement, accepted match, or a match corrected by hand",
     "score": "score of the accepted match (empty if manual)",
 }
 
@@ -666,7 +860,13 @@ def _marker_cell(column: str, name: str, point: Point, uv: tuple[float, float]) 
     if column == "series":
         return name.partition("/")[0] if "/" in name else ""
     if column == "source":
-        return "match" if accepted else "manual"
+        return (
+            "corrected"
+            if name in point.corrected
+            else "match"
+            if accepted
+            else "manual"
+        )
     # score: of an accepted match, empty for a manual measurement
     score = match.score if accepted else float("nan")
     return "" if score != score else f"{score:.3f}"

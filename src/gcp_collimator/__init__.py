@@ -10,6 +10,7 @@ from importlib.metadata import version
 from .api import (
     ImageInfo,
     ImportReport,
+    coregistration,
     export_file,
     formats,
     import_file,
@@ -51,6 +52,7 @@ __all__ = [
     "Point",
     "Project",
     "__version__",
+    "coregistration",
     "export_csv",
     "export_file",
     "formats",

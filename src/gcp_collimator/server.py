@@ -35,6 +35,7 @@ from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
     DRIFT_MODELS,
+    DRIFT_ROBUST,
     Match,
     Project,
     backup_project,
@@ -52,7 +53,7 @@ from .project import (
 )
 from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
 from .report import report_csv
-from .series import group_series, refit_drifts, safe_fit_drift, series_key
+from .series import coregister, group_series, series_key
 
 logger = logging.getLogger(__name__)
 
@@ -64,20 +65,6 @@ _HAS_CV2 = importlib.util.find_spec("cv2") is not None
 def json_num(v: float) -> float | None:
     """A number for JSON: NaN and infinities (not valid JSON) become None."""
     return v if v == v and abs(v) != float("inf") else None
-
-
-def _drift_from(
-    points: list[Any], reference: str | None, name: str, model: str = "auto"
-) -> Any:
-    """Motion of the image `name` from `reference`, fitted from the points in both."""
-    if reference is None or name == reference:
-        return None
-    pairs = [
-        (p.observations[reference], p.observations[name])
-        for p in points
-        if reference in p.observations and name in p.observations
-    ]
-    return safe_fit_drift(pairs, model)
 
 
 def with_export_extension(path: Path, ext: str) -> Path:
@@ -159,6 +146,7 @@ class Session:
         self.project_path = Path(project_path).resolve()
         self.orientation = orientation
         self._index_images()
+        coregister(self.project, self.names)
         logger.info(
             "project %s: %d images (%d oriented), %d points",
             self.project_path, len(self.images),
@@ -243,14 +231,12 @@ class Session:
         masters = set(self.project.series_masters.values())
         inside = set(members)
         points = list(self.project.points.values())
-        # drift is measured, not stored: from the points seen in both an image and the
-        # reference, the master or else the first image of the series with a marker
-        reference = master or next(
-            (n for n in members if any(n in p.observations for p in points)), None
-        )
+        # the transform of each image to the reference (master, else the first measured
+        # image), image -> master, fitted from the current markers (`Session.save`)
+        reference = self.project.reference_images().get(key)
         images = []
         for name in members:
-            drift = _drift_from(points, reference, name, self.project.drift_model)
+            drift = self.project.transforms.get(name)
             matches = [p.matches[name] for p in points if name in p.matches]
             statuses = [m.status for m in matches]
             # the weakest of the matches of this image (accepted or waiting for review)
@@ -273,6 +259,11 @@ class Session:
                         "rms_px": json_num(drift.rms_px),
                         "n": drift.n,
                         "n_inliers": drift.n_inliers,
+                        "robust": drift.robust,
+                        "loo_rms_px": None
+                        if drift.loo_rms_px is None
+                        else json_num(drift.loo_rms_px),
+                        "warnings": drift.warnings,
                     },
                 }
             )
@@ -305,6 +296,7 @@ class Session:
             "key": key,
             "master": master,
             "reference": reference,
+            "direction": "image_to_master",
             "n": len(members),
             "images": images,
             "points": rows,
@@ -374,14 +366,21 @@ class Session:
         return oriented
 
     def save(self) -> None:
-        """Persist the project."""
+        """Fit the transforms again from the current markers and persist the project."""
+        coregister(self.project, self.names)
         save_project(self.project, self.project_path)
 
     def point_detail(self, label: str) -> dict[str, Any]:
         """A point with its per-image status."""
         point = self.project.points[label]
         status = predict_point(
-            self.orientation, point, self.names, self.use_world, self.project.drift
+            self.orientation,
+            point,
+            self.names,
+            self.use_world,
+            self.project.drift,
+            self.project.transforms,
+            self.project.reference_images(),
         )
         return {
             "label": label,
@@ -506,6 +505,7 @@ def create_app(session: Session) -> Flask:
                 series_mode=session.series_mode(),
                 series_mode_set=session.project.series_mode,
                 drift_model=session.project.drift_model,
+                drift_robust=session.project.drift_robust,
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -823,7 +823,10 @@ def create_app(session: Session) -> Flask:
         with session.lock:
             point = session.project.point(label)
             point.observations[name] = (float(body["x"]), float(body["y"]))
-            point.matches.pop(name, None)  # a manual measurement overrides a match
+            # a manual measurement overrides a match; its score and ratio described
+            # the matched position, so they go with it (and it is marked corrected)
+            if point.matches.pop(name, None) is not None:
+                point.corrected.add(name)
             session.save()
             return jsonify(session.point_detail(label))
 
@@ -834,6 +837,7 @@ def create_app(session: Session) -> Flask:
                 abort(404)
             session.project.points[label].observations.pop(name, None)
             session.project.points[label].matches.pop(name, None)
+            session.project.points[label].corrected.discard(name)
             session.save()
             return jsonify(session.point_detail(label))
 
@@ -928,17 +932,28 @@ def create_app(session: Session) -> Flask:
     def set_drift_model() -> Response:
         """The model fitted to the motion between images: `{"model": "auto" | ...}`.
 
-        The stored drifts are fitted again from the current markers with it.
+        The transforms are fitted again from the current markers with it.
         """
         model = str(request.get_json(force=True).get("model", ""))
         if model not in DRIFT_MODELS:
             abort(400, f"model must be one of {', '.join(DRIFT_MODELS)}")
         with session.lock:
             session.project.drift_model = model
-            refit_drifts(session.project)
             logger.info("drift model: %s", model)
             session.save()
             return jsonify(drift_model=model)
+
+    @app.post("/api/project/drift-robust")
+    def set_drift_robust() -> Response:
+        """How the fit resists wrong markers: `{"robust": "exhaustive" | ...}`."""
+        robust = str(request.get_json(force=True).get("robust", ""))
+        if robust not in DRIFT_ROBUST:
+            abort(400, f"robust must be one of {', '.join(DRIFT_ROBUST)}")
+        with session.lock:
+            session.project.drift_robust = robust
+            logger.info("drift robust fit: %s", robust)
+            session.save()
+            return jsonify(drift_robust=robust)
 
     @app.post("/api/project/series")
     def set_series_mode() -> Response:
@@ -1055,11 +1070,13 @@ def create_app(session: Session) -> Flask:
         with session.lock:
             project = session.project
             stem = session.project_path.stem
+            images = None
             if series:
-                project = series_markers(project, session.series_names(series))
+                images = session.series_names(series)
+                project = series_markers(project, images)
                 stem += f"_{series}"
             try:
-                out = export_text(project, fmt, options)  # validates the format
+                out = export_text(project, fmt, options, images)  # validates the format
             except ValueError as err:
                 abort(400, str(err))
         return fmt, export_name(fmt, stem), out.text, out.warnings

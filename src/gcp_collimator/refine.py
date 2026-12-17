@@ -34,7 +34,7 @@ from .matching import (
 from .orientation import Orientation
 from .predict import ImageStatus, locate_point, predict_point
 from .project import Drift, Match, Point, Project
-from .series import Pair, fit_drift, group_series
+from .series import Pair, coregister, fit_drift, group_series
 
 logger = logging.getLogger(__name__)
 
@@ -547,6 +547,7 @@ def match_points(
             series_radius, local_radius, references, masters, report,
             masks_path, bank, progress, cancel,
         )  # fmt: skip
+        coregister(project, [im.name for im in list_images(project)])
         _log_report(report, started)
         return report
     if orientation is None:
@@ -558,7 +559,13 @@ def match_points(
             break
         point = project.points[label]
         status = predict_point(
-            orientation, point, names, project.sources.georeferenced, project.drift
+            orientation,
+            point,
+            names,
+            project.sources.georeferenced,
+            project.drift,
+            project.transforms,
+            project.reference_images(),
         )
         reference = _reference(point, status, set(names))
         if reference is None:
@@ -591,6 +598,8 @@ def match_points(
                     [name],
                     project.sources.georeferenced,
                     project.drift,
+                    project.transforms,
+                    project.reference_images(),
                 ).get(name)
             if st is None or (st.predicted is None and not st.epipolar):
                 report.skipped.append((label, name, "no prediction"))
@@ -764,7 +773,10 @@ def _match_series(
                     if got.uv is not None and got.peak_ratio >= policy.min_peak_ratio:
                         pairs.setdefault(ref, []).append((uv, got.uv))
                 drift = fit_drift(
-                    pairs.get(ref, []), policy.max_consensus_px, project.drift_model
+                    pairs.get(ref, []),
+                    policy.max_consensus_px,
+                    project.drift_model,
+                    project.drift_robust,
                 )
                 if drift is not None:
                     project.drift.setdefault(target, {})[ref] = drift

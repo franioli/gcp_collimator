@@ -123,8 +123,8 @@ them taller):
 | Panel | What it does |
 |---|---|
 | **Points** | Add a point by label (empty label, or the **+** key: the next number of the active point's series, e.g. `gcp.027`); table with **Reproj px**, **Max px** and **Angle°** (red: residual above 3 px, amber: intersection angle below 10°, which also colours the point name), the world coordinates **X**, **Y**, **Z** (double-click one to type `X Y Z` for the point; empty clears them; they are kept without a reconstruction and exported with *world-csv*) **World m**, the number of **Projections** (images where the point is measured) and **Pend.** (pending matches, last); filter control / check points; summary per group. Columns that mean nothing for the loaded data are hidden: the residual and angle columns without a reconstruction, World m without a georeferenced one, Pend. without matching. Below, the **Images** table of the active point: state (measured, predicted, epipolar line, pending), **Markers** (points measured in the image) and **Resid px**. Click a heading to sort (again to reverse); N / P and Ctrl+click follow this order. Select images and press Del, or *Remove … from project*, to take them out of the project: the files stay on disk, their measurements, matches and series master are dropped (asks first; cannot be undone). |
-| **Series** / **Match** | A workspace for **one series** at a time, chosen at the top (a project with an oriented reconstruction also lists *Oriented images (block)*; the scope follows the active image). *Set current image as master* sets the epoch where templates are cut. *Template matching*: **R** finds the active point in the current image; *Match selected…* and *Match all measured…* find points in every image of the series; progress and *Cancel* while a run goes on; the options are behind the wrench button of the box, or in Settings → Matching, in groups (Matcher, Review, Series projects, Block mode). *Points in this series* (reference image, measured, pending, rejected; click selects, as in the Points tab) and *Epochs* (per image: markers, pending, the lowest match *Score* and peak *Ratio* of the points tracked there, *Pt dx* and *Pt dy*, how far the **selected point** moved from the reference image (the mean if several points are selected), and the **drift from the master** as six columns (*Model*, *dx*, *dy*, *Shift*, *Pts* the points the fit agrees with, and *RMS*): the motion of the **whole image**, one model fitted from **all** the points seen in both the image and the master (or the reference image, marked ref, when no master is set); its *dx* and *dy* are the shift of the image centre and do not depend on the selected point. *Model* is *translation* (a shift only), *similarity* (shift, rotation and one scale) or *homography* (a full change of view), chosen automatically by default and selectable in Settings → Matching → *Image coregistration model* (see the matching guide); sort by any heading; PgUp / PgDn step through them; Ctrl / Shift+click select, *Select without markers* selects the epochs with no point measured, *Remove … from project* or Del takes the selected images out of the project, as in the Images table; *Remove <point> from N epochs* removes the selected points' projections, measurements and matches, in the selected epochs, and *Remove all projections* under *Points in this series* in every image of the series; both ask first and keep the points and their world coordinates). *Review*: the pending matches of this series, **by point** (the active point in all epochs) or **by epoch** (all points in the active image, e.g. *Accept all of this image*); accept / reject one, the selected ones (Ctrl / Shift+click, Y / X) or all; correcting a match by hand turns it into a measurement. Images of a series carry a coloured tag in the Images table and the window headers; the *series* filter above the Images table limits it (and N / P) to one series. See the [matching guide](matching_guide.md). |
-| **Export** | *Markers and coordinates*: one block per software (gcp-collimator: image and world coordinates as CSV; Metashape: markers XML with both, reference text with world coordinates only) with one button per export. Each button names its file in its tooltip. The *Settings* button of the box opens the export choices: for *Image coordinates (CSV)* the *Columns* (a checklist with arrows to reorder; the default is `image_name, marker_name, u, v`, the pycolmap_ba layout, and the others you can add are `X, Y, Z` the marker's world coordinates, `type` control or check, `series`, `source` manual or match, and `score` of an accepted match), then the *Sort by* (image, then marker, or marker, then image); and *one file per series*. A file with the first four columns reads back in whatever their order. A format declares such choices with `FormatOption` and they appear in the same panel. A format registered with another `software` gets its own block. In a series project, the *one file per series* checkbox writes one file per series, named `<name>_<series>.<ext>` (`_p2`, `_p3`, …) after the name you choose; each file keeps that series' measurements and all the points' coordinates. The checkbox is grayed out in block projects. *Quality report*: a CSV with one row per point (images, residual mean, RMS and largest, intersection angle, world error, flags) and the control / check summary. *Images*: *Copy images…* copies the images still in the project to another folder (sub-folders kept, originals untouched), optionally with a project file holding the markers of those images: a new project without the removed images. |
+| **Series** / **Match** | A workspace for **one series** at a time, chosen at the top (a project with an oriented reconstruction also lists *Oriented images (block)*; the scope follows the active image). *Set current image as master* sets the epoch where templates are cut. *Template matching*: **R** finds the active point in the current image; *Match selected…* and *Match all measured…* find points in every image of the series; progress and *Cancel* while a run goes on; the options are behind the wrench button of the box, or in Settings → Matching, in groups (Matcher, Review, Series projects, Block mode). *Points in this series* (reference image, measured, pending, rejected; click selects, as in the Points tab) and *Epochs* (per image: markers, pending, the lowest match *Score* and peak *Ratio* of the points tracked there, *Pt dx* and *Pt dy*, how far the **selected point** moved from the reference image (the mean if several points are selected), and the **transform of the image to the master** (image → master) as the *Model* columns (*Model*, *Model dx*, *Model dy*, *Pts* the points the fit agrees with, *RMS* and *LOO*): the motion of the **whole image**, one model fitted from **all** the points seen in both the image and the master (or the reference image, marked ref, when no master is set); *Model dx* and *Model dy* are the displacement of the image centre that it undoes, with the same sign as the marker displacements, and do not depend on the selected point. *Model* is *translation* (a shift only), *similarity* (shift, rotation and one scale) or *homography* (a full change of view), chosen automatically by default and selectable in Settings → Matching → *Image coregistration model* (see the matching guide); sort by any heading; PgUp / PgDn step through them; Ctrl / Shift+click select, *Select without markers* selects the epochs with no point measured, *Remove … from project* or Del takes the selected images out of the project, as in the Images table; *Remove <point> from N epochs* removes the selected points' projections, measurements and matches, in the selected epochs, and *Remove all projections* under *Points in this series* in every image of the series; both ask first and keep the points and their world coordinates). *Review*: the pending matches of this series, **by point** (the active point in all epochs) or **by epoch** (all points in the active image, e.g. *Accept all of this image*); accept / reject one, the selected ones (Ctrl / Shift+click, Y / X) or all; correcting a match by hand turns it into a measurement. Images of a series carry a coloured tag in the Images table and the window headers; the *series* filter above the Images table limits it (and N / P) to one series. See the [matching guide](matching_guide.md). |
+| **Export** | *Markers and coordinates*: one block per software (gcp-collimator: image and world coordinates as CSV; Metashape: markers XML with both, reference text with world coordinates only) with one button per export. Each button names its file in its tooltip. The *Settings* button of the box opens the export choices: for *Image coordinates (CSV)* the *Columns* (a checklist with arrows to reorder; the default is `image_name, marker_name, u, v`, the pycolmap_ba layout, and the others you can add are `X, Y, Z` the marker's world coordinates, `type` control or check, `series`, `source` manual, match or corrected (a match corrected by hand), and `score` of an accepted match), then the *Sort by* (image, then marker, or marker, then image); and *one file per series*. A file with the first four columns reads back in whatever their order. A format declares such choices with `FormatOption` and they appear in the same panel. A format registered with another `software` gets its own block. In a series project, the *one file per series* checkbox writes one file per series, named `<name>_<series>.<ext>` (`_p2`, `_p3`, …) after the name you choose; each file keeps that series' measurements and all the points' coordinates. The checkbox is grayed out in block projects. *Image coregistration (JSON)* (a gcp-collimator export, one file for the project or one per series): the transform of **every image** of every series to its master, for programs (see [apply the transform](#apply-the-coregistration-transform)). *Quality report*: a CSV with one row per point (images, residual mean, RMS and largest, intersection angle, world error, flags) and the control / check summary. *Images*: *Copy images…* copies the images still in the project to another folder (sub-folders kept, originals untouched), optionally with a project file holding the markers of those images: a new project without the removed images. |
 
 **Settings** (rail) has four tabs:
 
@@ -286,6 +286,7 @@ missing measurements are added unless you choose to replace.
 | `world-csv` | world coordinates (`marker_name,X,Y,Z`) | pycolmap_ba `MarkerConstraints.xyz` |
 | `metashape-xml` | world + image coordinates | Metashape: File > Import > Import Markers |
 | `metashape-txt` | world coordinates | Metashape: Reference pane > Import |
+| `coregistration-json` | the transform of every image of every series to its master (image → master), with the markers and their displacements | a program that transforms points or warps images ([how](#apply-the-coregistration-transform)) |
 
 Metashape XML: cameras are matched by label (the image name without extension);
 importing **replaces all markers of the chunk**; without a CRS in the file the chunk
@@ -314,6 +315,8 @@ gcp-collimator match PROJECT [options]     template matching without the browser
 | `--export FILE --export-format NAME` | write the project in another format and exit |
 | `--export-csv FILE --csv-style markers|world` | write a CSV and exit |
 | `--crs STRING` | CRS of the world coordinates (WKT, `EPSG:xxxx`, PROJ) |
+| `--drift-model MODEL` | series: the coregistration model (`auto`, `translation`, `similarity`, `homography`); saved in the project |
+| `--drift-robust METHOD` | series: how the fit ignores wrong markers (`exhaustive`, `ransac`, `lmeds`, `magsac`, `least_squares`); saved in the project |
 | `--host`, `--port`, `--no-browser` | server options (default `127.0.0.1:8765`) |
 | `--log-level LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`; also `GCP_COLLIMATOR_LOG_LEVEL`. The log goes to stderr, results to stdout |
 | `--log-file FILE` | also write the log, with the date, to this file |
@@ -337,36 +340,89 @@ options of `gcp-collimator match` are in the [matching guide](matching_guide.md#
 
 ## 10. The project file
 
+JSON, format **version 2**, one record per line so that a change shows as one line in a diff.
+Positions are rounded to 0.0001 px; matrices keep their full precision.
+
 ```json
 {
-  "version": 1,
+  "format": "gcp-collimator project",
+  "version": 2,
   "app_version": "0.2.0",
   "sources": {"image_dir": "images", "reconstruction": "sparse", "georeferenced": false},
+  "crs": "EPSG:7791",
+  "settings": {"series_mode": true, "coregistration_model": "auto", "coregistration_robust": "exhaustive", "coregistration_tolerance_px": 3.0},
   "points": {
     "D63": {
       "world": [6460.1458, 10872.68, 1975.7364],
-      "observations": {"cam01.jpg": {"x": 777.54, "y": 1575.51}},
-      "matches": {"cam02.jpg": {"x": 801.2, "y": 1570.9, "status": "pending", "peak_ratio": 2.4}}
-    },
-    "K1": {"world": [6455.2, 10870.1, 1971.0], "observations": {}, "check": true}
+      "type": "control",
+      "measurements": {
+        "p2/a.jpg": {"x": 777.54, "y": 1575.51, "source": "manual"},
+        "p2/b.jpg": {"x": 801.2, "y": 1570.9, "source": "corrected"},
+        "p2/c.jpg": {"x": 799.9, "y": 1571.3, "source": "match", "score": 0.91, "peak_ratio": 2.4, "reference": "p2/a.jpg", "method": "series/robust"}
+      },
+      "candidates": {
+        "p2/d.jpg": {"x": 790.1, "y": 1569.0, "status": "pending", "score": 0.55, "peak_ratio": 1.6, "reference": "p2/a.jpg"}
+      }
+    }
   },
-  "series_mode": true,
-  "series_masters": {"p2": "p2/images/p2_20261016_145940_IMG_3217.JPG"},
-  "drift": {}
+  "series": {
+    "p2": {
+      "master": "p2/a.jpg",
+      "transforms": {
+        "p2/b.jpg": {"model": "translation", "matrix": [[1, 0, -14.1], [0, 1, -3.3], [0, 0, 1]], "robust": "exhaustive", "n": 3, "n_inliers": 3, "rms_px": 0.2, "loo_rms_px": 0.4, "warnings": []}
+      }
+    }
+  }
 }
 ```
 
-`check` is written only for check points. `matches`, `series_mode`, `series_masters`
-and `drift` appear only when used, so files written by older versions load unchanged.
+- `measurements` are the positions that count: `source` is `manual` (a click, an import),
+  `match` (an accepted match, with its quality) or `corrected` (a match you corrected by hand,
+  with no score). `candidates` are the matches that are not measurements: `pending` or
+  `rejected`. `type` is `control` or `check`.
+- `series.<key>.transforms` has the transform of each image **to the master** (image → master,
+  see the [matching guide](matching_guide.md#the-coregistration-model)), refitted from the
+  measurements after every edit; an image without one is not listed. Displacements (dx, dy) and
+  residuals are not stored: they follow from the measurements and the matrix.
+- Files of format 1 (the earlier layout) open as usual and are written as format 2 at the next
+  save; the `.json.bak` written at the start of the session keeps the earlier file.
+
 Paths are relative to the project file when the data is within two folders up.
 
 `app_version` is the gcp-collimator version that last saved the file. A project written by a
 **newer** version is refused by an older one, with a message naming both versions, before
 anything is read into memory or backed up: an older version does not know the newer fields
-(masters, matches, drift, CRS, ...) and would drop them the next time it saves. Update
-gcp-collimator to open such a project. Files without `app_version` (older ones) and files from
-the same or an older version open as usual and get the version on their next save. Only the
-first three numbers of the version are compared.
+and would drop them the next time it saves. Update gcp-collimator to open such a project. Files
+without `app_version` (older ones) and files from the same or an older version open as usual and
+get the version on their next save. Only the first three numbers of the version are compared.
+
+### Apply the coregistration transform
+
+The *Image coregistration (JSON)* export lists every image of every series. `matrix` maps a pixel
+of the image to the master, in the COLMAP convention of the measurements (pixel centres at +0.5);
+`matrix_opencv` is the same for OpenCV (centres at integers). An image without a transform has
+`"transform": null` and a `reason`. It is valid near the markers and for a camera that moved
+little: far from them it extrapolates.
+
+```python
+import json
+import cv2
+import numpy as np
+
+data = json.load(open("belvedere_coregistration.json"))
+series = data["series"]["p2"]
+entry = series["images"]["p2/p2_2026-09-30_075646.jpg"]
+
+# a point measured in the image -> the master (COLMAP pixels)
+H = np.array(entry["transform"]["matrix"])
+x = H @ [844.83, 1213.70, 1.0]
+u_master, v_master = x[:2] / x[2]
+
+# the whole image, registered on the master
+image = cv2.imread("images/p2/p2_2026-09-30_075646.jpg")
+w, h = series["master_size"]
+warped = cv2.warpPerspective(image, np.array(entry["transform"]["matrix_opencv"]), (w, h))
+```
 
 ## 11. Troubleshooting
 

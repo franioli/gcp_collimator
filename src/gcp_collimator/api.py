@@ -16,12 +16,14 @@ import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 
 from .interop import FORMATS, Exported, ImageSizes, Imported, get_format, import_text
 from .interop import export_text as _export_text
 from .interop.base import Format
+from .interop.coregistration import build as build_coregistration
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import ImageStatus, predict_point
 from .project import (
@@ -188,6 +190,8 @@ def predict(
         names,
         project.sources.georeferenced,
         project.drift,
+        project.transforms,
+        project.reference_images(),
     )
 
 
@@ -265,15 +269,37 @@ def image_sizes(project: Project, names: Iterable[str]) -> ImageSizes:
 
 
 def export_text(
-    project: Project, fmt: str, options: dict[str, str] | None = None
+    project: Project,
+    fmt: str,
+    options: dict[str, str] | None = None,
+    images: Iterable[str] | None = None,
 ) -> Exported:
-    """Serialise the project in format `fmt`; the image folder gives the sizes."""
-    needed = (
-        {n for p in project.points.values() for n in p.observations}
-        if get_format(fmt).needs_sizes
-        else set()
-    )
+    """Serialise the project in format `fmt`; the image folder gives the sizes.
+
+    `images`: for the formats that list every image, only these (default: all).
+    """
+    f = get_format(fmt)
+    needed: set[str] = set()
+    if f.needs_sizes:
+        needed = {n for p in project.points.values() for n in p.observations}
+    if f.all_images:
+        needed |= (
+            set(images)
+            if images is not None
+            else {im.name for im in list_images(project)}
+        )
     return _export_text(project, fmt, image_sizes(project, needed), options)
+
+
+def coregistration(project: Project) -> dict[str, Any]:
+    """Transform of every image of every series to its master, from the markers now.
+
+    The structure of the `coregistration-json` export: `series[key]["images"][name]`
+    has `markers`, `stats` and `transform` (None when there is none).
+    """
+    return build_coregistration(
+        project, image_sizes(project, [im.name for im in list_images(project)])
+    )
 
 
 def export_file(project: Project, path: Path | str, fmt: str) -> list[str]:

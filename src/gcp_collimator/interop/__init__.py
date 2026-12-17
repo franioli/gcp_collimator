@@ -16,7 +16,7 @@ from ..project import (
     parse_observation_rows,
     parse_world_csv,
 )
-from . import metashape
+from . import coregistration, metashape
 from .base import Exported, Format, FormatOption, ImageSizes, Imported
 
 __all__ = [
@@ -80,6 +80,19 @@ FORMATS: dict[str, Format] = {
             coords="world",
             write=lambda p, _s, _o: Exported(export_csv(p, "world")),
             read=lambda t: Imported(world=parse_world_csv(t)),
+        ),
+        Format(
+            "coregistration-json",
+            "{stem}_coregistration.json",
+            "Transform of every image of a series to its master image (JSON): "
+            "a pixel of the image goes to the master with the matrix, so the image "
+            "can be warped onto the master and the markers transformed. Images "
+            "without a transform have null",
+            label="Image coregistration (JSON)",
+            coords="image",
+            write=lambda p, s, _o: coregistration.write_json(p, s),
+            needs_sizes=True,
+            all_images=True,
         ),
         Format(
             "metashape-xml",
