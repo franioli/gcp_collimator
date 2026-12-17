@@ -20,6 +20,8 @@ jobs:
       contents: write # needed to create the GitHub release
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history and the tags, for the changelog
       - uses: astral-sh/setup-uv@v10.3.3 # no moving major tag: update the full version
 
       - name: Check that the tag matches the package version
@@ -40,6 +42,20 @@ jobs:
       - name: Publish to PyPI
         run: uv publish --check-url https://pypi.org/simple/
 
+      # The changelog is the list of commits since the previous tag (none: all of them)
+      - name: Write the changelog
+        run: |
+          previous="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          {
+            echo "## Changes${previous:+ since $previous}"
+            echo
+            git log --no-merges --pretty='- %s (%h)' ${previous:+"$previous..$GITHUB_REF_NAME"}
+            if [ -n "$previous" ]; then
+              echo
+              echo "Full diff: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"
+            fi
+          } | tee changelog.md
+
       # A pre-release (1.0.0rc1, 0.3.0.dev1, ...) is marked as such on GitHub
       - name: Create the GitHub release
         env:
@@ -48,4 +64,4 @@ jobs:
           flags=""
           if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then :; else flags="--prerelease"; fi
           gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "$GITHUB_REF_NAME" --generate-notes $flags
+            --title "$GITHUB_REF_NAME" --notes-file changelog.md $flags
