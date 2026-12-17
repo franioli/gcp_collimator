@@ -34,6 +34,7 @@ from .log import MEMORY, current_level, ensure_buffer
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import point_stats, predict_point, summarize
 from .project import (
+    DRIFT_MODELS,
     Match,
     Project,
     backup_project,
@@ -51,7 +52,7 @@ from .project import (
 )
 from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
 from .report import report_csv
-from .series import fit_drift, group_series, series_key
+from .series import group_series, refit_drifts, safe_fit_drift, series_key
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,9 @@ def json_num(v: float) -> float | None:
     return v if v == v and abs(v) != float("inf") else None
 
 
-def _drift_from(points: list[Any], reference: str | None, name: str) -> Any:
+def _drift_from(
+    points: list[Any], reference: str | None, name: str, model: str = "auto"
+) -> Any:
     """Motion of the image `name` from `reference`, fitted from the points in both."""
     if reference is None or name == reference:
         return None
@@ -74,10 +77,7 @@ def _drift_from(points: list[Any], reference: str | None, name: str) -> Any:
         for p in points
         if reference in p.observations and name in p.observations
     ]
-    try:
-        return fit_drift(pairs)
-    except ImportError:  # no OpenCV: the median translation of the first two pairs
-        return fit_drift(pairs[:2])
+    return safe_fit_drift(pairs, model)
 
 
 def with_export_extension(path: Path, ext: str) -> Path:
@@ -250,7 +250,7 @@ class Session:
         )
         images = []
         for name in members:
-            drift = _drift_from(points, reference, name)
+            drift = _drift_from(points, reference, name, self.project.drift_model)
             matches = [p.matches[name] for p in points if name in p.matches]
             statuses = [m.status for m in matches]
             # the weakest of the matches of this image (accepted or waiting for review)
@@ -505,6 +505,7 @@ def create_app(session: Session) -> Flask:
                 series=series,
                 series_mode=session.series_mode(),
                 series_mode_set=session.project.series_mode,
+                drift_model=session.project.drift_model,
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -723,6 +724,35 @@ def create_app(session: Session) -> Flask:
             session.save()
         return jsonify(removed=removed)
 
+    @app.post("/api/projections/remove")
+    def remove_projections() -> Response:
+        """Remove the projections (measurements and matches) of points in images.
+
+        Body: `labels` and `images`, all the combinations are removed. Nothing is
+        removed if a label is unknown.
+        """
+        body = request.get_json(force=True)
+        labels = [str(label) for label in body.get("labels", [])]
+        images = {str(name) for name in body.get("images", [])}
+        with session.lock:
+            points = session.project.points
+            unknown = [label for label in labels if label not in points]
+            if unknown:
+                abort(404, f"no such point: {', '.join(unknown)}")
+            measurements = matches = 0
+            for label in labels:
+                point = points[label]
+                for name in images:
+                    measurements += point.observations.pop(name, None) is not None
+                    matches += point.matches.pop(name, None) is not None
+            logger.info(
+                "projections removed: %d measurement(s), %d match(es) of %d point(s) "
+                "in %d image(s)",
+                measurements, matches, len(labels), len(images),
+            )  # fmt: skip
+            session.save()
+        return jsonify(measurements=measurements, matches=matches)
+
     @app.post("/api/images/remove")
     def remove_images() -> Response:
         """Take images out of the project, the files stay: `{"names": [...]}`."""
@@ -818,7 +848,8 @@ def create_app(session: Session) -> Flask:
         templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
         `policy` (`AcceptPolicy` fields; default manual review) and
         `existing` (`keep`, `rejected` or `all`: what to do with the matches already
-        there, see `match_points`; `retry_rejected` still means `rejected`).
+        there) and `measurements` (also search where a point is measured), see
+        `match_points`; `retry_rejected` still means `rejected`).
         Stoppable with `/api/match/cancel`; the response then
         has `cancelled` set and keeps what was matched.
         """
@@ -853,6 +884,7 @@ def create_app(session: Session) -> Flask:
                     orientation=session.orientation,
                     retry_rejected=bool(body.get("retry_rejected", False)),
                     existing=existing,
+                    measurements=bool(body.get("measurements", False)),
                     mode=str(body.get("mode", "block")),
                     series_radius=int(body.get("series_radius", 60)),
                     local_radius=int(body.get("local_radius", 8)),
@@ -891,6 +923,22 @@ def create_app(session: Session) -> Flask:
         session.match_cancel.set()
         logger.info("matching: cancel requested")
         return jsonify(ok=True)
+
+    @app.post("/api/project/drift-model")
+    def set_drift_model() -> Response:
+        """The model fitted to the motion between images: `{"model": "auto" | ...}`.
+
+        The stored drifts are fitted again from the current markers with it.
+        """
+        model = str(request.get_json(force=True).get("model", ""))
+        if model not in DRIFT_MODELS:
+            abort(400, f"model must be one of {', '.join(DRIFT_MODELS)}")
+        with session.lock:
+            session.project.drift_model = model
+            refit_drifts(session.project)
+            logger.info("drift model: %s", model)
+            session.save()
+            return jsonify(drift_model=model)
 
     @app.post("/api/project/series")
     def set_series_mode() -> Response:

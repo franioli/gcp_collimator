@@ -16,6 +16,10 @@ from typing import Any
 
 FORMAT_VERSION = 1
 
+# The model of the motion between two images of a series (`series.fit_drift`):
+# `auto` picks one from the number of markers.
+DRIFT_MODELS = ("auto", "translation", "similarity", "homography")
+
 
 class ProjectVersionError(ValueError):
     """The project was written by a newer gcp-collimator than the one running."""
@@ -160,6 +164,8 @@ class Project:
     # Whether this is a series project (shows the series panel). None: decided
     # from the folders (a series exists) until set explicitly.
     series_mode: bool | None = None
+    # series mode: the model fitted to the motion between the images (`DRIFT_MODELS`)
+    drift_model: str = "auto"
     # images taken out of the project (their files stay in the folder)
     excluded_images: set[str] = field(default_factory=set)
 
@@ -282,18 +288,20 @@ def set_match_status(point: Point, image: str, status: str) -> None:
     """Accept, reject or put back to pending the match of `point` in `image`.
 
     Accepting adds the matched position to the observations; rejecting or
-    pending removes it again (a rejected match is kept so that it is not
-    proposed again).
+    pending removes it again, if it was the accepted match that put it there (a
+    measurement that was there before the match stays; a rejected match is kept
+    so that it is not proposed again).
     """
     if status not in MATCH_STATUSES:
         raise ValueError(f"status must be one of {MATCH_STATUSES}")
     match = point.matches.get(image)
     if match is None:
         raise KeyError(f"no match of {point.label} in {image}")
+    was = match.status
     match.status = status
     if status == "accepted":
         point.observations[image] = match.uv
-    else:
+    elif was == "accepted":
         point.observations.pop(image, None)
 
 
@@ -324,6 +332,11 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
         **(
             {"series_mode": project.series_mode}
             if project.series_mode is not None
+            else {}
+        ),
+        **(
+            {"drift_model": project.drift_model}
+            if project.drift_model != "auto"
             else {}
         ),
         **(
@@ -377,6 +390,8 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
     project.excluded_images = set(data.get("excluded_images", []))
     mode = data.get("series_mode")
     project.series_mode = None if mode is None else bool(mode)
+    model = data.get("drift_model", "auto")
+    project.drift_model = model if model in DRIFT_MODELS else "auto"
     for label, p in data.get("points", {}).items():
         project.points[label] = Point(
             label,

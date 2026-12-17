@@ -27,6 +27,7 @@ from .interop import FORMATS, Imported
 from .log import ENV_LEVEL, LEVELS, setup_logging
 from .project import (
     CSV_STYLES,
+    DRIFT_MODELS,
     Project,
     ProjectVersionError,
     backup_project,
@@ -99,6 +100,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="world coordinates are in the reconstruction frame: use them to "
         "predict points before any measurement",
+    )
+    p.add_argument(
+        "--drift-model",
+        choices=DRIFT_MODELS,
+        help="series: the model fitted to the motion between the images, to "
+        "coregister them (auto: from the number of markers; saved in the project)",
     )
     p.add_argument(
         "--project-type",
@@ -267,8 +274,13 @@ def _match_command(argv: list[str]) -> None:
         choices=("keep", "rejected", "all"),
         default="keep",
         help="matches already in the project: keep (skip the images that have one), "
-        "rejected (match the rejected ones again), all (replace every match; manual "
-        "measurements are kept)",
+        "rejected (match the rejected ones again), all (replace every match)",
+    )
+    p.add_argument(
+        "--measurements",
+        action="store_true",
+        help="also match again where a point is measured (by hand or imported); the "
+        "measurement is replaced only by an accepted match",
     )
     p.add_argument(
         "--retry-rejected",
@@ -319,6 +331,7 @@ def _match_command(argv: list[str]) -> None:
             policy=policy,
             retry_rejected=args.retry_rejected,
             existing=args.existing,
+            measurements=args.measurements,
             mode=args.mode,
             series_radius=args.series_radius,
             local_radius=args.local_radius,
@@ -377,6 +390,8 @@ def main(argv: list[str] | None = None) -> None:
         src.reconstruction = args.reconstruction.resolve()
     if args.georeferenced:
         src.georeferenced = True
+    if args.drift_model is not None:
+        project.drift_model = args.drift_model
     if args.project_type is not None:
         project.series_mode = {"auto": None, "series": True, "block": False}[
             args.project_type

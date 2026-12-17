@@ -512,3 +512,34 @@ def test_match_request_validates_the_existing_option(tmp_path):
     client = create_app(Session(project, tmp_path / "p.json")).test_client()
     r = client.post("/api/match", json={"mode": "series", "existing": "nope"})
     assert r.status_code == 400 and "existing" in r.get_json()["error"]
+
+
+def test_remove_projections_of_points_in_images(tmp_path):
+    from gcp_collimator.project import Match, Point
+
+    for i in range(3):
+        Image.new("RGB", (40, 30)).save(tmp_path / f"{i}.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    for label in ("A", "B"):
+        point = project.points[label] = Point(label, [1.0, 2.0, 3.0])
+        for i in range(3):
+            point.observations[f"{i}.jpg"] = (float(i), 1.0)
+        point.matches["1.jpg"] = Match(uv=(1.0, 1.0), status="accepted")
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+
+    r = client.post(
+        "/api/projections/remove", json={"labels": ["A"], "images": ["1.jpg", "2.jpg"]}
+    )
+    assert r.get_json() == {"measurements": 2, "matches": 1}
+    assert sorted(project.points["A"].observations) == ["0.jpg"]
+    assert project.points["A"].matches == {}
+    assert len(project.points["B"].observations) == 3  # the other point is untouched
+    assert project.points["A"].world == [1.0, 2.0, 3.0]  # the point stays
+
+    # an unknown point: an error, and nothing is removed
+    r = client.post(
+        "/api/projections/remove", json={"labels": ["B", "nope"], "images": ["0.jpg"]}
+    )
+    assert r.status_code == 404
+    assert "0.jpg" in project.points["B"].observations

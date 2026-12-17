@@ -386,6 +386,18 @@ def _record(
     )
 
 
+def _searched_again(existing: str, measurements: bool, old: Match | None) -> bool:
+    """Whether an image that has a measurement is matched again.
+
+    One that comes from an accepted match is, with `existing="all"`; a plain
+    measurement (by hand or imported, no accepted match behind it) is, with
+    `measurements`.
+    """
+    if old is not None and old.status == "accepted":
+        return existing == "all"
+    return measurements
+
+
 def _reference(
     point: Point, status: dict[str, ImageStatus], names: set[str]
 ) -> str | None:
@@ -417,6 +429,7 @@ def match_points(
     orientation: Orientation | None = None,
     retry_rejected: bool = False,
     existing: str = "keep",
+    measurements: bool = False,
     series_radius: int = 60,
     local_radius: int = 8,
     references: Mapping[str, str] | None = None,
@@ -463,7 +476,12 @@ def match_points(
             leave the images that have one (accepted or rejected) alone;
             `rejected`: match the rejected ones again, keep the accepted ones;
             `all`: match again every image that has a match (accepted, pending or
-            rejected) and replace it. Manual measurements are never replaced.
+            rejected) and replace it.
+        measurements: Also match again where a point has a measurement with no
+            accepted match behind it (made by hand or imported). It is replaced
+            only when the new match is accepted: otherwise the new match waits
+            for review, with its score, and the measurement stays. The reference
+            image is never matched.
         series_radius: Series: search radius of the first, wide matching [px].
         local_radius: Series: search radius around the drift prediction [px].
         references: Series: reference image to use for given points.
@@ -525,7 +543,7 @@ def match_points(
     logger.debug("policy: %s", policy)
     if mode == "series":
         _match_series(
-            project, folder, selected, wanted, params, policy, existing,
+            project, folder, selected, wanted, params, policy, existing, measurements,
             series_radius, local_radius, references, masters, report,
             masks_path, bank, progress, cancel,
         )  # fmt: skip
@@ -558,13 +576,22 @@ def match_points(
                 break
             run.step()
             old = point.matches.get(name)
-            redo = existing == "all" and old is not None and old.status == "accepted"
+            redo = name != reference and _searched_again(existing, measurements, old)
             if name in point.observations and not redo:
                 continue  # measured by hand, or an accepted match that is kept
             if old is not None and old.status == "rejected" and existing == "keep":
                 report.skipped.append((label, name, "rejected before"))
                 continue
             st = status.get(name)
+            if name in point.observations:  # searched again: predict without its own
+                rest = {k: v for k, v in point.observations.items() if k != name}
+                st = predict_point(
+                    orientation,
+                    replace(point, observations=rest),
+                    [name],
+                    project.sources.georeferenced,
+                    project.drift,
+                ).get(name)
             if st is None or (st.predicted is None and not st.epipolar):
                 report.skipped.append((label, name, "no prediction"))
                 continue
@@ -654,6 +681,7 @@ def _match_series(
     params: MatchParams,
     policy: AcceptPolicy,
     existing: str,
+    measurements: bool,
     series_radius: int,
     local_radius: int,
     references: Mapping[str, str] | None,
@@ -712,9 +740,7 @@ def _match_series(
                 if ref == target:
                     continue
                 old = point.matches.get(target)
-                redo = (
-                    existing == "all" and old is not None and old.status == "accepted"
-                )
+                redo = _searched_again(existing, measurements, old)
                 if target in point.observations and not redo:
                     # a known pair: an exact drift sample (measured, or a kept match)
                     pairs.setdefault(ref, []).append(
@@ -737,7 +763,9 @@ def _match_series(
                     got = first[label]
                     if got.uv is not None and got.peak_ratio >= policy.min_peak_ratio:
                         pairs.setdefault(ref, []).append((uv, got.uv))
-                drift = fit_drift(pairs.get(ref, []), policy.max_consensus_px)
+                drift = fit_drift(
+                    pairs.get(ref, []), policy.max_consensus_px, project.drift_model
+                )
                 if drift is not None:
                     project.drift.setdefault(target, {})[ref] = drift
                     report.drifts.append((target, ref, drift))

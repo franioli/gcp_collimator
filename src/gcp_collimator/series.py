@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 
 from .matching._cv import require_cv2
-from .project import Drift
+from .project import DRIFT_MODELS, Drift, Project
 
 # A drift larger than this change of scale or rotation is not a fixed camera
 # drifting: the model is rejected for a simpler one.
@@ -68,8 +68,14 @@ def _translation(pairs: Sequence[Pair], tol: float) -> Drift:
     return _as_drift("translation", matrix, pairs, tol)
 
 
-def _similarity(pairs: Sequence[Pair], tol: float) -> Drift | None:
-    """Rotation, uniform scale and shift (RANSAC); None if absurd or not found."""
+def _similarity(
+    pairs: Sequence[Pair], tol: float, plausible_only: bool = True
+) -> Drift | None:
+    """Rotation, uniform scale and shift (RANSAC); None if absurd or not found.
+
+    With `plausible_only` a scale change over 10 % or a rotation over 10 degrees,
+    not what a fixed camera does, is refused.
+    """
     cv2 = require_cv2()
     src = np.array([p[0] for p in pairs], np.float32)
     dst = np.array([p[1] for p in pairs], np.float32)
@@ -80,7 +86,9 @@ def _similarity(pairs: Sequence[Pair], tol: float) -> Drift | None:
         return None
     scale = math.hypot(m[0, 0], m[1, 0])
     angle = math.degrees(math.atan2(m[1, 0], m[0, 0]))
-    if abs(scale - 1) > _MAX_SCALE_CHANGE or abs(angle) > _MAX_ROTATION_DEG:
+    if plausible_only and (
+        abs(scale - 1) > _MAX_SCALE_CHANGE or abs(angle) > _MAX_ROTATION_DEG
+    ):
         return None
     return _as_drift("similarity", np.vstack([m, [0.0, 0.0, 1.0]]), pairs, tol)
 
@@ -97,30 +105,50 @@ def _homography(pairs: Sequence[Pair], tol: float) -> Drift | None:
     return drift if drift.n_inliers >= 4 else None
 
 
-def fit_drift(pairs: Sequence[Pair], tol: float = 3.0) -> Drift | None:
+def fit_drift(
+    pairs: Sequence[Pair], tol: float = 3.0, model: str = "auto"
+) -> Drift | None:
     """Robust motion of a fixed camera between two images from point pairs.
 
-    The model grows with the number of pairs so that there is always redundancy
-    to check it: median translation for one or two pairs, similarity (rotation,
-    scale, shift) from three, homography from six. A more complex model replaces
-    the simpler one only if it agrees with more pairs, or with as many and a
-    clearly smaller residual (rms below 0.8 of it), and only if it is plausible
-    for a fixed camera (scale change under 10 %, rotation under 10 degrees for the
-    similarity). A pure rotation of the camera maps the image by a homography
-    whatever the depth (Hartley & Zisserman, *Multiple View Geometry*, 2nd ed.,
-    ch. 8; section not checked); a small shift of the camera adds a parallax that
-    the points absorb as noise, so the drift is a guess and every point keeps a
-    local search.
+    With `model="auto"` the model grows with the number of pairs so that there is
+    always redundancy to check it: median translation for one or two pairs,
+    similarity (rotation, scale, shift) from three, homography from six. A more
+    complex model replaces the simpler one only if it agrees with more pairs, or
+    with as many and a clearly smaller residual (rms below 0.8 of it), and only if
+    it is plausible for a fixed camera (scale change under 10 %, rotation under 10
+    degrees for the similarity). A pure rotation of the camera maps the image by a
+    homography whatever the depth (Hartley & Zisserman, *Multiple View Geometry*,
+    2nd ed., ch. 8; section not checked); a small shift of the camera adds a
+    parallax that the points absorb as noise, so the drift is a guess and every
+    point keeps a local search.
+
+    With another `model` that one is fitted, without the plausibility limits of the
+    automatic choice: `translation` (median shift, from 1 pair), `similarity`
+    (from 2 pairs) or `homography` (from 4 pairs). With fewer pairs than the model
+    needs, the next simpler one is used, and `Drift.kind` says which.
 
     Args:
         pairs: `(reference uv, target uv)` of each point seen in both images.
         tol: Residual [px] up to which a pair agrees with the model.
+        model: One of `DRIFT_MODELS`.
 
     Returns:
         The drift, or None without pairs.
     """
+    if model not in DRIFT_MODELS:
+        raise ValueError(f"unknown drift model {model!r}, use one of {DRIFT_MODELS}")
     if not pairs:
         return None
+    if model != "auto":
+        if model == "homography" and len(pairs) >= 4:
+            drift = _homography(pairs, tol)
+            if drift is not None:
+                return drift
+        if model != "translation" and len(pairs) >= 2:
+            drift = _similarity(pairs, tol, plausible_only=False)
+            if drift is not None:
+                return drift
+        return _translation(pairs, tol)
     best = _translation(pairs, tol)
     candidates = []
     if len(pairs) >= 3:
@@ -142,3 +170,32 @@ def fit_drift(pairs: Sequence[Pair], tol: float = 3.0) -> Drift | None:
         if better:
             best = drift
     return best
+
+
+def safe_fit_drift(pairs: Sequence[Pair], model: str = "auto") -> Drift | None:
+    """`fit_drift`, or a translation when OpenCV is not installed."""
+    try:
+        return fit_drift(pairs, model=model)
+    except ImportError:
+        return fit_drift(pairs, model="translation")
+
+
+def refit_drifts(project: Project) -> None:
+    """Fit again the stored drifts with `project.drift_model`, from the current markers.
+
+    A drift that no marker supports any more is dropped.
+    """
+    for target, refs in list(project.drift.items()):
+        for reference in list(refs):
+            pairs = [
+                (p.observations[reference], p.observations[target])
+                for p in project.points.values()
+                if reference in p.observations and target in p.observations
+            ]
+            drift = safe_fit_drift(pairs, project.drift_model)
+            if drift is None:
+                del refs[reference]
+            else:
+                refs[reference] = drift
+        if not refs:
+            del project.drift[target]

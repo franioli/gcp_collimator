@@ -106,7 +106,7 @@ To process many points and images at once use the command line.
 
 *Settings → Matching* (rail at the bottom left, or the wrench button in the *Template matching*
 box) holds the options of **R** and *Match series…*; they are kept for the session. They are
-in four groups: **Matcher** (method, masks folder), **Review** (match policy, rejected before),
+in four groups: **Matcher** (method, masks folder), **Review** (match policy, existing matches, re-track measurements),
 **Series projects** (template bank) and **Block mode** (template warp, search band, back-check
 limit). The last two are grayed out, with the reason, when they do not apply to the project. While a matching runs, the **Match**
 panel shows how many point-image pairs are done and a **Cancel** button: it stops after
@@ -116,9 +116,11 @@ the current point and keeps what was matched.
 |---|---|---|
 | Method | `robust` (default), `zncc`, `oc` | `--preset` |
 | Match policy | `manual` or `auto` (**R** is always manual) | `--policy` |
-| Rejected before | skip or match again the images where you rejected a match | `--retry-rejected` |
+| Existing matches | what to do where the point was already tracked: *skip images that have a match*, *retry the rejected matches* (accepted ones are kept), or *re-track all matches* (every match, accepted, pending or rejected, is replaced) | `--existing keep\|rejected\|all` (`--retry-rejected` = `rejected`) |
+| Also re-track measurements | also search where the point is measured by hand or imported, with no match behind it. The measurement is replaced only if the new match is accepted; otherwise the new match waits for review, with its score, and the measurement stays. The master is never matched | `--measurements` |
 | Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
 | Search band | block mode only (needs oriented images), one measurement: distance [px] from the epipolar curve (default 4; 15-40 if the orientation is rough) | `--band-px` |
+| Image coregistration model | series projects only: the model fitted to the motion of each image from the markers, to predict the points and coregister the images: auto, translation, similarity or homography; saved in the project (see [the model](#the-coregistration-model)) | `--drift-model` |
 | Template bank | series projects only: also try the templates of this many nearest marked images, keep the best score (0: reference only); see [the template bank](#the-template-bank) | `--bank` |
 | Back-check limit | block mode only: the match is searched back in the reference image and must land within this distance [px] of the original point (0: off) | `--max-back-px` |
 | Masks folder | folder **on the machine running the app** with one `.png` per image, same relative path (`a/b.jpg` → `a/b.png`); black pixels of the reference are not used | `--masks` |
@@ -240,6 +242,37 @@ With the policy *auto*, a match is accepted when: peak ratio ≥ 1.3, within 3 p
 drift prediction, the drift agrees with at least 1 point, and no refinement step
 failed.
 
+### The coregistration model
+
+A fixed camera still moves a little between epochs (wind, ground, temperature), so a marker is
+at a slightly different pixel in each image. The **coregistration model** describes how the
+whole image moved relative to the master (or, without a master, the first image with a
+marker). It is fitted to the markers measured in both images, robustly (RANSAC, markers
+within 3 px agree), and it is used to:
+
+- predict where each point is in an image, so only a small window is searched and a match
+  that disagrees with the prediction is flagged;
+- give the `series` predictions in the viewer, in images where the point is not measured;
+- fill the *Model* columns of the Epochs table, and align the master with the image in the
+  difference view (**D**).
+
+The model is chosen in *Settings → Matching → Series projects → Image coregistration model*,
+or with `--drift-model`, and it is saved in the project. Changing it fits the stored drifts
+again from the current markers.
+
+| Model | What it describes | Markers needed |
+|---|---|---|
+| translation | a shift of the whole image | 1 |
+| similarity | a shift, a rotation and one scale | 2 (auto: 3, to have one to check) |
+| homography | a full change of view, exact for a camera that only turned or for a flat scene | 4 (auto: 6) |
+| **auto** (default) | the simplest model the markers can check, richer only if it fits more markers or the same ones clearly better, and only if plausible for a fixed camera (scale within 10 %, rotation within 10 degrees) | |
+
+With a chosen model the plausibility limits are not applied. With fewer markers than the model
+needs, the next simpler one is used; the *Model* column of the Epochs table shows which. Only
+what the markers cover is reliable: far from them the model extrapolates, and a camera that
+shifted adds a parallax that one model cannot describe (the *Spread* and *RMS* columns show
+how well it fits). With three markers a homography cannot be fitted.
+
 ### The template bank
 
 By default the template of a point is cut in one image only, the master, and searched in
@@ -355,7 +388,8 @@ master and the points to process.
 | points | all | which points | selection | `--labels` | `labels=` |
 | images | all lacking the point | where to search | – | `--images` | `images=` |
 | master | earliest measured image | where the templates are cut | *Set current image as master* | `--master` | `masters=` |
-| match rejected again | off | | Rejected before | `--retry-rejected` | `retry_rejected=` |
+| existing matches | keep | | Existing matches | `--existing` | `existing=` |
+| re-track measurements | off | | Also re-track measurements | `--measurements` | `measurements=` |
 
 The defaults live in the `AcceptPolicy` class (`src/gcp_collimator/refine.py`) and in
 `match_points`. They are per call: only the master, the project type and the matches
@@ -390,7 +424,7 @@ Lines after the drift list the matches that were not accepted, with the reason.
 |---|---|
 | `skipped: N no measurement` (block) / `no measurement in series X` | The point is not measured in any image (of that series): measure it by hand first. |
 | `skipped: N no prediction` | Block mode: the point is not predicted in that image (outside the frame, or no orientation loaded). Load the reconstruction; for one measurement set *georeferenced* if the world coordinates fit. |
-| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--retry-rejected`. In the app, R always does; *Match series…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
+| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--existing rejected`. In the app, R always does; *Match series…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
 | `not found` (`border`, `outside`, `flat`) | The best place is at the edge of the search window (usually a spurious peak: a larger radius rarely helps; a better guess or the epipolar search does), the window leaves the image, or the template has no texture. Measure that point by hand. |
 | Matches pending but nothing drawn | Rings are drawn for the **active** point only; select it. The *Pend.* column shows where matches wait. |
 | **R** says *select a point first* / *not in a series folder* | Select a point; in a series project the image must be inside a camera folder. |

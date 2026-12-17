@@ -539,3 +539,127 @@ def test_redo_all_never_replaces_a_manual_measurement(scene):
     report = match_points(scene, mode="series", labels=["P0"], existing="all")
     assert scene.points["P0"].observations["camA/epoch1.png"] == true
     assert ("P0", "camA/epoch1.png", "already measured") in report.skipped
+
+
+def test_measurements_are_replaced_only_by_an_accepted_match(scene):
+    from gcp_collimator.project import set_match_status
+
+    true = _moved(POINTS["P0"], MOTIONS["epoch1.png"])
+    near = (true[0] + 1.5, true[1] - 1.0)  # measured by hand, a little off
+    point = scene.points["P0"]
+    point.observations["camA/epoch1.png"] = near
+    manual = AcceptPolicy(mode="manual")
+
+    # the new match waits for review and the measurement stays; it has a score now
+    run = match_points(
+        scene, mode="series", labels=["P0"], measurements=True, policy=manual
+    )
+    assert ("P0", "camA/epoch1.png") in {(o.label, o.image) for o in run.outcomes}
+    assert point.observations["camA/epoch1.png"] == near
+    match = point.matches["camA/epoch1.png"]
+    assert match.status == "pending" and match.score > 0.5
+
+    # rejecting it does not remove the measurement that was there before
+    set_match_status(point, "camA/epoch1.png", "rejected")
+    assert point.observations["camA/epoch1.png"] == near
+
+    # the rejected match is kept as "keep" says; retried, the policy accepts it and the
+    # measurement is replaced by the match
+    kept = match_points(
+        scene,
+        mode="series",
+        labels=["P0"],
+        measurements=True,
+        images=["camA/epoch1.png"],
+    )
+    assert kept.outcomes == [] and point.observations["camA/epoch1.png"] == near
+    match_points(
+        scene,
+        mode="series",
+        labels=["P0"],
+        measurements=True,
+        existing="rejected",
+        images=["camA/epoch1.png"],
+    )
+    assert _error(scene, "P0", "camA/epoch1.png") < 0.4
+    assert point.observations["camA/epoch1.png"] != near
+
+    # the reference (epoch0) is never matched, and "all" leaves plain measurements alone
+    run = match_points(scene, mode="series", labels=["P1"], measurements=True)
+    assert "camA/epoch0.png" not in {o.image for o in run.outcomes}
+    scene.points["P2"].observations["camA/epoch2.png"] = (
+        1.0,
+        1.0,
+    )  # a bogus measurement
+    run = match_points(scene, mode="series", labels=["P2"], existing="all")
+    assert scene.points["P2"].observations["camA/epoch2.png"] == (1.0, 1.0)
+
+
+def _rotated_pairs():
+    """Four markers seen again after a 4 degree rotation and a shift."""
+    m = _motion(5.0, -3.0, angle=4.0)
+    src = [(100.0, 100.0), (400.0, 120.0), (250.0, 300.0), (120.0, 380.0)]
+    return [(uv, _moved(uv, m)) for uv in src]
+
+
+def test_a_chosen_model_is_fitted_whatever_the_number_of_markers():
+    pairs = _rotated_pairs()
+    assert fit_drift(pairs, model="translation").kind == "translation"
+    similarity = fit_drift(pairs, model="similarity")
+    assert similarity.kind == "similarity" and similarity.rms_px < 0.05
+    # the translation cannot follow the rotation: no marker agrees with it within 3 px
+    assert fit_drift(pairs, model="translation").n_inliers == 0
+    assert similarity.n_inliers == 4
+    assert fit_drift(pairs, model="homography").kind == "homography"
+    # a similarity from 2 markers, where auto would only fit a translation
+    assert fit_drift(pairs[:2]).kind == "translation"
+    assert fit_drift(pairs[:2], model="similarity").kind == "similarity"
+    # too few markers for the model: the next simpler one, and the kind says so
+    assert fit_drift(pairs[:3], model="homography").kind == "similarity"
+    assert fit_drift(pairs[:1], model="homography").kind == "translation"
+    assert fit_drift([], model="similarity") is None
+    with pytest.raises(ValueError, match="unknown drift model"):
+        fit_drift(pairs, model="affine")
+
+
+def test_the_model_is_saved_in_the_project_and_used_by_matching(scene, tmp_path):
+    import json
+
+    assert scene.drift_model == "auto"
+    path = tmp_path / "p.json"
+    save_project(scene, path)
+    assert "drift_model" not in json.loads(
+        path.read_text()
+    )  # the default is not written
+    scene.drift_model = "translation"
+    save_project(scene, path)
+    assert load_project(path).drift_model == "translation"
+
+    match_points(scene, mode="series", labels=["P0", "P1", "P2"])
+    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "translation"
+    scene.drift_model = "auto"
+    scene.drift.clear()
+    match_points(scene, mode="series", labels=["P0", "P1", "P2"], existing="all")
+    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "similarity"
+
+
+def test_the_model_can_be_set_and_refits_the_stored_drifts(scene, tmp_path):
+    match_points(scene, mode="series")  # six markers: auto fits a similarity
+    stored = scene.drift["camA/epoch1.png"]["camA/epoch0.png"]
+    assert stored.kind == "similarity"
+    client = create_app(Session(scene, tmp_path / "p.json")).test_client()
+    assert client.get("/api/state").get_json()["drift_model"] == "auto"
+
+    r = client.post("/api/project/drift-model", json={"model": "translation"})
+    assert r.get_json() == {"drift_model": "translation"}
+    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].kind == "translation"
+    assert load_project(tmp_path / "p.json").drift_model == "translation"
+    assert client.get("/api/state").get_json()["drift_model"] == "translation"
+    assert (
+        client.post("/api/project/drift-model", json={"model": "x"}).status_code == 400
+    )
+
+    # the table of the series follows: its drifts are fitted with the model too
+    detail = client.get("/api/series/camA").get_json()
+    kinds = {i["drift"]["kind"] for i in detail["images"] if i["drift"]}
+    assert kinds == {"translation"}

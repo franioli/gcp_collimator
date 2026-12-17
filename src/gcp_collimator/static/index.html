@@ -155,10 +155,13 @@
           <tbody></tbody>
         </table>
       </div>
+      <div class="buttons">
+        <button id="btn-remove-all-projections" type="button" class="danger" hidden></button>
+      </div>
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
       <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
-      <p class="muted small">The last six columns are the <b>drift from the master</b> (from the reference image, marked <i>ref</i>, when no master is set): the motion of each image, fitted from the points measured in both. Shifts are in pixels.</p>
+      <p class="muted small">Displacements are from the reference image (the master, or the one marked <i>ref</i>) to each image, in pixels. <b>Pt dx, Pt dy</b>: the <b>selected point</b> (the mean if several are selected). <b>Mean dx, Mean dy, Mean shift</b>: the mean displacement of <b>all the markers</b> measured in both images, as components and as the length of the vector; <b>Spread</b>: how much their displacements differ from each other around that mean (an RMS; large values point to rotation, scale or a wrong marker). <b>Model</b> and the columns after it: one <b>model of the motion of the whole image</b> (translation, similarity or homography) fitted from all those markers and chosen automatically; <b>Model dx, Model dy</b> are the shift of the image centre under it, <b>Pts</b> the markers it agrees with, <b>RMS</b> their residual.</p>
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
@@ -167,18 +170,24 @@
             <th data-key="pending" class="num" title="matches waiting for review">Pend.</th>
             <th data-key="score" class="num" title="lowest match score of the points tracked in this image (empty for manual measurements)">Score</th>
             <th data-key="ratio" class="num" title="lowest peak ratio of the matches in this image: first peak over the second one, higher is more distinct">Ratio</th>
-            <th data-key="model" title="Drift from the master: the model fitted to the motion of the image (translation, similarity or homography; more points allow a richer model)">Model</th>
-            <th data-key="dx" class="num" title="Drift from the master: shift of the image centre in x [px]">dx</th>
-            <th data-key="dy" class="num" title="Drift from the master: shift of the image centre in y [px]">dy</th>
-            <th data-key="drift" class="num" title="Drift from the master: size of the shift of the image centre [px]">Shift</th>
-            <th data-key="pts" class="num" title="Drift from the master: points the fit agrees with / points it used">Pts</th>
-            <th data-key="rms" class="num" title="Drift from the master: rms of the fit residuals of the agreeing points [px] (0 with a single point: nothing to disagree with)">RMS</th>
+            <th data-key="pdx" class="num" title="Displacement of the selected point from the reference image to this image, in x [px]; the mean of the points if several are selected (empty if none is measured in both images)">Pt dx</th>
+            <th data-key="pdy" class="num" title="Displacement of the selected point from the reference image to this image, in y [px]; the mean of the points if several are selected">Pt dy</th>
+            <th data-key="mdx" class="num" title="All markers: mean displacement in x from the reference image to this image [px], over the markers measured in both">Mean dx</th>
+            <th data-key="mdy" class="num" title="All markers: mean displacement in y from the reference image to this image [px], over the markers measured in both">Mean dy</th>
+            <th data-key="mshift" class="num" title="All markers: length of the mean displacement vector [px]">Mean shift</th>
+            <th data-key="mspread" class="num" title="All markers: spread of the individual displacements around their mean [px] (RMS). 0: they all moved alike; large: rotation, scale, parallax or one wrong marker. Empty with a single marker">Spread</th>
+            <th data-key="model" title="The model fitted to the motion of the whole image from all the markers measured in both images; chosen in Settings → Matching (Auto by default, from their number). translation: a shift only (1 or 2 markers). similarity: shift, rotation and one scale (3 or more; kept only if the scale changes by under 10 % and the rotation is under 10 degrees). homography: a full change of view, for a camera that turned (6 or more). A richer model is used only if it fits more markers, or the same ones clearly better.">Model</th>
+            <th data-key="fdx" class="num" title="Model: shift of the image centre in x [px] under the fitted model. For a translation it is the shift of every pixel; for a similarity or a homography it depends on where in the image you look, and this is the centre">Model dx</th>
+            <th data-key="fdy" class="num" title="Model: shift of the image centre in y [px] under the fitted model">Model dy</th>
+            <th data-key="pts" class="num" title="Model: markers the fit agrees with (within 3 px) / markers it used">Pts</th>
+            <th data-key="rms" class="num" title="Model: rms of the fit residuals of the agreeing markers [px]. 0 with a single marker, and with a model that has as many parameters as the markers fix: there is nothing to disagree with">RMS</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
       <div class="buttons">
         <button id="btn-epochs-unmeasured" type="button" class="secondary" title="Select the epochs of this series where no point is measured (Ctrl / Shift+click select others)">Select without markers</button>
+        <button id="btn-remove-projections" type="button" class="danger" hidden></button>
         <button id="btn-remove-epochs" type="button" class="danger" hidden></button>
       </div>
     </section>
@@ -567,7 +576,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         </section>
         <section data-panel="matching" hidden>
           <h4>Template matching</h4>
-          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session. Defaults suit most cases. A group for one kind of project is grayed out when it does not apply to this one.</p>
+          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session, except the coregistration model, which is saved in the project. Defaults suit most cases. A group for one kind of project is grayed out when it does not apply to this one.</p>
 
           <div class="settings-group">
             <h5 class="settings-group-title">Matcher</h5>
@@ -599,18 +608,33 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
               </label>
               <label class="setting"><span class="setting-label">Existing matches</span>
                 <select id="match-existing">
-                  <option value="keep">keep all</option>
-                  <option value="rejected">redo the rejected ones only</option>
-                  <option value="all">redo all, replacing them</option>
+                  <option value="keep">Skip images that have a match</option>
+                  <option value="rejected">Retry the rejected matches</option>
+                  <option value="all">Re-track all matches</option>
                 </select>
-                <span class="setting-help">Images where the point already has a match from an earlier run. <i>Keep all</i> skips them; <i>redo the rejected</i> searches again where you rejected the match and keeps the accepted ones; <i>redo all</i> replaces every match, accepted, pending or rejected. Your manual measurements are never replaced.</span>
+                <span class="setting-help">What to do where the point was already tracked in an earlier run. <i>Skip</i> leaves those images alone; <i>retry the rejected</i> searches again where you rejected the match and keeps the accepted ones; <i>re-track all</i> replaces every match, accepted, pending or rejected.</span>
               </label>
+              <div class="setting">
+                <label class="option"><input type="checkbox" id="match-measurements"> Also re-track measurements</label>
+                <span class="setting-help">Where the point is measured by hand or imported, with no match behind it. The measurement is replaced only if the new match is accepted; otherwise the new match waits for review, with its score, and the measurement stays. The master is never matched.</span>
+              </div>
             </div>
           </div>
 
           <div class="settings-group" data-applies="series">
             <h5 class="settings-group-title">Series projects <span class="setting-tag">fixed camera over time</span></h5>
             <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Image coregistration model</span>
+                <select id="match-model">
+                  <option value="auto">Auto (recommended)</option>
+                  <option value="translation">Translation: a shift</option>
+                  <option value="similarity">Similarity: shift, rotation, scale</option>
+                  <option value="homography">Homography: change of view</option>
+                </select>
+                <span class="setting-help"><b>What it is.</b> The camera is fixed but moves a little between epochs (wind, ground, temperature), so the same marker sits at a different pixel in each image. This model describes how the whole image moved relative to the master. It is fitted to the markers measured in both images, which coregisters the images.</span>
+                <span class="setting-help"><b>What it is used for.</b> Matching uses it to predict where each point is, so only a small window is searched and a match that disagrees with it is flagged. The predictions in the viewer, the <i>Model</i> columns of the Epochs table and the difference view (D) use it too.</span>
+                <span class="setting-help"><b>The choices.</b> <i>Auto</i> takes the simplest model the markers can check: translation for 1 or 2 markers, similarity from 3, homography from 6. <i>Translation</i>: a shift only. <i>Similarity</i>: a shift, a rotation and one scale (from 2 markers). <i>Homography</i>: a full change of view, exact if the camera only turned (from 4 markers, and 6 to check it). With fewer markers than the model needs, the next simpler one is used; the <i>Model</i> column of the Epochs table shows which. It is saved in the project, and changing it fits the stored drifts again.</span>
+              </label>
               <label class="setting"><span class="setting-label">Template bank</span>
                 <input type="number" id="match-bank" min="0" step="1" value="0">
                 <span class="setting-help">By default the template is cut in the master only. With N, the templates of the N nearest other images where the point is already marked (before or after) are tried too, and the best score wins. For scenes that change (snow, shadows). A run takes about N+1 times as long. 0: master only. Details: matching guide, template bank.</span>

@@ -1026,6 +1026,7 @@ function renderPoints() {
     body.append(tr);
   }
   renderScopePoints();
+  if (S.view === "matching") renderScopeEpochs(); // the point columns follow the selection
   renderWorkflowHints();
 }
 
@@ -1720,6 +1721,16 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
+$("btn-remove-projections").onclick = (e) => {
+  e.currentTarget.blur();
+  const names = sortedEpochs().map((im) => im.name).filter((n) => S.imgSel.has(n));
+  removeProjections(actionPoints(), names, `in the ${names.length} selected epoch${names.length === 1 ? "" : "s"}`).catch((err) => msgError(err));
+};
+$("btn-remove-all-projections").onclick = (e) => {
+  e.currentTarget.blur();
+  const images = S.scopeData ? S.scopeData.images.map((im) => im.name) : [];
+  removeProjections(actionPoints(), images, `in all ${images.length} images of series ${S.scope}`).catch((err) => msgError(err));
+};
 $("btn-epochs-unmeasured").onclick = () => selectEpochsWithoutMarkers();
 $("btn-remove-epochs").onclick = (e) => { e.currentTarget.blur(); removeSelectedImages().catch((err) => msgError(err)); };
 $("btn-remove-images").onclick = (e) => { e.currentTarget.blur(); removeSelectedImages().catch((err) => msgError(err)); };
@@ -1877,6 +1888,7 @@ async function reloadState() {
   S.series = st.series || {};
   S.seriesMode = st.series_mode;
   loadLinkMode(); // the default depends on the project type
+  $("match-model").value = st.drift_model || "auto";
   $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";
@@ -1903,7 +1915,7 @@ async function reloadState() {
   rememberProject();
   if (!S.images.length) renderRecent();
   const label = S.label || labels[0];
-  if (label) await selectPoint(label);
+  if (label) await selectPoint(label, S.sel.has(label)); // a reload keeps a multiple selection
   else { renderImages(); renderReview(); }
   if (!activePane().name && S.images.length) await openImage(navList()[0] || S.images[0].name, false);
   await fillPanes();
@@ -2652,6 +2664,11 @@ function renderScopePoints() {
   const d = S.scopeData;
   $("scope-points-count").textContent = d && d.key === S.scope
     ? countText(d.points.length, d.points.filter((p) => S.sel.has(p.label)).length) : "";
+  const labels = actionPoints();
+  const ra = $("btn-remove-all-projections");
+  ra.hidden = !labels.length || !d || d.key !== S.scope;
+  ra.textContent = `Remove all projections of ${labels.length === 1 ? labels[0] : labels.length + " points"}…`;
+  ra.title = "Remove the measurements and matches of the selected points in every image of this series";
   if (!d || d.key !== S.scope) return;
   for (const p of [...d.points].sort((a, b) => byLabel(a.label, b.label))) {
     const tr = document.createElement("tr");
@@ -2666,31 +2683,76 @@ function renderScopePoints() {
   }
 }
 
-// Shift [px] of the image centre from the master, from the drift matrix; the residual
-// alone is 0 for a single point pair. Null without a drift.
+// Shift [px] of the image centre under the fitted model of the drift (the 3x3 matrix, master ->
+// image); null without a drift. For a translation it is the shift of every pixel.
 function driftShift(im) {
   if (!im.drift) return null;
   const m = im.drift.matrix, size = S.byName[im.name], cx = size.width / 2, cy = size.height / 2;
   const w = m[6] * cx + m[7] * cy + m[8];
   const dx = (m[0] * cx + m[1] * cy + m[2]) / w - cx, dy = (m[3] * cx + m[4] * cy + m[5]) / w - cy;
-  return { dx, dy, size: Math.hypot(dx, dy) };
+  return { dx, dy };
+}
+
+// Displacement of all the markers from the reference image to `name` [px]: the mean (components
+// and length of the vector) and the spread of the individual displacements around it (RMS, null
+// with one marker). Null if no marker is measured in both images. Cached per drawing.
+let statsCache = new Map();
+function markerStats(name) {
+  if (statsCache.has(name)) return statsCache.get(name);
+  const d = S.scopeData;
+  let result = null;
+  if (d && d.reference && name !== d.reference) {
+    const v = [];
+    for (const p of S.points) {
+      const a = p.observations[d.reference], b = p.observations[name];
+      if (a && b) v.push([b.x - a.x, b.y - a.y]);
+    }
+    if (v.length) {
+      const mx = v.reduce((s, [x]) => s + x, 0) / v.length;
+      const my = v.reduce((s, [, y]) => s + y, 0) / v.length;
+      const spread = v.length > 1 ? Math.sqrt(v.reduce((s, [x, y]) => s + (x - mx) ** 2 + (y - my) ** 2, 0) / v.length) : null;
+      result = { dx: mx, dy: my, shift: Math.hypot(mx, my), spread, n: v.length };
+    }
+  }
+  statsCache.set(name, result);
+  return result;
+}
+
+// How far the selected points moved from the reference image to `name` [px]: the mean over the
+// selected points measured in both; null without any.
+function pointShift(name) {
+  const d = S.scopeData;
+  const labels = actionPoints();
+  if (!d || !d.reference || !labels.length) return null;
+  let sx = 0, sy = 0, n = 0;
+  for (const p of S.points) {
+    if (!labels.includes(p.label)) continue;
+    const a = p.observations[d.reference], b = p.observations[name];
+    if (a && b) { sx += b.x - a.x; sy += b.y - a.y; n++; }
+  }
+  return n ? { dx: sx / n, dy: sy / n } : null;
 }
 
 function epochValue(im, key) {
+  if (key === "pdx" || key === "pdy") { const s = pointShift(im.name); return s ? s[key.slice(1)] : null; }
   if (key === "markers") return im.measured;
   if (key === "pending") return im.pending;
   if (key === "score") return im.score;
   if (key === "ratio") return im.ratio;
-  if (key === "drift") { const s = driftShift(im); return s ? s.size : null; }
-  if (key === "dx" || key === "dy") { const s = driftShift(im); return s ? s[key] : null; }
   if (key === "model") return im.drift ? im.drift.kind : null;
   if (key === "pts") return im.drift ? im.drift.n_inliers : null;
   if (key === "rms") return im.drift ? im.drift.rms_px : null;
+  if (key === "fdx" || key === "fdy") { const s = driftShift(im); return s ? s[key.slice(1)] : null; }
+  if (key === "mdx" || key === "mdy" || key === "mshift" || key === "mspread") {
+    const s = markerStats(im.name);
+    return s ? s[{ mdx: "dx", mdy: "dy", mshift: "shift", mspread: "spread" }[key]] : null;
+  }
   return im.name;
 }
 
 // Epochs of the scope's series in the order of the table.
 function sortedEpochs() {
+  statsCache = new Map(); // the markers may have changed since the last time
   const d = S.scopeData;
   if (!d || d.key !== S.scope) return [];
   const { key, dir } = S.epochSort;
@@ -2731,14 +2793,23 @@ function renderScopeEpochs() {
     cell(tr, im.pending || "", "num " + (im.pending ? "pending" : "muted"));
     cell(tr, fmt(im.score, 2), "num").title = "lowest match score in this image";
     cell(tr, fmt(im.ratio, 2), "num").title = "lowest peak ratio in this image";
-    // the drift from the master, one cell per piece of information
+    // how far the selected point(s) moved, then the drift of the whole image
+    const moved = pointShift(im.name);
+    const signedPt = (v) => (v == null ? "" : (v >= 0 ? "+" : "") + fmt(v, 1));
+    cell(tr, moved ? signedPt(moved.dx) : "", "num").title = "displacement of the selected point(s) from the reference image";
+    cell(tr, moved ? signedPt(moved.dy) : "", "num");
+    // all the markers: mean displacement, its length, and the spread around the mean
+    const all = markerStats(im.name);
+    cell(tr, all ? signedPt(all.dx) : "", "num").title = all ? `${all.n} marker${all.n === 1 ? "" : "s"}` : "";
+    cell(tr, all ? signedPt(all.dy) : "", "num");
+    cell(tr, all ? fmt(all.shift, 1) : "", "num");
+    cell(tr, all && all.spread != null ? fmt(all.spread, 1) : "", "num");
+    // the model of the motion of the whole image
     const dr = im.drift;
-    const shift = driftShift(im);
-    const signed = (v) => (v == null ? "" : (v >= 0 ? "+" : "") + fmt(v, 1));
+    const fit = driftShift(im);
     cell(tr, dr ? dr.kind : "", "small muted");
-    cell(tr, shift ? signed(shift.dx) : "", "num");
-    cell(tr, shift ? signed(shift.dy) : "", "num");
-    cell(tr, shift ? fmt(shift.size, 1) : "", "num");
+    cell(tr, fit ? signedPt(fit.dx) : "", "num");
+    cell(tr, fit ? signedPt(fit.dy) : "", "num");
     cell(tr, dr ? `${dr.n_inliers}/${dr.n}` : "", "num muted");
     cell(tr, dr ? fmt(dr.rms_px, 2) : "", "num muted");
     tr.onclick = (e) => clickEpoch(e, im.name).catch((err) => msgError(err));
@@ -2753,6 +2824,37 @@ function updateEpochActions() {
   const rm = $("btn-remove-epochs");
   rm.hidden = !names.length;
   rm.textContent = `Remove ${names.length} from project…`;
+  // the selected points, removed from the selected epochs
+  const labels = actionPoints();
+  const rp = $("btn-remove-projections");
+  rp.hidden = !names.length || !labels.length;
+  rp.textContent = `Remove ${labels.length === 1 ? labels[0] : labels.length + " points"} from ${names.length} epoch${names.length === 1 ? "" : "s"}…`;
+  rp.title = "Remove the measurements and matches of the selected points in the selected epochs";
+}
+
+// The points the actions of the Series tab apply to: the selected ones, else the active one.
+function actionPoints() {
+  return S.sel.size ? [...S.sel] : S.label ? [S.label] : [];
+}
+
+// Removes the projections (measurements and matches) of points in images, after asking.
+async function removeProjections(labels, images, where) {
+  const inImages = new Set(images);
+  const found = S.points
+    .filter((p) => labels.includes(p.label))
+    .map((p) => [p.label, Object.keys(p.observations || {}).filter((n) => inImages.has(n)).length]);
+  const total = found.reduce((n, [, c]) => n + c, 0);
+  const list = found.map(([l, c]) => `${l}: ${c}`).join(", ");
+  if (!window.confirm(
+    `Remove ${total} projection${total === 1 ? "" : "s"} (${list}) ${where}?\n\n` +
+      "Their matches in those images go too. The points and their world coordinates stay. " +
+      "It cannot be undone (the .json.bak holds the state at the start of the session).",
+  )) return;
+  const r = await api("POST", "/api/projections/remove", { labels, images });
+  S.imgSel = new Set();
+  S.imgAnchor = null;
+  await reloadState();
+  msg(`${r.measurements} measurement${r.measurements === 1 ? "" : "s"} and ${r.matches} match${r.matches === 1 ? "" : "es"} removed`, { level: "ok" });
 }
 
 // Epochs table: a plain click opens the epoch and selects it; Ctrl / Shift+click select several.
@@ -2770,9 +2872,9 @@ async function clickEpoch(e, name) {
     return;
   } else {
     S.imgAnchor = name;
+    await openImage(name); // opening an image clears the selection: select after it
     S.imgSel = new Set([name]);
     renderScopeEpochs();
-    await openImage(name);
     return;
   }
   renderScopeEpochs();
@@ -2928,13 +3030,31 @@ async function matchActive() {
   );
 }
 
+// The model fitted to the motion between the images (saved in the project); the server fits the
+// stored drifts again with it, and the Epochs table follows.
+$("match-model").onchange = async (e) => {
+  e.target.blur();
+  try {
+    await api("POST", "/api/project/drift-model", { model: e.target.value });
+    await reloadState();
+    msg(`Coregistration model: ${e.target.value}; the drifts were fitted again`, { level: "ok" });
+  } catch (err) {
+    msgError(err);
+    await reloadState(); // show what the project has
+  }
+};
+
 // What the run does with the matches already there, for the confirmation question.
 function existingText() {
-  switch ($("match-existing").value) {
-    case "all": return ". The matches already found there, accepted, pending or rejected, are replaced by new ones.";
-    case "rejected": return ", and so are those with an accepted match. Where you rejected a match, it is searched again.";
-    default: return ", and so are those that already have a match, accepted or rejected.";
-  }
+  const matches = {
+    keep: "Images that already have a match, accepted or rejected, are skipped.",
+    rejected: "Rejected matches are searched again; accepted ones are kept.",
+    all: "Every match already found, accepted, pending or rejected, is replaced by a new one.",
+  }[$("match-existing").value];
+  const measured = $("match-measurements").checked
+    ? "Measurements (by hand or imported) are searched again too: one is replaced only if the new match is accepted, otherwise the new match waits for review and the measurement stays."
+    : "Images where the point is measured by hand or imported are skipped.";
+  return ` ${matches} ${measured}`;
 }
 
 // Matches points in every image of the scope's series: `all` takes every point measured there.
@@ -2951,12 +3071,12 @@ async function matchScope(all) {
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
     `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
-      " Images where a point is measured by hand are skipped" + existingText() +
+      existingText() +
       " This can take a while on a long series.",
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, existing: $("match-existing").value },
+    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, existing: $("match-existing").value, measurements: $("match-measurements").checked },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }

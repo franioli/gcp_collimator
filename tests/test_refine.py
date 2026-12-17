@@ -205,3 +205,18 @@ def test_server_matching_options_and_progress(tmp_path):
     assert client.get("/api/match/progress").get_json()["running"] is False
     missing = client.post("/api/match", json={"masks_dir": str(tmp_path / "nope")})
     assert missing.status_code == 400
+
+
+def test_existing_option_in_block_mode(tmp_path):
+    project, cameras = _scene(tmp_path)
+    first = match_points(project, orientation=cameras)
+    assert first.count("accepted") == 2
+    assert match_points(project, orientation=cameras).outcomes == []  # keep
+    again = match_points(project, orientation=cameras, existing="all")
+    assert sorted(o.image for o in again.outcomes) == ["cam2.png", "cam3.png"]
+
+    everything = match_points(project, orientation=cameras, measurements=True)
+    reference = project.points["P"].matches["cam2.png"].reference
+    assert reference not in {o.image for o in everything.outcomes}  # never matched
+    with pytest.raises(ValueError, match="existing"):
+        match_points(project, orientation=cameras, existing="nope")
