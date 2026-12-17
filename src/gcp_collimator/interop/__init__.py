@@ -1,6 +1,6 @@
 """File formats of other software: one module per program, listed in `FORMATS`.
 
-Each module has a writer `(Project, image sizes) -> Exported` and a reader
+Each module has a writer `(Project, image sizes, options) -> Exported` and a reader
 `text -> Imported`; the registry below is the one place the CLI, the server and
 the UI take the available formats from.
 """
@@ -14,12 +14,13 @@ from ..project import (
     parse_world_csv,
 )
 from . import metashape
-from .base import Exported, Format, ImageSizes, Imported
+from .base import Exported, Format, FormatOption, ImageSizes, Imported
 
 __all__ = [
     "FORMATS",
     "Exported",
     "Format",
+    "FormatOption",
     "ImageSizes",
     "Imported",
     "export_text",
@@ -33,31 +34,56 @@ FORMATS: dict[str, Format] = {
         Format(
             "markers-csv",
             "{stem}_markers.csv",
-            "CSV image coordinates: image_name,marker_name,u,v (pycolmap_ba)",
-            write=lambda p, _s: Exported(export_csv(p, "markers")),
+            "Image coordinates: image_name, marker_name, u, v (pycolmap_ba); sorted by "
+            "marker, the marker_name column comes first",
+            label="Image coordinates (CSV)",
+            coords="image",
+            write=lambda p, _s, o: Exported(
+                export_csv(p, "markers", sort=o.get("sort", "image"))
+            ),
+            options=(
+                FormatOption(
+                    "sort",
+                    "Sort by",
+                    (
+                        ("image", "image, then marker"),
+                        ("marker", "marker, then image"),
+                    ),
+                    "image",
+                ),
+            ),
             read=lambda t: Imported(observations=parse_observation_rows(t)),
         ),
         Format(
             "world-csv",
             "{stem}_world.csv",
-            "CSV world coordinates: marker_name,X,Y,Z (pycolmap_ba)",
-            write=lambda p, _s: Exported(export_csv(p, "world")),
+            "World coordinates: marker_name, X, Y, Z (pycolmap_ba)",
+            label="World coordinates (CSV)",
+            coords="world",
+            write=lambda p, _s, _o: Exported(export_csv(p, "world")),
             read=lambda t: Imported(world=parse_world_csv(t)),
         ),
         Format(
             "metashape-xml",
             "{stem}_metashape_markers.xml",
-            "Metashape markers XML: world + image projections (Import Markers; "
-            "replaces the chunk's markers)",
-            write=metashape.write_xml,
+            "Image and world coordinates in one file: Metashape Import Markers "
+            "(replaces the chunk's markers)",
+            label="Markers XML (image + world)",
+            coords="image and world",
+            software="Metashape",
+            needs_crs=True,
+            write=lambda p, s, _o: metashape.write_xml(p, s),
             read=metashape.read_xml,
             needs_sizes=True,
         ),
         Format(
             "metashape-txt",
             "{stem}_metashape_reference.txt",
-            "Metashape reference text: label X Y Z (Reference pane > Import)",
-            write=metashape.write_txt,
+            "World coordinates only: Metashape Reference pane > Import",
+            label="Reference text (world only)",
+            coords="world",
+            software="Metashape",
+            write=lambda p, s, _o: metashape.write_txt(p, s),
             read=metashape.read_txt,
         ),
     )
@@ -75,13 +101,24 @@ def get_format(name: str) -> Format:
 
 
 def export_text(
-    project: Project, fmt: str, image_sizes: ImageSizes | None = None
+    project: Project,
+    fmt: str,
+    image_sizes: ImageSizes | None = None,
+    options: dict[str, str] | None = None,
 ) -> Exported:
-    """Serialise the project in format `fmt`."""
+    """Serialise the project in format `fmt`; `options`: values of its options."""
     f = get_format(fmt)
     if f.write is None:
         raise ValueError(f"{fmt} cannot be exported")
-    return f.write(project, image_sizes or {})
+    chosen = {o.name: o.default for o in f.options}
+    for name, value in (options or {}).items():
+        option = next((o for o in f.options if o.name == name), None)
+        if option is None:
+            continue  # not an option of this format
+        if value not in {v for v, _ in option.choices}:
+            raise ValueError(f"{name} must be one of {[v for v, _ in option.choices]}")
+        chosen[name] = value
+    return f.write(project, image_sizes or {}, chosen)
 
 
 def import_text(text: str, fmt: str) -> Imported:

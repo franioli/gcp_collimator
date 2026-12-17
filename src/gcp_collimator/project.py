@@ -501,6 +501,17 @@ def read_observations_csv(
     return parse_observations_csv(text, image_names, match_regex, str(path))
 
 
+def series_markers(project: Project, names: Iterable[str]) -> Project:
+    """The project with the measurements of the images `names` only."""
+    keep = set(names)
+    points = {}
+    for p in project.points.values():
+        observations = {n: xy for n, xy in p.observations.items() if n in keep}
+        if observations or p.world is not None:
+            points[p.label] = Point(p.label, p.world, observations, p.check)
+    return Project(points=points, sources=project.sources, crs=project.crs)
+
+
 def merge_world(project: Project, world: dict[str, list[float]]) -> int:
     """Set world coordinates (surveyed values always win); returns the count."""
     for label, xyz in world.items():
@@ -532,7 +543,7 @@ def merge_observations(
 CSV_STYLES = ("markers", "world")
 
 
-def export_csv(project: Project, style: str = "markers") -> str:
+def export_csv(project: Project, style: str = "markers", sort: str = "image") -> str:
     """Export the project as CSV text.
 
     Args:
@@ -541,9 +552,14 @@ def export_csv(project: Project, style: str = "markers") -> str:
             (pycolmap_ba `MarkerConstraints.observations`); `world` -> one row
             per point with world coordinates, `marker_name,X,Y,Z` (the
             matching `MarkerConstraints.xyz`; points without them are skipped).
+        sort: For `markers`: `image` (rows by image, then marker; columns
+            `image_name,marker_name,u,v`) or `marker` (rows by marker, then
+            image; the marker column comes first).
     """
     if style not in CSV_STYLES:
         raise ValueError(f"unknown CSV style {style!r}, use one of {CSV_STYLES}")
+    if sort not in ("image", "marker"):
+        raise ValueError(f"unknown sort {sort!r}, use image or marker")
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     if style == "world":
@@ -554,8 +570,21 @@ def export_csv(project: Project, style: str = "markers") -> str:
                 # for geographic coordinates (1e-4 deg is ~11 m)
                 writer.writerow((point.label, *(repr(float(v)) for v in point.world)))
     else:
-        writer.writerow(("image_name", "marker_name", "u", "v"))
-        for point in project.points.values():
-            for name, (x, y) in sorted(point.observations.items()):
-                writer.writerow((name, point.label, f"{x:.3f}", f"{y:.3f}"))
+        rows = [
+            (name, point.label, x, y)
+            for point in project.points.values()
+            for name, (x, y) in point.observations.items()
+        ]
+        if sort == "image":
+            rows.sort(key=lambda r: (r[0], r[1]))
+            writer.writerow(("image_name", "marker_name", "u", "v"))
+            order = (0, 1)
+        else:
+            rows.sort(key=lambda r: (r[1], r[0]))
+            writer.writerow(("marker_name", "image_name", "u", "v"))
+            order = (1, 0)
+        for row in rows:
+            writer.writerow(
+                (row[order[0]], row[order[1]], f"{row[2]:.3f}", f"{row[3]:.3f}")
+            )
     return buf.getvalue()

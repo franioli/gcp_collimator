@@ -46,6 +46,7 @@ from .project import (
     project_from_dict,
     project_subset,
     save_project,
+    series_markers,
     set_match_status,
 )
 from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
@@ -62,6 +63,16 @@ _HAS_CV2 = importlib.util.find_spec("cv2") is not None
 def json_num(v: float) -> float | None:
     """A number for JSON: NaN and infinities (not valid JSON) become None."""
     return v if v == v and abs(v) != float("inf") else None
+
+
+def with_export_extension(path: Path, ext: str) -> Path:
+    """`path` with the format extension `ext`; another export extension is replaced."""
+    known = {Path(f.filename).suffix for f in formats()}
+    if path.suffix == ext:
+        return path
+    if path.suffix in known:
+        return path.with_suffix(ext)
+    return path.with_name(path.name + ext)
 
 
 def _is_number(v: Any) -> bool:
@@ -174,6 +185,17 @@ class Session:
         if self.project.series_mode is not None:
             return self.project.series_mode
         return bool(self.state_series())
+
+    def series_keys(self) -> list[str]:
+        """Keys of the series of the image folder, sorted."""
+        return sorted(group_series(self.names))
+
+    def series_names(self, key: str) -> list[str]:
+        """Images of one series; 404 if there is none."""
+        names = group_series(self.names).get(key)
+        if names is None:
+            abort(404, f"no series {key}")
+        return names
 
     def state_series(self) -> dict[str, dict[str, Any]]:
         """Series of the image folder: images, master image, pending matches."""
@@ -927,18 +949,38 @@ def create_app(session: Session) -> Flask:
             session.save()
             return jsonify(session.point_detail(items[0][0]) if items else {})
 
-    def export_request(body: Any) -> tuple[str, str, str, list[str]]:
-        """Format name, file name, text and warnings of an export request."""
+    def export_format(body: Any) -> str:
+        """The format of an export request (the old CSV `style` still works)."""
         style = body.get("style")  # old CSV-only parameter
-        fmt = body.get("format") or {
+        return body.get("format") or {
             "markers": "markers-csv",
             "world": "world-csv",
         }.get(style, "markers-csv")
+
+    def export_name(fmt: str, stem: str) -> str:
+        """File name of format `fmt` for a project named `stem`."""
+        return next(f.filename for f in formats() if f.name == fmt).format(stem=stem)
+
+    def export_request(
+        body: Any, series: str | None = None
+    ) -> tuple[str, str, str, list[str]]:
+        """Format name, file name, text and warnings; `series`: only its images."""
+        fmt = export_format(body)
+        options = dict(body.get("options") or {})  # a POST body; a GET has `?sort=...`
+        for opt in next((f.options for f in formats() if f.name == fmt), ()):
+            if opt.name in body and opt.name not in options:
+                options[opt.name] = body[opt.name]
         with session.lock:
-            out = export_text(session.project, fmt)  # validates the format
+            project = session.project
             stem = session.project_path.stem
-        name = next(f.filename for f in formats() if f.name == fmt).format(stem=stem)
-        return fmt, name, out.text, out.warnings
+            if series:
+                project = series_markers(project, session.series_names(series))
+                stem += f"_{series}"
+            try:
+                out = export_text(project, fmt, options)  # validates the format
+            except ValueError as err:
+                abort(400, str(err))
+        return fmt, export_name(fmt, stem), out.text, out.warnings
 
     @app.get("/api/formats")
     def list_formats() -> Response:
@@ -946,6 +988,21 @@ def create_app(session: Session) -> Flask:
             [
                 {
                     "name": f.name,
+                    "label": f.label or f.name,
+                    "coords": f.coords,
+                    "software": f.software,
+                    "options": [
+                        {
+                            "name": o.name,
+                            "label": o.label,
+                            "choices": [list(c) for c in o.choices],
+                            "default": o.default,
+                        }
+                        for o in f.options
+                    ],
+                    "needs_crs": f.needs_crs,
+                    "filename": f.filename,
+                    "extension": Path(f.filename).suffix,
                     "description": f.description,
                     "can_export": f.write is not None,
                     "can_import": f.read is not None,
@@ -965,31 +1022,65 @@ def create_app(session: Session) -> Flask:
 
     @app.post("/api/export/save")
     def export_save() -> Response:
-        """Ask where to save on the server's desktop, then write the file there."""
+        """Ask where to save on the server's desktop, then write the file there.
+
+        `series`: absent: all images; a series key: its images; `each`: one file
+        per series, named after the chosen file with the series key added.
+        """
         body = request.get_json(force=True)
-        fmt, name, text, warnings = export_request(body)
+        fmt = export_format(body)
+        series = body.get("series") or None
+        stem = session.project_path.stem
+        if series == "each":
+            keys: list[str | None] = list(session.series_keys())
+            if not keys:
+                abort(400, "this project has no series")
+            default = export_name(fmt, stem)
+        else:
+            keys = [series]
+            default = export_name(fmt, stem + (f"_{series}" if series else ""))
         start = body.get("start") or session.project_path.parent
         try:
-            path = native_dialog.pick_save(start, name, f"Export {fmt}")
+            path = native_dialog.pick_save(start, default, f"Export {fmt}")
         except RuntimeError as err:
             abort(400, str(err))
         if path is None:
             logger.info("export %s cancelled", fmt)
             return jsonify(path=None)
-        try:
-            path.write_text(text, encoding="utf-8")
-        except OSError as err:
-            logger.error("cannot write %s: %s", path, err.strerror)
-            abort(400, f"cannot write {path}: {err.strerror}")
-        logger.info("exported %s to %s", fmt, path)
+        path = with_export_extension(path, Path(default).suffix)
+        outputs = []
+        for key in keys:
+            _fmt, _name, text, warnings = export_request(body, key)
+            target = (
+                path.with_name(f"{path.stem}_{key}{path.suffix}")
+                if series == "each"
+                else path
+            )
+            outputs.append((target, text, warnings))
+        for target, text, _ in outputs:
+            try:
+                target.write_text(text, encoding="utf-8")
+            except OSError as err:
+                logger.error("cannot write %s: %s", target, err.strerror)
+                abort(400, f"cannot write {target}: {err.strerror}")
+            logger.info("exported %s to %s", fmt, target)
+        warnings = [w for _, _, ws in outputs for w in ws]
         for w in warnings:
             logger.warning("export %s: %s", fmt, w)
-        return jsonify(path=str(path), folder=str(path.parent), warnings=warnings)
+        result = {
+            "path": str(outputs[0][0]),
+            "folder": str(path.parent),
+            "warnings": warnings,
+        }
+        if series == "each":
+            result["files"] = [str(t) for t, _, _ in outputs]
+        return jsonify(result)
 
     @app.get("/api/export")
     @app.get("/api/export.csv")  # old CSV-only route, `?style=markers|world`
     def export() -> Response:
-        _fmt, name, text, warnings = export_request(request.args)
+        series = request.args.get("series") or None
+        _fmt, name, text, warnings = export_request(request.args, series)
         logger.info("export %s (%s, %d bytes)", _fmt, name, len(text))
         for w in warnings:
             logger.warning("export %s: %s", _fmt, w)

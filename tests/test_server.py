@@ -391,3 +391,80 @@ def test_world_import_preview_lists_changes(tmp_path):
     assert got["new"] == ["D66", "D68"] and got["unchanged"] == 0
     assert project.points["D63"].world == [1.0, 2.0, 3.0]  # nothing saved
     assert "D68" not in project.points
+
+
+def test_export_per_series(tmp_path, monkeypatch):
+    from gcp_collimator import native_dialog
+
+    for key in ("p2", "p3"):
+        (tmp_path / key).mkdir()
+        Image.new("RGB", (40, 30)).save(tmp_path / key / "0.jpg")
+        Image.new("RGB", (40, 30)).save(tmp_path / key / "1.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    project.point("A").observations["p2/0.jpg"] = (1.0, 2.0)
+    project.point("A").observations["p3/1.jpg"] = (3.0, 4.0)
+    project.point("A").world = [10.0, 20.0, 30.0]
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+
+    csv = client.get("/api/export?format=markers-csv&series=p3").get_data(as_text=True)
+    assert "p3/1.jpg,A,3.000,4.000" in csv and "p2/0.jpg" not in csv
+    assert client.get("/api/export?format=markers-csv&series=nope").status_code == 404
+
+    chosen = tmp_path / "markers.csv"
+    monkeypatch.setattr(native_dialog, "pick_save", lambda *a: chosen)
+    r = client.post(
+        "/api/export/save", json={"format": "markers-csv", "series": "each"}
+    )
+    got = r.get_json()
+    assert sorted(got["files"]) == sorted(
+        [str(tmp_path / "markers_p2.csv"), str(tmp_path / "markers_p3.csv")]
+    )
+    assert "p2/0.jpg,A" in (tmp_path / "markers_p2.csv").read_text()
+    assert "p3/1.jpg,A" not in (tmp_path / "markers_p2.csv").read_text()
+
+
+def test_export_extension_follows_the_format():
+    from pathlib import Path
+
+    from gcp_collimator.server import with_export_extension
+
+    assert with_export_extension(Path("m.csv"), ".xml") == Path("m.xml")
+    assert with_export_extension(Path("m"), ".xml") == Path("m.xml")
+    assert with_export_extension(Path("belvedere.v2"), ".txt") == Path(
+        "belvedere.v2.txt"
+    )
+    assert with_export_extension(Path("m.xml"), ".xml") == Path("m.xml")
+
+
+def test_export_sort_option(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    project.point("D63").observations["a.jpg"] = (1.0, 2.0)
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    default = client.get("/api/export?format=markers-csv").get_data(as_text=True)
+    assert default.startswith("image_name,marker_name")
+    marker = client.get("/api/export?format=markers-csv&sort=marker").get_data(
+        as_text=True
+    )
+    assert marker.startswith("marker_name,image_name")
+    assert client.get("/api/export?format=markers-csv&sort=nope").status_code == 400
+    options = next(
+        f for f in client.get("/api/formats").get_json() if f["name"] == "markers-csv"
+    )["options"]
+    assert options[0]["name"] == "sort" and options[0]["default"] == "image"
+
+
+def test_save_dialog_offers_the_format_extension(monkeypatch):
+    from pathlib import Path
+
+    from gcp_collimator import native_dialog
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setattr(native_dialog.shutil, "which", lambda name: name)
+    xml = native_dialog._command(Path("/tmp/a.xml"), "Export", "save", ".xml")
+    assert "*.xml|XML file" in xml
+    default = native_dialog._command(Path("/tmp/a.csv"), "Export", "save")
+    assert "*.csv|CSV file" in default

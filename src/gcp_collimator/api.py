@@ -264,14 +264,16 @@ def image_sizes(project: Project, names: Iterable[str]) -> ImageSizes:
     return sizes
 
 
-def export_text(project: Project, fmt: str) -> Exported:
+def export_text(
+    project: Project, fmt: str, options: dict[str, str] | None = None
+) -> Exported:
     """Serialise the project in format `fmt`; the image folder gives the sizes."""
     needed = (
         {n for p in project.points.values() for n in p.observations}
         if get_format(fmt).needs_sizes
         else set()
     )
-    return _export_text(project, fmt, image_sizes(project, needed))
+    return _export_text(project, fmt, image_sizes(project, needed), options)
 
 
 def export_file(project: Project, path: Path | str, fmt: str) -> list[str]:

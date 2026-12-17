@@ -1880,7 +1880,7 @@ async function reloadState() {
   $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";
-  renderExportNote();
+  renderExportButtons();
   S.oriented = st.oriented;
   S.sources = st.sources;
   S.native = st.native_dialog;
@@ -2198,61 +2198,121 @@ async function loadFormats() {
     for (const f of FORMATS.filter((f) => f[key])) {
       const option = document.createElement("option");
       option.value = f.name;
-      option.textContent = f.name;
+      option.textContent = f.software && f.label ? `${f.software}: ${f.label}` : f.name;
       option.title = f.description;
       select.append(option);
     }
   };
-  fill("export-format", "can_export");
   fill("import-format", "can_import");
-  renderExportNote();
+  renderExportButtons();
 }
 
-function renderExportNote() {
-  const f = FORMATS.find((x) => x.name === $("export-format").value);
-  let text = f ? f.description : "";
-  if (f && f.name === "metashape-xml" && !S.crs) {
-    text += ". No CRS set: Metashape will reset the chunk CRS to Local on import";
+// One block per software that reads the files (the "software" of each format): a title and
+// one button per format. The file name is in each tooltip; a format that needs the CRS
+// warns under its block when the project has none.
+function renderExportButtons() {
+  const stem = (S.projectPath || "project").split("/").pop().replace(/\.json$/i, "");
+  const exportable = FORMATS.filter((f) => f.can_export);
+  const host = $("export-blocks");
+  host.replaceChildren();
+  for (const software of [...new Set(exportable.map((f) => f.software))]) {
+    const members = exportable.filter((f) => f.software === software);
+    const block = document.createElement("div");
+    block.className = "export-group";
+    const title = document.createElement("p");
+    title.className = "export-group-title small";
+    title.textContent = software;
+    block.append(title);
+    for (const f of members) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "export-btn";
+      b.dataset.format = f.name;
+      b.textContent = f.label || f.name;
+      b.title = `${f.description}. File: ${f.filename.replace("{stem}", stem)}`;
+      block.append(b);
+      // choices of the format (e.g. the sort order), shown under its button as radio buttons
+      const chosen = () => Object.fromEntries((f.options || []).map((o) => [
+        o.name,
+        (block.querySelector(`input[name="opt-${f.name}-${o.name}"]:checked`) || {}).value || o.default,
+      ]));
+      b.onclick = () => exportMarkers(f.name, b, chosen()).catch((err) => msgError(err, "Export failed"));
+      for (const o of f.options || []) {
+        const row = document.createElement("div");
+        row.className = "export-options small";
+        const name = document.createElement("span");
+        name.textContent = o.label + ":";
+        row.append(name);
+        for (const [value, text] of o.choices) {
+          const label = document.createElement("label");
+          label.className = "option";
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = `opt-${f.name}-${o.name}`;
+          radio.value = value;
+          radio.checked = value === o.default;
+          label.append(radio, " " + text);
+          row.append(label);
+        }
+        block.append(row);
+      }
+    }
+    if (!S.crs && members.some((f) => f.needs_crs)) {
+      const warning = document.createElement("p");
+      warning.className = "small bad";
+      warning.textContent = `No CRS set: ${software} resets the chunk to Local on import. Set it in Settings → Project.`;
+      block.append(warning);
+    }
+    host.append(block);
   }
-  $("export-note").textContent = text;
 }
-$("export-format").onchange = renderExportNote;
 
 $("crs").onchange = async () => {
   try {
     S.crs = (await api("PUT", "/api/crs", { crs: $("crs").value })).crs;
     $("crs").value = S.crs || "";
-    renderExportNote();
+    renderExportButtons();
     msg(S.crs ? "Project CRS updated" : "Project CRS cleared", { level: "ok" });
   } catch (e) {
     msgError(e);
   }
 };
 
-$("btn-export").onclick = async () => {
-  const format = $("export-format").value;
-  if (!format) return;
+// "One file per series": only for series projects; grayed out otherwise.
+function renderExportScope() {
+  const series = seriesKeys().length > 0 && S.seriesMode;
+  $("export-split").disabled = !series;
+  $("export-split-row").classList.toggle("muted", !series);
+  if (!series) $("export-split").checked = false;
+}
+
+// Each export button writes its format; the checkbox splits the file per series.
+async function exportMarkers(format, button, options = {}) {
+  const scope = $("export-split").checked && !$("export-split").disabled ? "each" : "";
   if (!S.native) {
     msg("Starting browser download…", { level: "info" });
-    window.location.href = "/api/export?format=" + encodeURIComponent(format);
+    const base = `/api/export?format=${encodeURIComponent(format)}` +
+      Object.entries(options).map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("");
+    // one file per series: one download for each series, one after the other
+    const urls = scope === "each"
+      ? seriesKeys().map((k) => `${base}&series=${encodeURIComponent(k)}`)
+      : [base + (scope ? `&series=${encodeURIComponent(scope)}` : "")];
+    urls.forEach((url, i) => setTimeout(() => { window.location.href = url; }, i * 800));
     return;
   }
-  try {
-    await withBusy("btn-export", "Exporting…", async () => {
-      msg("Choose where to save the exported file…", { level: "info" });
-      const r = await api("POST", "/api/export/save", { format, start: lastExportDir });
-      if (r.path) {
-        lastExportDir = r.folder;
-        const text = "exported to " + r.path + (r.warnings.length ? " - " + r.warnings.join(" ") : "");
-        msg(text, { level: r.warnings.length ? "warn" : "ok", persist: !!r.warnings.length });
-      } else {
-        msg("Export cancelled", { level: "warn" });
-      }
-    });
-  } catch (e) {
-    msgError(e, "Export failed");
-  }
-};
+  await withBusy(button, "Exporting…", async () => {
+    msg("Choose where to save the exported file…", { level: "info" });
+    const r = await api("POST", "/api/export/save", { format, start: lastExportDir, series: scope || null, options });
+    if (r.path) {
+      lastExportDir = r.folder;
+      const shown = r.files ? `${r.files.length} files: ${r.files.join(", ")}` : r.path;
+      const text = "exported to " + shown + (r.warnings.length ? " - " + r.warnings.join(" ") : "");
+      msg(text, { level: r.warnings.length ? "warn" : "ok", persist: !!r.warnings.length });
+    } else {
+      msg("Export cancelled", { level: "warn" });
+    }
+  });
+}
 
 // ------------------------------------------------------- rail, panels, project menu
 const VIEW_KEY = "gcp-collimator.view";
@@ -2410,6 +2470,7 @@ function fillSelect(select, options, value) {
 }
 
 function renderSeries() {
+  renderExportScope();
   const keys = scopes();
   const block = S.oriented || !keys.length; // "oriented images": no series to restrict to
   if (S.scope == null || (S.scope && !keys.includes(S.scope)) || (S.scope === "" && !block)) {

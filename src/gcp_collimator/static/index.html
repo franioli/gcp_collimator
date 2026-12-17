@@ -207,15 +207,11 @@
     <section data-block="export" aria-labelledby="h-export">
       <h2 id="h-export">Export</h2>
       <div class="export-card">
-        <p class="export-title">Points and measurements</p>
-        <p class="muted small">Write the markers in the format of the software that will use them.</p>
-        <label class="export-field small">Format
-          <select id="export-format" title="file format of the software that will read the points"></select>
+        <p class="export-title">Markers and coordinates</p>
+        <div id="export-blocks"></div>
+        <label id="export-split-row" class="export-check small" title="Series projects only: one file per series, named <name>_<series>.<ext>">
+          <input type="checkbox" id="export-split"> one file per series
         </label>
-        <p id="export-note" class="muted small"></p>
-        <div class="buttons">
-          <button type="button" id="btn-export" title="Export points and measurements using the selected format">Export…</button>
-        </div>
       </div>
       <div class="export-card">
         <p class="export-title">Quality report</p>

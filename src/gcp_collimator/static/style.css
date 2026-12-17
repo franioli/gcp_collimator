@@ -506,3 +506,10 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 #review-mode-row { display: flex; gap: 14px; margin: 2px 0 4px; }
 #review-sort-row { display: flex; gap: 8px; align-items: center; margin: 2px 0 4px; }
 #review-dir { padding: 1px 8px; }
+.export-check { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; }
+.export-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+.export-group-title { flex-basis: 100%; margin: 0 0 2px; color: #aaa; }
+.export-btn { flex: 1 1 auto; }
+#export-crs-warning { flex-basis: 100%; margin: 2px 0 0; }
+.export-options { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0 0 2px; color: #bbb; }
+.export-options .option { margin: 0; }

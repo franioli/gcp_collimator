@@ -16,20 +16,21 @@ import sys
 from pathlib import Path
 
 # argv: start (dir; for "save" the suggested file path), title, mode
-# ("folder" | "json" | "save")
+# ("folder" | "json" | "save"), and for "save" the file extension (".xml")
 _TK_SCRIPT = """
 import sys, tkinter
 from tkinter import filedialog
 root = tkinter.Tk(); root.withdraw(); root.attributes("-topmost", True)
 start, title, mode = sys.argv[1:4]
+ext = sys.argv[4] if len(sys.argv) > 4 else ".csv"
 if mode == "folder":
     path = filedialog.askdirectory(initialdir=start, title=title)
 elif mode == "save":
     import os
     path = filedialog.asksaveasfilename(
         initialdir=os.path.dirname(start), initialfile=os.path.basename(start),
-        title=title, defaultextension=".csv",
-        filetypes=[("CSV file", "*.csv"), ("All files", "*")])
+        title=title, defaultextension=ext,
+        filetypes=[(ext[1:].upper() + " file", "*" + ext), ("All files", "*")])
 else:
     path = filedialog.askopenfilename(
         initialdir=start, title=title,
@@ -46,9 +47,13 @@ def _has_tk() -> bool:
     return True
 
 
-def _command(start: Path, title: str, mode: str) -> list[str] | None:
-    """Dialog command for this platform and mode, or None if none is usable."""
-    tk = [sys.executable, "-c", _TK_SCRIPT, str(start), title, mode]
+def _command(start: Path, title: str, mode: str, ext: str = ".csv") -> list[str] | None:
+    """Dialog command for this platform and mode, or None if none is usable.
+
+    `ext`: the extension of the file to save (the dialog's filter and default).
+    """
+    tk = [sys.executable, "-c", _TK_SCRIPT, str(start), title, mode, ext]
+    kind = f"{ext[1:].upper()} file"
     if sys.platform == "darwin":
         # Quotes would end the AppleScript string literals.
         safe_title, safe_start = title.replace('"', "'"), str(start).replace('"', "")
@@ -73,13 +78,14 @@ def _command(start: Path, title: str, mode: str) -> list[str] | None:
         kdialog = ["kdialog", "--getexistingdirectory", str(start)]
         zenity = ["zenity", "--file-selection", "--directory", f"--filename={start}/"]
     elif mode == "save":
-        kdialog = ["kdialog", "--getsavefilename", str(start), "*.csv|CSV file"]
+        kdialog = ["kdialog", "--getsavefilename", str(start), f"*{ext}|{kind}"]
         zenity = [
             "zenity",
             "--file-selection",
             "--save",
             "--confirm-overwrite",
             f"--filename={start}",
+            f"--file-filter={kind} | *{ext}",
         ]
     else:
         kdialog = [
@@ -153,8 +159,9 @@ def pick_save(
 ) -> Path | None:
     """Show a "Save as" dialog and wait; returns the chosen file, or None.
 
-    `.csv` is appended when the chosen name has no extension. Overwriting is
-    confirmed by the dialog itself.
+    The dialog offers the extension of `default_name` (`.csv` without one), and
+    it is appended when the chosen name has none. Overwriting is confirmed by
+    the dialog itself.
 
     Raises:
         RuntimeError: No dialog is available on this machine.
@@ -162,7 +169,8 @@ def pick_save(
     folder = Path(start_dir).expanduser() if start_dir else Path.home()
     if not folder.is_dir():
         folder = Path.home()
-    cmd = _command(folder / default_name, title, "save")
+    ext = Path(default_name).suffix or ".csv"
+    cmd = _command(folder / default_name, title, "save", ext)
     if cmd is None:
         raise RuntimeError("no native dialog available (no desktop?)")
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -170,4 +178,4 @@ def pick_save(
     if result.returncode != 0 or not path:
         return None  # cancelled
     chosen = Path(path)
-    return chosen if chosen.suffix else chosen.with_suffix(".csv")
+    return chosen if chosen.suffix else chosen.with_suffix(ext)

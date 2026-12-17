@@ -107,3 +107,32 @@ def test_crs_roundtrip_in_project_json(tmp_path):
     assert load_project(tmp_path / "p.json").crs == "EPSG:32632"
     save_project(Project(), tmp_path / "q.json")
     assert "crs" not in (tmp_path / "q.json").read_text()
+
+
+def test_markers_csv_sort_option():
+    from gcp_collimator.project import Point, Project
+
+    project = Project()
+    project.points["B"] = Point(
+        "B", None, {"img2.jpg": (1.0, 2.0), "img1.jpg": (3.0, 4.0)}
+    )
+    project.points["A"] = Point("A", None, {"img2.jpg": (5.0, 6.0)})
+    by_image = export_text(project, "markers-csv").text.splitlines()
+    assert by_image == [
+        "image_name,marker_name,u,v",
+        "img1.jpg,B,3.000,4.000",
+        "img2.jpg,A,5.000,6.000",
+        "img2.jpg,B,1.000,2.000",
+    ]
+    by_marker = export_text(project, "markers-csv", options={"sort": "marker"}).text
+    assert by_marker.splitlines() == [
+        "marker_name,image_name,u,v",
+        "A,img2.jpg,5.000,6.000",
+        "B,img1.jpg,3.000,4.000",
+        "B,img2.jpg,1.000,2.000",
+    ]
+    with pytest.raises(ValueError):
+        export_text(project, "markers-csv", options={"sort": "nope"})
+    # the marker-first file reads back: columns are found by name
+    back = import_text(by_marker, "markers-csv")
+    assert len(back.observations) == 3

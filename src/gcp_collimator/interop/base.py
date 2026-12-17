@@ -31,15 +31,32 @@ class Exported:
 
 
 @dataclass(frozen=True)
+class FormatOption:
+    """A choice offered with a format on export, e.g. the sort order of a CSV."""
+
+    name: str
+    label: str
+    choices: tuple[tuple[str, str], ...]  # (value, label)
+    default: str
+
+
+@dataclass(frozen=True)
 class Format:
     """One registered file format. `read` / `write` are None when unsupported."""
 
     name: str  # "metashape-xml"
     filename: str  # default output name; "{stem}" is the project file stem
     description: str
-    write: Callable[[Project, ImageSizes], Exported] | None = None
+    write: Callable[[Project, ImageSizes, dict[str, str]], Exported] | None = None
     read: Callable[[str], Imported] | None = None
     needs_sizes: bool = False  # the writer needs the image sizes
+    label: str = ""  # short name in the export menu; "" : the name
+    coords: str = ""  # what it holds: "image", "world" or "image and world"
+    software: str = (
+        "gcp-collimator"  # the software that reads it: one export block per software
+    )
+    needs_crs: bool = False  # the file carries the CRS: warn when the project has none
+    options: tuple[FormatOption, ...] = ()  # choices shown with the export button
 
 
 def unique_labels(
