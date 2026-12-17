@@ -178,7 +178,7 @@ automatically by a policy. Two modes:
   reconstruction needed.
 
 In the app: set the master image, select points, press **R** (active point, current
-image) or *Match series…*, in the **Match** panel (progress and a Cancel button; options in
+image) or *Track selected points…*, in the **Match** panel (progress and a Cancel button; options in
 Settings → Matching). From a shell or Python:
 
 ```bash

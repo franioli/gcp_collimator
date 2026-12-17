@@ -15,6 +15,7 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 
@@ -488,19 +489,37 @@ def marker_displacements(
 _EXACT_LOO_MAX = 8  # up to this many pairs every leave-one-out refits from scratch
 
 
+class Check(NamedTuple):
+    """A pair judged by the transform of all the others (`leave_one_out`).
+
+    Attributes:
+        distance: Distance [px] between its target position and the one the others
+            predict; None when no transform can be fitted from the others.
+        support: How many of the others agree with that transform.
+        offset: Target position minus the predicted one (dx, dy) [px]; None as above.
+    """
+
+    distance: float | None
+    support: int
+    offset: tuple[float, float] | None
+
+
+_NO_CHECK = Check(None, 0, None)
+
+
 def leave_one_out(
     pairs: Sequence[Pair],
     tol: float = 3.0,
     model: str = "auto",
     robust: str = "exhaustive",
-) -> list[tuple[float | None, int]]:
+) -> list[Check]:
     """Check each pair against the transform of all the *others*.
 
     For every pair: the distance [px] between its target position and the one that
-    the transform fitted without it predicts, and how many of the other pairs agree
-    with that transform. The distance is None when no transform can be fitted
-    from the others (fewer than two pairs in all). An independent check: a pair never
-    takes part in the fit that is used to judge it.
+    the transform fitted without it predicts (and the offset vector), and how many of
+    the other pairs agree with that transform. The distance is None when no
+    transform can be fitted from the others (fewer than two pairs in all). An
+    independent check: a pair never takes part in the fit that is used to judge it.
 
     Up to 8 pairs every transform is fitted again from the others with the chosen
     robust method. With more, one robust fit of all the pairs is made and each pair
@@ -515,31 +534,35 @@ def leave_one_out(
     """
     n = len(pairs)
     if n < 2:
-        return [(None, 0)] * n
+        return [_NO_CHECK] * n
+
+    def judged(pair: Pair, predicted: tuple[float, float], support: int) -> Check:
+        dx, dy = pair[1][0] - predicted[0], pair[1][1] - predicted[1]
+        return Check(math.hypot(dx, dy), support, (dx, dy))
+
     if n <= _EXACT_LOO_MAX:
-        out: list[tuple[float | None, int]] = []
+        out: list[Check] = []
         for i in range(n):
             rest = [p for j, p in enumerate(pairs) if j != i]
             drift = safe_fit_drift(rest, model, robust, tol)
             if drift is None:
-                out.append((None, 0))
-                continue
-            x, y = drift.apply(pairs[i][0])
-            out.append(
-                (math.hypot(x - pairs[i][1][0], y - pairs[i][1][1]), drift.n_inliers)
-            )
+                out.append(_NO_CHECK)
+            else:
+                out.append(judged(pairs[i], drift.apply(pairs[i][0]), drift.n_inliers))
         return out
     full = safe_fit_drift(pairs, model, robust, tol)
     if full is None:
-        return [(None, 0)] * n
+        return [_NO_CHECK] * n
     src = np.array([p[0] for p in pairs], float)
     dst = np.array([p[1] for p in pairs], float)
-    res = _residuals(np.array(full.matrix).reshape(3, 3), src, dst)
+    full_m = np.array(full.matrix).reshape(3, 3)
+    res = _residuals(full_m, src, dst)
     inl = res <= tol
     out = []
     for i in range(n):
-        if not inl[i]:
-            out.append((float(res[i]), int(inl.sum())))
+        if not inl[i]:  # it did not take part in the fit: judged by the full one
+            x = _project(full_m, src[i : i + 1])[0]
+            out.append(judged(pairs[i], (float(x[0]), float(x[1])), int(inl.sum())))
             continue
         keep = inl.copy()
         keep[i] = False
@@ -549,12 +572,43 @@ def leave_one_out(
             else None
         )
         if m is None:
-            out.append((None, int(keep.sum())))
+            out.append(Check(None, int(keep.sum()), None))
         else:
-            out.append(
-                (
-                    float(np.linalg.norm(_project(m, src[i : i + 1])[0] - dst[i])),
-                    int(keep.sum()),
-                )
-            )
+            x = _project(m, src[i : i + 1])[0]
+            out.append(judged(pairs[i], (float(x[0]), float(x[1])), int(keep.sum())))
     return out
+
+
+def offset_from_others(
+    project: Project, label: str, reference: str, image: str
+) -> tuple[float, float] | None:
+    """Where a point is in `image` against what the transform of the other points says.
+
+    The offset (dx, dy) [px] of the point's measurement from the position that the
+    transform of the *other* points, measured in both `image` and `reference`,
+    predicts for it. The camera's common motion is gone, what is left is how the
+    point moves differently from the others (steady for a point on its own surface).
+    None if the point is not measured in both images, or no other point is.
+    """
+    point = project.points.get(label)
+    if (
+        point is None
+        or reference not in point.observations
+        or image not in point.observations
+    ):
+        return None
+    others = tuple(
+        (p.observations[reference], p.observations[image])
+        for k, p in project.points.items()
+        if k != label and reference in p.observations and image in p.observations
+    )
+    if not others:
+        return None
+    drift = _cached_fit(
+        others, project.drift_model, project.drift_robust, project.drift_tolerance_px
+    )
+    if drift is None:
+        return None
+    x, y = drift.apply(point.observations[reference])
+    u, v = point.observations[image]
+    return (u - x, v - y)

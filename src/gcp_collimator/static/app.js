@@ -2993,6 +2993,12 @@ function renderMatchApplicability() {
       ? "Not used here: no reconstruction is loaded, so there are no oriented images (block mode)."
       : "Not used here: this is not a series project.";
   }
+  // the policy that compares a match with the transformation and the history of the points is
+  // for series: in a block project the orientation does the geometry
+  const geometric = document.querySelector('#match-policy option[value="quality_geometry"]');
+  geometric.disabled = !S.seriesMode;
+  if (!S.seriesMode && $("match-policy").value === "quality_geometry") $("match-policy").value = "auto";
+  showThresholds();
 }
 
 // Options of the matching section, as the body of /api/match.
@@ -3100,6 +3106,46 @@ function existingText() {
 }
 
 // Matches points in every image of the scope's series: `all` takes every point measured there.
+// The acceptance policy of a series run: the mode and, for the modes that have them, its thresholds.
+function policyBody() {
+  const mode = $("match-policy").value;
+  const num = (id, fallback) => ($(id).value === "" || !Number.isFinite(Number($(id).value)) ? fallback : Number($(id).value));
+  if (mode !== "quality" && mode !== "quality_geometry") return { mode };
+  const body = { mode, min_peak_ratio: num("thr-peak-ratio", 1.3), min_score: num("thr-score", 0) };
+  if (mode === "quality_geometry") {
+    Object.assign(body, {
+      max_consensus_px: num("thr-consensus-px", 3),
+      geo_accept_px: num("geo-accept-px", 1),
+      geo_min_peak_ratio: num("geo-min-peak-ratio", 1.1),
+      geo_min_markers: Math.max(3, Math.round(num("geo-min-markers", 4))),
+      temporal: $("thr-temporal").checked,
+      temporal_px: num("thr-temporal-px", 1),
+      temporal_neighbours: Math.max(1, Math.round(num("thr-temporal-n", 3))),
+    });
+  }
+  return body;
+}
+
+// The quality + geometry policy compares a point with the others: warn when the run has too few of
+// them, or no transformation to compare with.
+function geometryWarning(n) {
+  if ($("match-policy").value !== "quality_geometry") return "";
+  if (!$("match-use-transform").checked) return " No transformation is estimated, so the geometry is not used: matches are accepted on quality only.";
+  const need = policyBody().geo_min_markers;
+  return n >= need ? "" : ` Quality + geometry needs at least ${need} markers per image and this run tracks ${n}` +
+    " (plus any already measured in the image): where it cannot check, it works like auto.";
+}
+
+// The thresholds are shown for the policies that have them, below the other settings so that
+// nothing above them moves.
+function showThresholds() {
+  const mode = $("match-policy").value;
+  $("policy-thresholds").hidden = mode !== "quality" && mode !== "quality_geometry";
+  $("thr-geometry").hidden = mode !== "quality_geometry";
+}
+$("match-policy").onchange = showThresholds;
+showThresholds();
+
 async function matchScope(all) {
   const key = S.scope;
   if (!key) return;
@@ -3112,13 +3158,13 @@ async function matchScope(all) {
   if (!labels.length) { msg(all ? `No point is measured in series ${key}` : "Select a point first", { level: "warn" }); return; }
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
-    `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
-      existingText() +
+    `Track ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
+      existingText() + geometryWarning(labels.length) +
       " This can take a while on a long series.",
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, existing: $("match-existing").value, measurements: $("match-measurements").checked },
+    { mode: "series", labels, images, policy: policyBody(), use_transform: $("match-use-transform").checked, existing: $("match-existing").value, measurements: $("match-measurements").checked },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }

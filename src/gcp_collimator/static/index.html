@@ -577,7 +577,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         </section>
         <section data-panel="matching" hidden>
           <h4>Template matching</h4>
-          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session, except the coregistration model, which is saved in the project. Defaults suit most cases. A group for one kind of project is grayed out when it does not apply to this one.</p>
+          <p class="muted small">Used by <b>R</b> and <i>Track selected points…</i>; kept for this session, except the coregistration model, which is saved in the project. Defaults suit most cases. A group for one kind of project is grayed out when it does not apply to this one.</p>
 
           <div class="settings-group">
             <h5 class="settings-group-title">Matcher</h5>
@@ -602,10 +602,16 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
             <div class="settings-grid">
               <label class="setting"><span class="setting-label">Match policy</span>
                 <select id="match-policy">
-                  <option value="manual">manual: review all</option>
-                  <option value="auto">auto: accept passing</option>
+                  <option value="auto" selected>Auto: use the transformation if there is one</option>
+                  <option value="quality">Quality only: peak ratio and score</option>
+                  <option value="quality_geometry">Quality + geometry: agreement with the other points (series only)</option>
+                  <option value="manual">Manual: review everything</option>
                 </select>
-                <span class="setting-help">For <i>Match series…</i>; <b>R</b> is always manual.</span>
+                <span class="setting-help">How the tracking (series) decides which matches to accept; <b>R</b> is always manual. The rest stays for review, or is rejected where noted.</span>
+                <span class="setting-help"><b>Auto</b> (default): accepts a match that passes the quality thresholds (peak ratio, score) and, where a transformation can check it, lies within 3 px of the position the other points predict. Where there is no transformation it checks quality only. Thresholds are the defaults.</span>
+                <span class="setting-help"><b>Quality only</b>: accepts on peak ratio and score alone. No geometry is used, even if a transformation exists. Thresholds below.</span>
+                <span class="setting-help"><b>Quality + geometry</b> (series projects only): also checks each match against the transformation fitted <i>without</i> that point (with the robust fit chosen in Series projects). A weaker match that agrees with the others is accepted; a weak match that disagrees is rejected rather than left for review; a strong match that disagrees stays for review. <b>Needs a decent number of markers</b>: 4 or more in the image (6 or more is better), tracked together in one run. With fewer it works like <i>auto</i>.</span>
+                <span class="setting-help"><b>Manual</b>: every match waits for review; the criteria are shown as hints.</span>
               </label>
               <label class="setting"><span class="setting-label">Existing matches</span>
                 <select id="match-existing">
@@ -619,12 +625,47 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
                 <label class="option"><input type="checkbox" id="match-measurements"> Also re-track measurements</label>
                 <span class="setting-help">Where the point is measured by hand or imported, with no match behind it. The measurement is replaced only if the new match is accepted; otherwise the new match waits for review, with its score, and the measurement stays. The master is never matched.</span>
               </div>
+              <div id="policy-thresholds" class="setting" hidden>
+                <span class="setting-label">Acceptance thresholds</span>
+                <div id="thr-quality">
+                  <label class="setting-label" for="thr-peak-ratio">Lowest peak ratio</label>
+                  <input type="number" id="thr-peak-ratio" min="1" step="0.05" value="1.3">
+                  <span class="setting-help">How unique the match must be (near 1: another place looks as good). Default 1.3, not calibrated on real images.</span>
+                  <label class="setting-label" for="thr-score">Lowest score</label>
+                  <input type="number" id="thr-score" min="0" max="1" step="0.05" value="0">
+                  <span class="setting-help">Correlation at the best place, 0 to 1. 0: not used (the score falls with noise and shadows even for good matches).</span>
+                </div>
+                <div id="thr-geometry">
+                  <label class="setting-label" for="thr-consensus-px">Disagrees from [px]</label>
+                  <input type="number" id="thr-consensus-px" min="0.5" step="0.5" value="3">
+                  <span class="setting-help">A match farther than this from the position the other points predict disagrees with them.</span>
+                  <label class="setting-label" for="geo-accept-px">Agrees within [px]</label>
+                  <input type="number" id="geo-accept-px" min="0.1" step="0.1" value="1">
+                  <span class="setting-help">A match this close to that position is accepted even below the peak-ratio threshold.</span>
+                  <label class="setting-label" for="geo-min-peak-ratio">Lowest peak ratio on geometry</label>
+                  <input type="number" id="geo-min-peak-ratio" min="1" step="0.05" value="1.1">
+                  <span class="setting-help">The geometry alone never accepts a match below this peak ratio.</span>
+                  <label class="setting-label" for="geo-min-markers">Markers needed</label>
+                  <input type="number" id="geo-min-markers" min="3" step="1" value="4">
+                  <span class="setting-help bad">Fewest markers in the image, the point itself included, for the geometry to be trusted, and two of the others must agree with each other. Fewer markers than this and the policy works like <i>auto</i>; the review hint says "geometry not checked".</span>
+                  <label class="option"><input type="checkbox" id="thr-temporal"> Also check each point against its own history in time</label>
+                  <span class="setting-help">Off by default. Compares how the point sits relative to the other points with the same in its nearest images in time that already have it measured or accepted. A point that moves steadily differently from the others (on its own surface) agrees; a sudden jump does not. Where it is available it <b>replaces</b> the check against the other points alone, and needs one other marker in the image. Works from the master outward: it needs some accepted images around the one being tracked.</span>
+                  <label class="setting-label" for="thr-temporal-px">History: agrees within [px]</label>
+                  <input type="number" id="thr-temporal-px" min="0.1" step="0.1" value="1">
+                  <label class="setting-label" for="thr-temporal-n">History: neighbours on each side</label>
+                  <input type="number" id="thr-temporal-n" min="1" step="1" value="3">
+                </div>
+              </div>
             </div>
           </div>
 
           <div class="settings-group" data-applies="series">
             <h5 class="settings-group-title">Series projects <span class="setting-tag">fixed camera over time</span></h5>
             <div class="settings-grid">
+              <div class="setting">
+                <label class="option"><input type="checkbox" id="match-use-transform" checked> Estimate a transformation while tracking</label>
+                <span class="setting-help">On (default): the images of a series are first matched in a wide window, a transformation between the images is fitted from the points (model and robust fit in Series projects) and each point is searched again in a small window where it predicts. Off: no transformation is estimated; each point is searched alone around its old position and accepted on its quality only (the policy then works as <i>quality only</i>). Use it when the points do not move together, or to see the raw matcher.</span>
+              </div>
               <label class="setting"><span class="setting-label">Image coregistration model</span>
                 <select id="match-model">
                   <option value="auto">Auto (recommended)</option>

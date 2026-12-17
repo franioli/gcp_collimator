@@ -262,10 +262,65 @@ def _match_command(argv: list[str]) -> None:
     )
     p.add_argument(
         "--policy",
-        choices=("auto", "manual"),
+        choices=("auto", "quality", "quality_geometry", "manual"),
         default="auto",
-        help="auto: accept the matches passing the criteria, the others stay for "
-        "review; manual: everything stays pending for review (default: auto)",
+        help="auto: quality criteria, plus the geometric ones where a transformation "
+        "exists (default); quality: peak ratio and score only; quality_geometry "
+        "(series): quality and geometry together, a weaker match that agrees with the "
+        "transform of the other points is accepted and a weak one that disagrees is "
+        "rejected (needs 4 or more markers per image); manual: everything stays "
+        "pending for review",
+    )
+    p.add_argument(
+        "--temporal",
+        action="store_true",
+        help="quality_geometry (series): also compare each match with the same "
+        "point in its nearest images in time (a steady offset from the other points "
+        "is accepted, a jump is not); off by default",
+    )
+    p.add_argument(
+        "--temporal-neighbours",
+        type=int,
+        default=AcceptPolicy.temporal_neighbours,
+        help="temporal: neighbours taken on each side (default: 3)",
+    )
+    p.add_argument(
+        "--temporal-px",
+        type=float,
+        default=AcceptPolicy.temporal_px,
+        help="temporal: agrees within this distance [px] of its neighbours",
+    )
+    p.add_argument(
+        "--no-transform",
+        action="store_true",
+        help="series: estimate no transformation while tracking: each point is "
+        "searched alone around its old position and accepted on quality only",
+    )
+    p.add_argument(
+        "--min-score",
+        type=float,
+        default=AcceptPolicy.min_score,
+        help="smallest accepted correlation score (0: not used)",
+    )
+    p.add_argument(
+        "--geo-accept-px",
+        type=float,
+        default=AcceptPolicy.geo_accept_px,
+        help="geometric: accept a match within this distance [px] of the position "
+        "the other points predict, even below --min-peak-ratio",
+    )
+    p.add_argument(
+        "--geo-min-peak-ratio",
+        type=float,
+        default=AcceptPolicy.geo_min_peak_ratio,
+        help="geometric: lowest peak ratio accepted on the geometry alone",
+    )
+    p.add_argument(
+        "--geo-min-markers",
+        type=int,
+        default=AcceptPolicy.geo_min_markers,
+        help="geometric: fewest markers in the image (this one included) for the "
+        "geometry to be trusted; with fewer it behaves like auto",
     )
     p.add_argument("--preset", choices=sorted(PRESETS), default="robust")
     p.add_argument("--search-radius", type=int, help="search half range [px]")
@@ -308,10 +363,17 @@ def _match_command(argv: list[str]) -> None:
     policy = AcceptPolicy(
         mode=args.policy,
         min_peak_ratio=args.min_peak_ratio,
+        min_score=args.min_score,
         max_pred_px=args.max_pred_px,
         max_back_px=args.max_back_px,
         max_consensus_px=args.max_consensus_px,
         min_drift_points=args.min_drift_points,
+        geo_accept_px=args.geo_accept_px,
+        geo_min_peak_ratio=args.geo_min_peak_ratio,
+        geo_min_markers=args.geo_min_markers,
+        temporal=args.temporal,
+        temporal_neighbours=args.temporal_neighbours,
+        temporal_px=args.temporal_px,
         on_fail="rejected" if args.reject_failed else "pending",
     )
     labels = [x for x in (args.labels or "").split(",") if x] or None
@@ -349,6 +411,7 @@ def _match_command(argv: list[str]) -> None:
             band_px=args.band_px,
             masks_dir=args.masks,
             bank=args.bank,
+            use_transform=not args.no_transform,
             cancel=stop.is_set,
         )
     except (ImportError, ValueError, KeyError) as err:

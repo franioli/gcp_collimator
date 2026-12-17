@@ -128,7 +128,7 @@ def test_consensus_criteria_send_matches_to_review(scene):
         scene, mode="series", policy=strict, images=["camA/epoch1.png"]
     )
     far = [o for o in report.outcomes if o.status == "pending"]
-    assert far and all("drift of the other points" in o.reason for o in far)
+    assert far and all("of the other points" in o.reason for o in far)
 
 
 def test_a_drift_from_too_few_points_goes_to_review(scene):

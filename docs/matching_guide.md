@@ -46,9 +46,63 @@ match you correct by hand becomes a measurement marked `corrected`, without a sc
 | **score** | correlation at the best place (0 to 1). It falls with noise or changed light even for good matches, so it is not used as a criterion by default. |
 | distance from the prediction / drift | how far the match is from where the orientation or the drift of the other points says it should be. |
 
-**Policy.** *Manual*: every match stays pending until you review it. *Auto*: a match
-that passes all the criteria is accepted at once; one that fails stays pending (or is
-rejected, if you choose).
+**Policy.** What happens to a match once it is found (Settings → Matching → Review):
+
+| Policy | Accepts a match when | Geometry |
+|---|---|---|
+| **Auto** (default) | it passes the quality thresholds (peak ratio ≥ 1.3) and, **where a transformation can check it**, it lies within 3 px of the position the other points predict | used if there is one, otherwise not |
+| **Quality only** | peak ratio (and score, if set) pass the thresholds: nothing else | never |
+| **Quality + geometry** | as auto; and a weaker match that **agrees** with the other points is accepted too, and a weak one that **disagrees** is rejected | always, needs 4 or more markers |
+| **Manual** | never: every match waits for review (the criteria are shown as hints) | hints only |
+
+A match that fails stays pending, or is rejected if you choose (`--reject-failed`).
+*Quality only* and *Quality + geometry* have thresholds you can change in the same panel
+(*Acceptance thresholds*, below the other settings; *auto* uses the defaults). The thresholds
+are not calibrated on real images.
+
+**Quality + geometry** compares each match with the transformation fitted *without* that
+point, using the robust fit chosen for the project. With the defaults, in an image with 4 or
+more markers where at least two of the others agree with each other:
+
+- within **1 px** of the others and peak ratio ≥ **1.1**: accepted, even below the usual 1.3
+  (the reason says "by geometry");
+- more than **3 px** from the others and a weak match (below the quality thresholds):
+  **rejected** instead of left for review;
+- more than 3 px from the others but a strong match: stays for **review** (it may be the
+  others that are wrong, or the point that really moves differently);
+- anything else: as *auto*.
+
+**Temporal check (optional, off by default).** A point that sits on its own surface can move
+steadily *differently* from the others (a few px, for days), and then a check against the other
+points alone calls every good match a disagreement. With *Also check each point against its own
+history in time* (`--temporal`) the match is compared with the same point in its nearest images in
+time instead. For a match, take its offset from where the other points predict it (their common
+motion removed), and compare it with the median of that offset in up to 3 images before and 3
+after that already have the point measured or accepted. Within **1 px** it agrees (accepted even
+below the usual thresholds, as above); more than **3 px** away it disagrees. Where this check is
+available it **replaces** the check against the other points alone. It needs one other marker in the
+image and at least 2 neighbours, and works from the master outward: where nothing is accepted
+around the image yet, the check is not available and the policy falls back to the one above.
+It finds *jumps*, not slow errors: a wrong match that follows the same offset as its neighbours
+passes it.
+
+**Other measured points count.** The transformation and the checks use every point of the project
+that is measured in both the reference and the target image, not only the points tracked in this run.
+Tracking one point on its own is therefore judged against the markers already there.
+
+**It needs a decent number of markers.** A point can only be checked against the others, and the
+transformation of the others is only trustworthy if some of them agree. With fewer than
+*markers needed* (4) in the image, or with fewer than two of the others agreeing with each
+other, the policy works as *auto*, and the review hint says "geometry not checked". Track
+all the points together in one run: points tracked in separate runs do not check each other.
+With the three markers of a typical series this policy cannot do more than *auto*.
+
+**Tracking without a transformation.** The option *Estimate a transformation while tracking*
+(`--no-transform`) can be switched off. No transformation is then estimated: each point is
+searched alone in the wide window around its old position, refined around the result, and
+accepted on quality only (the policy then works as *quality only*). Use it when the points
+do not move together, or to see what the matcher finds on its own. The stored coregistration
+transforms are separate: they are fitted from your measurements afterwards, as always.
 
 **Where results are saved.** In the project file: the measurements of each point, its
 `candidates` (pending and rejected matches), and, for series, the master of each series and
@@ -64,12 +118,12 @@ pixels of their own image: nothing here moves a stored point.
 | Needs | reconstruction (extra `colmap`) | nothing but the images |
 | The search starts at | the position predicted from the orientation | the old position, shifted by the drift of the other points |
 | Reference (template) | the manual measurement with the lowest residual | the master image |
-| GUI | key **R** for one image; batch from the command line | *Series* panel, *Match series…*, key **R** |
+| GUI | key **R** for one image; batch from the command line | *Series* panel, *Track selected points…*, key **R** |
 | Command line | `gcp-collimator match PROJECT` | `gcp-collimator match PROJECT --mode series` |
 
 In the GUI the mode follows the **project type** (*Images* panel: auto / series /
 block). In a block project the *Series* panel is hidden and **R** works in block mode;
-in a series project **R** and *Match series…* work in series mode for the images of a
+in a series project **R** and *Track selected points…* work in series mode for the images of a
 series. The command line does not read the project type: you choose with `--mode`.
 
 ---
@@ -107,7 +161,7 @@ To process many points and images at once use the command line.
 ### The options panel
 
 *Settings → Matching* (rail at the bottom left, or the wrench button in the *Template matching*
-box) holds the options of **R** and *Match series…*; they are kept for the session. They are
+box) holds the options of **R** and *Track selected points…*; they are kept for the session. They are
 in four groups: **Matcher** (method, masks folder), **Review** (match policy, existing matches, re-track measurements),
 **Series projects** (template bank) and **Block mode** (template warp, search band, back-check
 limit). The last two are grayed out, with the reason, when they do not apply to the project. While a matching runs, the **Match**
@@ -117,7 +171,7 @@ the current point and keeps what was matched.
 | Option | Meaning | Command line |
 |---|---|---|
 | Method | `robust` (default), `zncc`, `oc` | `--preset` |
-| Match policy | `manual` or `auto` (**R** is always manual) | `--policy` |
+| Match policy | `auto`, `quality`, `quality_geometry` or `manual` (**R** is always manual); thresholds below the settings; *Estimate a transformation while tracking* | `--policy`, `--no-transform` |
 | Existing matches | what to do where the point was already tracked: *skip images that have a match*, *retry the rejected matches* (accepted ones are kept), or *re-track all matches* (every match, accepted, pending or rejected, is replaced) | `--existing keep\|rejected\|all` (`--retry-rejected` = `rejected`) |
 | Also re-track measurements | also search where the point is measured by hand or imported, with no match behind it. The measurement is replaced only if the new match is accepted; otherwise the new match waits for review, with its score, and the measurement stays. The master is never matched | `--measurements` |
 | Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
@@ -202,8 +256,8 @@ than 5 px from the `triangulated` / `world` prediction; with `depth`, it is more
   the image is in a series of a series project.
 - **The whole series:** select the points (Ctrl+click, Shift+click or Ctrl+A in the
   Points table; if none is selected the active point is used) and press
-  **Match series…**. Choose the policy first (*manual*: review everything; *auto*:
-  accept what passes). A confirmation shows the number of points and images; images
+  **Track selected points…**. Choose the policy first (*manual*: review everything; *auto*:
+  accept what passes; see **Policy** above). A confirmation shows the number of points and images; images
   where a point is already measured are skipped. One point over a series of 246 images took
   about 30 s (a repeat run with the images cached; the first run can take longer).
 - Then review: [5 Review](#5-reviewing-the-matches). The status line shows the counts
@@ -243,8 +297,8 @@ app on the project first.
    transforms that are saved are fitted from your measurements afterwards (next section).
 
 With the policy *auto*, a match is accepted when: peak ratio ≥ 1.3, within 3 px of the
-drift prediction, the drift agrees with at least 1 point, and no refinement step
-failed.
+position the other points predict (when two of them agree with each other; otherwise of the
+drift prediction), and no refinement step failed. See **Policy** in the basics.
 
 ### The coregistration model
 
@@ -445,13 +499,20 @@ master and the points to process.
 
 | Parameter | Default | Meaning | GUI | Command line | Python |
 |---|---|---|---|---|---|
-| mode | block | `block` or `series` | project type, **R**, *Match series…* | `--mode` | `mode=` |
-| policy mode | manual (GUI); auto (command line, and Python when no policy is given) | accept at once or review | Match policy (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
-| min peak ratio | 1.3 | smallest accepted peak ratio | – | `--min-peak-ratio` | `AcceptPolicy(min_peak_ratio=)` |
-| min score | 0 (off) | smallest accepted score | – | – | `AcceptPolicy(min_score=)` |
+| mode | block | `block` or `series` | project type, **R**, *Track selected points…* | `--mode` | `mode=` |
+| policy mode | `auto` (GUI, command line, Python); `quality`, `quality_geometry`, `manual` | what accepts a match (see Policy) | Match policy (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
+| geometry: agrees within | 1 px | `quality_geometry`: accepted even below the peak ratio | Agrees within | `--geo-accept-px` | `AcceptPolicy(geo_accept_px=)` |
+| geometry: lowest peak ratio | 1.1 | `quality_geometry`: lowest ratio accepted on geometry alone | Lowest peak ratio on geometry | `--geo-min-peak-ratio` | `AcceptPolicy(geo_min_peak_ratio=)` |
+| geometry: markers needed | 4 | `quality_geometry`: fewest markers in the image to trust it | Markers needed | `--geo-min-markers` | `AcceptPolicy(geo_min_markers=)` |
+| temporal check | off | `quality_geometry`: also compare with the point's own history in time | History (checkbox) | `--temporal` | `AcceptPolicy(temporal=)` |
+| temporal: agrees within | 1 px | accepted within this distance of the neighbours (disagrees beyond the max distance from the drift) | History: agrees within | `--temporal-px` | `AcceptPolicy(temporal_px=)` |
+| temporal: neighbours | 3 | each side, in series order | History: neighbours on each side | `--temporal-neighbours` | `AcceptPolicy(temporal_neighbours=)` |
+| estimate a transformation | on | series: off tracks each point alone, quality only | Estimate a transformation while tracking | `--no-transform` | `match_points(use_transform=)` |
+| min peak ratio | 1.3 | smallest accepted peak ratio | Lowest peak ratio | `--min-peak-ratio` | `AcceptPolicy(min_peak_ratio=)` |
+| min score | 0 (off) | smallest accepted score | Lowest score | `--min-score` | `AcceptPolicy(min_score=)` |
 | max distance from prediction | 5 px | block: `triangulated` / `world` | – | `--max-pred-px` | `AcceptPolicy(max_pred_px=)` |
 | max distance from epipolar curve | 5 px | block: `depth` | – | – | `AcceptPolicy(max_epipolar_px=)` |
-| max distance from the drift | 3 px | series; also the drift fit tolerance | – | `--max-consensus-px` | `AcceptPolicy(max_consensus_px=)` |
+| max distance from the drift | 3 px | series: disagrees with the others from here; also the fit tolerance | Disagrees from | `--max-consensus-px` | `AcceptPolicy(max_consensus_px=)` |
 | min points of the drift | 1 | series: points the drift must agree with | – | `--min-drift-points` | `AcceptPolicy(min_drift_points=)` |
 | when a criterion fails | pending | auto policy: `pending` or `rejected` | – | `--reject-failed` | `AcceptPolicy(on_fail=)` |
 | search radius (block) | 40 px | half range around the prediction | – | `--search-radius` | `params=` |
@@ -502,7 +563,7 @@ Lines after the drift list the matches that were not accepted, with the reason.
 |---|---|
 | `skipped: N no measurement` (block) / `no measurement in series X` | The point is not measured in any image (of that series): measure it by hand first. |
 | `skipped: N no prediction` | Block mode: the point is not predicted in that image (outside the frame, or no orientation loaded). Load the reconstruction; for one measurement set *georeferenced* if the world coordinates fit. |
-| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--existing rejected`. In the app, R always does; *Match series…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
+| `skipped: N rejected before` | You rejected those matches. The command line proposes them again with `--existing rejected`. In the app, R always does; *Track selected points…* follows the **Rejected before** menu of the Series panel: *skip those images* (default) or *match again*. |
 | `not found` (`border`, `outside`, `flat`) | The best place is at the edge of the search window (usually a spurious peak: a larger radius rarely helps; a better guess or the epipolar search does), the window leaves the image, or the template has no texture. Measure that point by hand. |
 | Matches pending but nothing drawn | Rings are drawn for the **active** point only; select it. The *Pend.* column shows where matches wait. |
 | **R** says *select a point first* / *not in a series folder* | Select a point; in a series project the image must be inside a camera folder. |

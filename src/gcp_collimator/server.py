@@ -850,7 +850,8 @@ def create_app(session: Session) -> Flask:
         `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
         `series_radius`, `local_radius`, `masters` (series: images to cut the
         templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
-        `policy` (`AcceptPolicy` fields; default manual review) and
+        `policy` (`AcceptPolicy` fields; default manual review), `use_transform`
+        (series: estimate a transformation to guide the tracking, default true) and
         `existing` (`keep`, `rejected` or `all`: what to do with the matches already
         there) and `measurements` (also search where a point is measured), see
         `match_points`; `retry_rejected` still means `rejected`).
@@ -896,6 +897,7 @@ def create_app(session: Session) -> Flask:
                     warp=str(body.get("warp", "none")),
                     band_px=float(body.get("band_px", 4.0)),
                     bank=int(body.get("bank", 0)),
+                    use_transform=bool(body.get("use_transform", True)),
                     masks_dir=masks_dir,
                     progress=lambda done, total: setattr(
                         session, "match_progress", (done, total)
