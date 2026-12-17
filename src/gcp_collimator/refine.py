@@ -34,7 +34,7 @@ from .matching import (
 from .orientation import Orientation
 from .predict import ImageStatus, locate_point, predict_point
 from .project import Drift, Match, Point, Project
-from .series import Pair, coregister, fit_drift, group_series
+from .series import Pair, coregister, fit_drift, group_series, leave_one_out
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ PRESETS: dict[str, MatchParams] = {
     "robust": ROBUST_PARAMS,
 }
 _PRESET_HELP = ", ".join(PRESETS)
-_MODES = ("manual", "auto")
+_MODES = ("manual", "auto", "geometric")
 _ON_FAIL = ("pending", "rejected")
 
 
@@ -55,7 +55,13 @@ class AcceptPolicy:
     Attributes:
         mode: `manual`: every match stays `pending` until reviewed (the
             criteria below are still evaluated and reported as hints);
-            `auto`: a match passing every criterion is `accepted`.
+            `auto`: a match passing every criterion is `accepted`;
+            `geometric` (series): like `auto`, and where the transform of the
+            other points can check the match (see `geo_min_markers`), a match
+            that agrees with them within `geo_accept_px` is accepted even with
+            a peak ratio down to `geo_min_peak_ratio`, and a match that
+            disagrees by more than `max_consensus_px` and also fails the
+            quality criteria is `rejected` instead of left for review.
         min_peak_ratio: Smallest accepted peak ratio (uniqueness of the match).
             On the synthetic dataset of `docs/matching_methods.md` 1.3 flags
             95 % of the complete errors, with 1.6 % of them among the accepted
@@ -79,6 +85,13 @@ class AcceptPolicy:
         min_drift_points: Series: fewest points the drift must agree with; 1
             accepts a drift estimated from the point itself (no consensus), 2
             or more require the points to agree.
+        geo_accept_px: Geometric mode: a match this close [px] to the position
+            the other points predict is accepted even below `min_peak_ratio`.
+        geo_min_peak_ratio: Geometric mode: the lowest peak ratio accepted on the
+            strength of the geometry alone.
+        geo_min_markers: Geometric mode: the fewest points in the image (this one
+            included, two of the others agreeing) for the geometry to be trusted.
+            With fewer, the mode behaves like `auto`. Uncalibrated.
         on_fail: Auto mode, match failing a criterion: leave it `pending` for
             review or mark it `rejected`.
     """
@@ -91,6 +104,9 @@ class AcceptPolicy:
     max_back_px: float = 0.0
     max_consensus_px: float = 3.0
     min_drift_points: int = 1
+    geo_accept_px: float = 1.0
+    geo_min_peak_ratio: float = 1.1
+    geo_min_markers: int = 4
     on_fail: str = "pending"
 
     def __post_init__(self) -> None:
@@ -286,20 +302,27 @@ def _decide(
     status: ImageStatus,
     n_drift: int | None = None,
     back_px: float | None = None,
+    geo: tuple[float | None, int, int] | None = None,
 ) -> tuple[str, str]:
     """Status and reasons (hints) of a successful match.
 
     `n_drift` is the number of points the drift agreed with (series mode),
     `back_px` the distance of the back match from the reference point (block
-    mode, if computed).
+    mode, if computed). `geo` (series mode) is the check against the transform of
+    the other points: the distance [px] from the position it predicts (None if it
+    could not be fitted), how many other points agree with it, and how many others
+    there are (`series.leave_one_out`). When it is there it replaces `n_drift` and
+    the distance from the drift, which included the point itself.
     """
+    quality = []  # peak ratio and score: how good the match looks
     reasons = []
+    geo_reasons = []  # agreement with the other points
     if not result.peak_ratio >= policy.min_peak_ratio:
-        reasons.append(
+        quality.append(
             f"peak ratio {result.peak_ratio:.2f} below {policy.min_peak_ratio:g}"
         )
     if policy.min_score > 0 and not result.score >= policy.min_score:
-        reasons.append(f"score {result.score:.2f} below {policy.min_score:g}")
+        quality.append(f"score {result.score:.2f} below {policy.min_score:g}")
     assert result.uv is not None
     if status.source in ("triangulated", "world") and status.predicted is not None:
         d = math.dist(result.uv, status.predicted)
@@ -313,10 +336,24 @@ def _decide(
             reasons.append(
                 f"{d:.1f} px from the epipolar curve (limit {policy.max_epipolar_px:g})"
             )
+    verified = geo is not None and geo[0] is not None
+    geo_d = geo[0] if geo is not None and geo[0] is not None else math.inf
+    if verified:
+        assert geo is not None
+        if geo_d > policy.max_consensus_px:
+            geo_reasons.append(
+                f"{geo_d:.1f} px from the transform of the other points "
+                f"(limit {policy.max_consensus_px:g})"
+            )
+        if geo[1] < policy.min_drift_points:
+            geo_reasons.append(
+                f"{geo[1]} other points agree with the transform, "
+                f"{policy.min_drift_points} required"
+            )
     elif status.source == "series" and status.predicted is not None:
         d = math.dist(result.uv, status.predicted)
         if d > policy.max_consensus_px:
-            reasons.append(
+            geo_reasons.append(
                 f"{d:.1f} px from the drift of the other points "
                 f"(limit {policy.max_consensus_px:g})"
             )
@@ -328,18 +365,48 @@ def _decide(
                 f"back match {back_px:.1f} px from the reference point "
                 f"(limit {policy.max_back_px:g})"
             )
-    if n_drift is not None and n_drift < policy.min_drift_points:
-        reasons.append(
+    if not verified and n_drift is not None and n_drift < policy.min_drift_points:
+        geo_reasons.append(
             f"drift agrees with {n_drift} points, {policy.min_drift_points} required"
         )
     reasons += [
         f"flag {f}" for f in result.flags if f in ("ecc_failed", "refine_failed")
     ]
+    note = ""
+    if policy.mode == "geometric" and status.source != "series" and geo is None:
+        pass  # block mode: nothing to check against
+    elif policy.mode == "geometric":
+        assert geo is not None or not verified
+        trusted = (
+            verified
+            and geo is not None
+            and geo[2] + 1 >= policy.geo_min_markers
+            and geo[1] >= 2
+        )
+        if trusted:
+            others = f"{geo_d:.1f} px from the transform of the other points"
+            score_ok = policy.min_score <= 0 or result.score >= policy.min_score
+            if (
+                geo_d <= policy.geo_accept_px
+                and result.peak_ratio >= policy.geo_min_peak_ratio
+                and score_ok
+                and not reasons
+            ):
+                return "accepted", ("by geometry: " + others) if quality else ""
+            if geo_d > policy.max_consensus_px and quality:
+                return "rejected", "; ".join(quality + geo_reasons + reasons)
+        else:
+            have = geo[2] + 1 if geo is not None else 1
+            note = (
+                f"geometry not checked: {have} markers in the image, "
+                f"{policy.geo_min_markers} needed"
+            )
+    all_reasons = quality + geo_reasons + reasons
     if policy.mode == "manual":
-        return "pending", "; ".join(reasons)
-    if not reasons:
+        return "pending", "; ".join(all_reasons)
+    if not all_reasons:
         return "accepted", ""
-    return policy.on_fail, "; ".join(reasons)
+    return policy.on_fail, "; ".join([*all_reasons, note] if note else all_reasons)
 
 
 def _record(
@@ -731,6 +798,7 @@ def _match_series(
                 logger.info("series %s: %d of %d images", key, index, len(targets))
             by_ref: dict[str, list[str]] = {}
             pairs: dict[str, list[Pair]] = {}
+            known: dict[str, list[Pair]] = {}  # measured in both images
             for label in labels:
                 point = project.points[label]
                 ref = series_reference(
@@ -752,9 +820,9 @@ def _match_series(
                 redo = _searched_again(existing, measurements, old)
                 if target in point.observations and not redo:
                     # a known pair: an exact drift sample (measured, or a kept match)
-                    pairs.setdefault(ref, []).append(
-                        (point.observations[ref], point.observations[target])
-                    )
+                    pair = (point.observations[ref], point.observations[target])
+                    pairs.setdefault(ref, []).append(pair)
+                    known.setdefault(ref, []).append(pair)
                     report.skipped.append((label, target, "already measured"))
                     continue
                 if old is not None and old.status == "rejected" and existing == "keep":
@@ -790,6 +858,7 @@ def _match_series(
                         "%s: no drift, no point matched with peak ratio >= %.2f",
                         target, policy.min_peak_ratio,
                     )  # fmt: skip
+                found = {}
                 for label in group:
                     point = project.points[label]
                     uv = point.observations[ref]
@@ -807,12 +876,40 @@ def _match_series(
                             result.uv is None or alt.score > result.score
                         ):
                             result, used = alt, other
+                    found[label] = (result, used, guess, predicted)
+                # every point is checked against the transform of the others, fitted
+                # (robustly) from the pairs measured and the matches found in this image
+                support_ratio = (
+                    policy.geo_min_peak_ratio
+                    if policy.mode == "geometric"
+                    else policy.min_peak_ratio
+                )
+                samples = list(known.get(ref, []))
+                owners: list[str | None] = [None] * len(samples)
+                for label in group:
+                    got = found[label][0]
+                    if got.uv is None or got.peak_ratio < support_ratio:
+                        got = first[label]
+                        if got.uv is None or got.peak_ratio < support_ratio:
+                            continue
+                    samples.append((project.points[label].observations[ref], got.uv))
+                    owners.append(label)
+                checks = leave_one_out(
+                    samples, policy.max_consensus_px, project.drift_model,
+                    project.drift_robust,
+                )  # fmt: skip
+                geo_of = {o: c for o, c in zip(owners, checks, strict=True) if o}
+                for label in group:
+                    point = project.points[label]
+                    result, used, guess, predicted = found[label]
                     status = ImageStatus(
                         predicted=predicted, source="series" if predicted else None
                     )
                     n_drift = drift.n_inliers if drift is not None else 0
+                    check = geo_of.get(label)
+                    geo = None if check is None else (*check, len(samples) - 1)
                     decision, reason = (
-                        _decide(result, policy, status, n_drift)
+                        _decide(result, policy, status, n_drift, geo=geo)
                         if result.uv is not None
                         else ("failed", "")
                     )

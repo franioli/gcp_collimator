@@ -483,3 +483,78 @@ def marker_displacements(
         for p in project.points.values()
         if name in p.observations and reference in p.observations
     }
+
+
+_EXACT_LOO_MAX = 8  # up to this many pairs every leave-one-out refits from scratch
+
+
+def leave_one_out(
+    pairs: Sequence[Pair],
+    tol: float = 3.0,
+    model: str = "auto",
+    robust: str = "exhaustive",
+) -> list[tuple[float | None, int]]:
+    """Check each pair against the transform of all the *others*.
+
+    For every pair: the distance [px] between its target position and the one that
+    the transform fitted without it predicts, and how many of the other pairs agree
+    with that transform. The distance is None when no transform can be fitted
+    from the others (fewer than two pairs in all). An independent check: a pair never
+    takes part in the fit that is used to judge it.
+
+    Up to 8 pairs every transform is fitted again from the others with the chosen
+    robust method. With more, one robust fit of all the pairs is made and each pair
+    that agrees with it is judged by a least-squares fit of the agreeing pairs without
+    it (cheap; a pair that disagrees keeps its distance to the full fit).
+
+    Args:
+        pairs: `(reference uv, target uv)` of each point.
+        tol: Residual [px] up to which a pair agrees with the transform.
+        model: One of `DRIFT_MODELS`.
+        robust: One of `DRIFT_ROBUST`.
+    """
+    n = len(pairs)
+    if n < 2:
+        return [(None, 0)] * n
+    if n <= _EXACT_LOO_MAX:
+        out: list[tuple[float | None, int]] = []
+        for i in range(n):
+            rest = [p for j, p in enumerate(pairs) if j != i]
+            drift = safe_fit_drift(rest, model, robust, tol)
+            if drift is None:
+                out.append((None, 0))
+                continue
+            x, y = drift.apply(pairs[i][0])
+            out.append(
+                (math.hypot(x - pairs[i][1][0], y - pairs[i][1][1]), drift.n_inliers)
+            )
+        return out
+    full = safe_fit_drift(pairs, model, robust, tol)
+    if full is None:
+        return [(None, 0)] * n
+    src = np.array([p[0] for p in pairs], float)
+    dst = np.array([p[1] for p in pairs], float)
+    res = _residuals(np.array(full.matrix).reshape(3, 3), src, dst)
+    inl = res <= tol
+    out = []
+    for i in range(n):
+        if not inl[i]:
+            out.append((float(res[i]), int(inl.sum())))
+            continue
+        keep = inl.copy()
+        keep[i] = False
+        m = (
+            _ls_fit(full.kind, src[keep], dst[keep])
+            if keep.sum() >= _MIN_POINTS[full.kind]
+            else None
+        )
+        if m is None:
+            out.append((None, int(keep.sum())))
+        else:
+            out.append(
+                (
+                    float(np.linalg.norm(_project(m, src[i : i + 1])[0] - dst[i])),
+                    int(keep.sum()),
+                )
+            )
+    return out

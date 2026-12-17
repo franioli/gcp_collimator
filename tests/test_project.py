@@ -123,7 +123,8 @@ def test_cli_project_type(tmp_path, monkeypatch):
     path = tmp_path / "p.json"
 
     def stored() -> object:
-        return json.loads(path.read_text())["settings"].get("series_mode", "auto")
+        mode = json.loads(path.read_text())["settings"]["series_mode"]
+        return "auto" if mode is None else mode
 
     cli.main([str(images), "--project", str(path), "--no-browser"])
     assert stored() == "auto"

@@ -289,13 +289,25 @@ what the markers cover is reliable: far from them the transform extrapolates, an
 shifted adds a parallax that one model cannot describe. With three markers a homography cannot
 be fitted.
 
-**Reading the Epochs table.** *Model dx, dy* is the displacement of the image centre that the
-transform undoes, with the same sign as the marker displacements (image − master), so they
-compare. *Pts* is the markers the transform agrees with (within 3 px) of those used. *RMS* is
-the residual of those. With no spare marker (as many agreeing markers as the model needs) the
-RMS is 0 and says nothing: the **!** after the model says so (*minimal*), and *LOO* helps where
-it can: the leave-one-out error, in which each agreeing marker is predicted by the model fitted
-without it. It is empty when no marker can be left out.
+### The Epochs table
+
+One row per image of the series (Series tab). Displacements are image − master, in pixels.
+
+| Column | Meaning |
+|---|---|
+| **Markers** | points measured in this image (your clicks and accepted matches, all points; not the master's) |
+| **Pend.** | matches in this image waiting for review, **all points** together |
+| **Score**, **Ratio** | the lowest match score and peak ratio of the points tracked here |
+| **Pt dx, Pt dy** | displacement of the **selected point** (the mean if several are selected) |
+| **Mean dx, dy, shift**, **Spread** | the same for **all markers** seen in both the image and the master; Spread is how much they differ from their mean (large: rotation, scale or a wrong marker) |
+| **Model** | the transform fitted for the image: translation, similarity or homography. A **!** means *minimal* (no marker to spare, the fit cannot be checked) or *by prior* (equal fits, told apart by the fixed-camera prior) |
+| **Model dx, dy** | the displacement of the image centre that the transform undoes; same sign as the marker displacements, so they compare |
+| **Pts** | *agreeing / used*, e.g. `3/3`, `1/3`: of the markers measured in both the image and the master, how many the transform brings within 3 px of their master position |
+| **RMS** | root-mean-square residual of the agreeing markers, in master pixels. It is 0, and says nothing, when they are only as many as the model needs |
+| **LOO** | leave-one-out error: each agreeing marker is predicted by the model fitted without it, then the RMS of those errors. Not 0 when RMS is; empty when no marker can be spared |
+
+Trust a row with `3/3`, a small RMS and a small LOO. A row with `1/3`, RMS 0 and a **!** is a fit
+through one marker.
 
 ### Robust fit
 
@@ -387,10 +399,15 @@ Things to know:
 
 The same in both kinds of project.
 
-- Pending matches of the **active point** are yellow dashed rings with their peak ratio
+- Pending matches of the **active point** are yellow dashed rings with their peak ratio and score
   on the image, and rows in the *Review* panel (peak ratio, score; hover for the reason
   it was not accepted). The *Points* table has a **Pend.** column with the count for each
   point.
+- **By point or by epoch** (Series tab). *By point* lists the pending matches of the **selected
+  point** in all images of the series; *by epoch* lists those of **all points** in the open image.
+  An empty list with a non-zero *Pend.* in the Epochs table means the pending matches belong
+  to other points: the Epochs *Pend.* counts all points. Select another point, or review by
+  epoch. `]` and `[` jump between images that have pending matches.
 - **Y** accepts the pending match in the open image, **X** rejects it; or the ✓ / ✗
   buttons of the *Review* list; *Accept all* / *Reject all of this point*. Click a row
   to open that image.
@@ -403,6 +420,14 @@ The same in both kinds of project.
   ratio are dropped (they described the position the matcher found, not yours), it leaves the
   Review list in both modes, and matching does not propose it again. Deleting a measurement removes
   the match of that image too.
+
+**Targets not found.** A point that was not found in an image is not stored (there is nothing
+to review): the log reports how many, and the run's count says "not found". In the app the point
+then shows as **predicted (series)**, an orange ring at the position the image's transform
+predicts, in the *Images* table of the Points tab (State: measured, pending, predicted). Sort by
+State, open each predicted image and press **Space** to accept the ring or click the true
+position; **N** goes to the next image. Check the ring first: where a marker disagrees with the
+others (a high residual in the export) the prediction is off by that much.
 
 **Judging a match.** Look at the image: the same structure should lie under the ring and
 the reference. A higher peak ratio is more reliable. In a check on the Belvedere p2 series

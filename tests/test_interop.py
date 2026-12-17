@@ -106,7 +106,7 @@ def test_crs_roundtrip_in_project_json(tmp_path):
     save_project(project, tmp_path / "p.json")
     assert load_project(tmp_path / "p.json").crs == "EPSG:32632"
     save_project(Project(), tmp_path / "q.json")
-    assert "crs" not in (tmp_path / "q.json").read_text()
+    assert '"crs": null' in (tmp_path / "q.json").read_text()  # written even when unset
 
 
 def test_markers_csv_sort_option():

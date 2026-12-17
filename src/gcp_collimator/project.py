@@ -410,7 +410,7 @@ def _point_to_dict(p: Point) -> dict[str, Any]:
         "world": None if p.world is None else list(p.world),
         "type": "check" if p.check else "control",
         "measurements": measurements,
-        **({"candidates": candidates} if candidates else {}),
+        "candidates": candidates,
     }
 
 
@@ -457,9 +457,11 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     )
     series: dict[str, Any] = {}
     for key in keys:
-        entry: dict[str, Any] = {"master": project.series_masters.get(key)}
-        if key in project.transform_reference:
-            entry["reference"] = project.transform_reference[key]
+        entry: dict[str, Any] = {
+            "master": project.series_masters.get(key),
+            # the image the transforms map to when no master is chosen
+            "reference": project.transform_reference.get(key),
+        }
         entry["transforms"] = {
             n: _transform_to_dict(d)
             for n, d in sorted(project.transforms.items())
@@ -476,24 +478,16 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "reconstruction": _rel(src.reconstruction, base),
             "georeferenced": src.georeferenced,
         },
-        **({"crs": project.crs} if project.crs else {}),
+        "crs": project.crs or None,
         "settings": {
-            **(
-                {"series_mode": project.series_mode}
-                if project.series_mode is not None
-                else {}
-            ),
+            "series_mode": project.series_mode,  # null: decided from the folders
             "coregistration_model": project.drift_model,
             "coregistration_robust": project.drift_robust,
             "coregistration_tolerance_px": project.drift_tolerance_px,
         },
-        **(
-            {"excluded_images": sorted(project.excluded_images)}
-            if project.excluded_images
-            else {}
-        ),
+        "excluded_images": sorted(project.excluded_images),
         "points": {p.label: _point_to_dict(p) for p in project.points.values()},
-        **({"series": series} if series else {}),
+        "series": series,
     }
 
 

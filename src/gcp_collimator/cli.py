@@ -360,11 +360,52 @@ def _match_command(argv: list[str]) -> None:
             print(f"  {o.label} in {o.image}: {o.status}  {o.reason}")
 
 
+def _format_command(argv: list[str]) -> None:
+    """`gcp-collimator format PROJECT`: rewrite a project file in the current layout."""
+    p = argparse.ArgumentParser(
+        prog="gcp-collimator format",
+        description="Rewrite a project file in the current layout (format 2, one record"
+        " "
+        "per line, every parameter present). Nothing else changes; the app does the "
+        "same on every save. A file of format 1 is upgraded (its tracking drifts are "
+        "dropped) and the old one kept as PROJECT.json.bak.",
+    )
+    p.add_argument("project", type=Path, help="project .json file")
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="change nothing; exit with 1 if the file is not in the current layout",
+    )
+    args = p.parse_args(argv)
+    if not args.project.is_file():
+        sys.exit(f"no such file: {args.project}")
+    try:
+        project = load_project(args.project)
+    except (ProjectVersionError, ValueError, KeyError) as err:
+        sys.exit(str(err))
+    current = args.project.read_text()
+    save_project(project, args.project.with_name(args.project.name + ".tmp-format"))
+    tmp = args.project.with_name(args.project.name + ".tmp-format")
+    formatted = tmp.read_text()
+    tmp.unlink()
+    if formatted == current:
+        print(f"{args.project}: already formatted")
+        return
+    if args.check:
+        sys.exit(f"{args.project}: not in the current layout")
+    backup_project(args.project)
+    save_project(project, args.project)
+    print(f"{args.project}: formatted (previous file: {args.project.name}.bak)")
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the app."""
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "match":
         _match_command(argv[1:])
+        return
+    if argv and argv[0] == "format":
+        _format_command(argv[1:])
         return
     args = _parser().parse_args(argv)
     setup_logging(args.log_level, str(args.log_file) if args.log_file else None)

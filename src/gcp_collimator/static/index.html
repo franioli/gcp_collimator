@@ -132,8 +132,8 @@
       </div>
       <p class="muted small"><b>R</b> finds the active point in the current image. The wrench button sets how matching works.</p>
       <div id="match-actions" class="buttons">
-        <button id="btn-match-series" type="button" title="Match the selected points (or the active point) in every image of this series">Match selected…</button>
-        <button id="btn-match-all" type="button" class="secondary" title="Match every point that is measured in this series in all its images">Match all measured…</button>
+        <button id="btn-match-series" type="button" title="Track the selected points (or the active point) in every image of this series">Track selected points…</button>
+        <button id="btn-match-all" type="button" class="secondary" title="Track every point that is measured in this series in all its images">Track all points…</button>
       </div>
       <div id="match-run" class="buttons" hidden>
         <span id="match-progress" class="small" aria-live="polite"></span>
@@ -479,7 +479,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <h4>Series and template matching</h4>
           <p>Images in folders (<code>p2/…</code>) form a <b>series</b> of one camera, shown with a coloured tag. The <b>Points</b> tab sees all points and images; the <b>Series</b> tab works on <b>one series</b>, chosen at its top: its master, the points measured in it, its epochs (images) and the review. Markers are shared by label, so every series sees the same points.</p>
           <ul class="bullets">
-            <li><kbd>R</kbd> finds the active point in the current image; <i>Match selected…</i> / <i>Match all measured…</i> find points in every image of the chosen series.</li>
+            <li><kbd>R</kbd> finds the active point in the current image; <i>Track selected points…</i> / <i>Track all points…</i> find points in every image of the chosen series.</li>
             <li>Set the <i>master</i> (the epoch where the points are measured) with <i>Set current image as master</i>. The <i>Epochs</i> table shows the pending matches and the drift to the master of each image.</li>
             <li><b>Review</b> lists the pending matches of this series, <i>by point</i> (the active point in all epochs) or <i>by epoch</i> (all points in the active image, accepted together). <kbd>Y</kbd> accepts, <kbd>X</kbd> rejects; <kbd>]</kbd> / <kbd>[</kbd> jump to the next / previous image with a pending match.</li>
             <li>While the Series tab is open, <kbd>N</kbd> / <kbd>P</kbd> stay in the chosen series; in the Points tab the <i>series</i> filter above the Images table does the same.</li>

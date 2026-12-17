@@ -677,7 +677,7 @@ function drawOverlay(pane, ctx) {
     const [px, py] = pane.toScreen(...(pickedPending && pane.dragPos ? pane.dragPos : [pending.x, pending.y]));
     stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.arc(px, py, 9, 0, 2 * Math.PI); }, "#ffd84d", 1.5);
     if (pickedPending) stroke(ctx, () => { ctx.beginPath(); ctx.setLineDash([5, 4]); ctx.arc(px, py, 26, 0, 2 * Math.PI); }, "#ffd84d", 2);
-    label(ctx, `${S.label}? ratio ${fmt(pending.peak_ratio, 1)}`, px, py, "#ffd84d");
+    label(ctx, `${S.label}? ratio ${fmt(pending.peak_ratio, 2)} · score ${fmt(pending.score, 2)}`, px, py, "#ffd84d");
   }
   const waiting = pending && pending.status === "pending"; // the pending ring replaces the prediction
   if (st.predicted && !waiting) {
@@ -1889,7 +1889,7 @@ function renderWorkflowHints() {
   $("series-hint").textContent = !S.seriesMode
     ? ""
     : hasSeries
-      ? "Flow: set the master, select points, then Match selected…"
+      ? "Flow: set the master, select points, then Track selected points…"
       : "No series folders detected (expected names like p2/…).";
 
   $("review-hint").textContent = pendingTotal ? "" : "No pending matches: press R in an image, or run a series matching.";
@@ -3506,8 +3506,8 @@ function renderReview() {
 
 $("btn-show-master").onclick = (e) => { e.currentTarget.blur(); showMaster().catch((err) => msgError(err)); };
 $("btn-master").onclick = () => withBusy("btn-master", "Updating…", () => toggleMaster()).catch((err) => msgError(err));
-$("btn-match-series").onclick = () => withBusy("btn-match-series", "Matching…", () => matchScope(false)).catch((err) => msgError(err));
-$("btn-match-all").onclick = () => withBusy("btn-match-all", "Matching…", () => matchScope(true)).catch((err) => msgError(err));
+$("btn-match-series").onclick = () => withBusy("btn-match-series", "Tracking…", () => matchScope(false)).catch((err) => msgError(err));
+$("btn-match-all").onclick = () => withBusy("btn-match-all", "Tracking…", () => matchScope(true)).catch((err) => msgError(err));
 $("scope-select").onchange = (e) => { e.target.blur(); setScope(e.target.value); };
 $("review-sort").onchange = (e) => { e.target.blur(); S.revSort.key = e.target.value; renderReview(); };
 $("review-dir").onclick = (e) => {

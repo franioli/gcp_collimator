@@ -169,3 +169,64 @@ def test_csv_source_column_says_corrected_without_a_score():
     rows = {r.split(",")[0]: r.split(",") for r in csv_text.splitlines()[1:]}
     assert rows["p2/e.jpg"][2:] == ["corrected", ""]
     assert rows["p2/c.jpg"][2] == "match" and rows[MASTER][2] == "manual"
+
+
+def test_every_parameter_is_written_even_when_unused(tmp_path):
+    path = tmp_path / "p.json"
+    save_project(Project(), path)
+    data = json.loads(path.read_text())
+    assert data["crs"] is None and data["excluded_images"] == []
+    assert data["points"] == {} and data["series"] == {}
+    assert data["settings"] == {
+        "series_mode": None,
+        "coregistration_model": "auto",
+        "coregistration_robust": "exhaustive",
+        "coregistration_tolerance_px": 3.0,
+    }
+    project = Project()
+    project.points["A"] = Point("A")
+    project.series_masters["p2"] = MASTER
+    save_project(project, path)
+    data = json.loads(path.read_text())
+    assert data["points"]["A"] == {
+        "world": None, "type": "control", "measurements": {}, "candidates": {}
+    }  # fmt: skip
+    assert data["series"]["p2"] == {
+        "master": MASTER,
+        "reference": None,
+        "transforms": {},
+    }
+    assert load_project(path).series_masters == {"p2": MASTER}
+
+
+def test_excluded_images_survive_saving_and_loading(tmp_path):
+    path = tmp_path / "p.json"
+    project = Project(
+        excluded_images={"p2/gone.jpg", "p2/other.jpg"}
+    )  # files may be missing
+    save_project(project, path)
+    assert load_project(path).excluded_images == {"p2/gone.jpg", "p2/other.jpg"}
+    save_project(load_project(path), path)  # what every start of the app does
+    assert json.loads(path.read_text())["excluded_images"] == [
+        "p2/gone.jpg",
+        "p2/other.jpg",
+    ]
+
+
+def test_format_command_normalises_a_file_and_checks_it(tmp_path, capsys):
+    import pytest
+
+    from gcp_collimator import cli
+
+    path = tmp_path / "p.json"
+    save_project(_project(), path)
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps(data))  # one long line: valid JSON, not formatted
+    with pytest.raises(SystemExit):
+        cli.main(["format", str(path), "--check"])
+    assert path.read_text().count("\n") == 0  # --check changed nothing
+    cli.main(["format", str(path)])
+    assert path.read_text().count("\n") > 10 and (tmp_path / "p.json.bak").exists()
+    assert load_project(path).points["D63"].corrected == {"p2/e.jpg"}
+    cli.main(["format", str(path), "--check"])
+    assert "already formatted" in capsys.readouterr().out
