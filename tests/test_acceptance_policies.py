@@ -41,7 +41,13 @@ def _result(ratio: float, score: float = 0.8) -> MatchResult:
 
 
 SERIES = ImageStatus(predicted=(10.0, 10.0), source="series")
-GEO = AcceptPolicy(mode="quality_geometry")
+
+
+def advanced(*checks, combine="rescue", **kw):
+    return AcceptPolicy(mode="advanced", checks=checks, combine=combine, **kw)
+
+
+GEO = advanced("quality", "geometry")  # quality + geometry, tolerant
 
 
 def test_geometry_accepts_a_weaker_match_that_agrees_with_the_others():
@@ -88,7 +94,7 @@ def test_geometric_mode_on_a_series_rescues_what_auto_leaves_for_review(scene): 
         }
     geo = match_points(
         scene, mode="series", images=["camA/epoch1.png"],
-        policy=AcceptPolicy(mode="quality_geometry", geo_min_markers=4, **impossible),
+        policy=advanced("quality", "geometry", geo_min_markers=4, **impossible),
     )  # fmt: skip
     assert geo.count("accepted") == 6  # six points: each agrees with the other five
 
@@ -106,7 +112,7 @@ def test_a_check_against_others_that_disagree_is_not_trusted():
 
 
 def test_quality_mode_ignores_the_geometry():
-    quality = AcceptPolicy(mode="quality")
+    quality = advanced("quality", combine="all")
     far = (6.0, 3, 4)  # 6 px from the others
     assert _decide(_result(2.0), quality, SERIES, n_drift=0, geo=far)[0] == "accepted"
     assert (
@@ -117,7 +123,9 @@ def test_quality_mode_ignores_the_geometry():
     assert status == "pending" and "peak ratio" in why and "other points" not in why
     assert (
         _decide(
-            _result(2.0, score=0.1), AcceptPolicy(mode="quality", min_score=0.5), SERIES
+            _result(2.0, score=0.1),
+            advanced("quality", combine="all", min_score=0.5),
+            SERIES,
         )[0]
         == "pending"
     )
@@ -180,7 +188,7 @@ def test_temporal_deviation_accepts_a_steady_offset_and_flags_a_jump():
     project = _history(6.0)
     target = "p/d.jpg"
     del project.points["C"].observations[target]  # the image being tracked
-    policy = AcceptPolicy(mode="quality_geometry", temporal=True)
+    policy = advanced("quality", "geometry", "temporal")
     steady, n = _temporal_deviation(
         project, "C", REF, target, SERIES_NAMES, (6.2, 0.1), policy
     )
@@ -197,7 +205,7 @@ def test_temporal_deviation_accepts_a_steady_offset_and_flags_a_jump():
 
 
 def test_temporal_verdict_replaces_the_static_one_when_it_is_there():
-    pol = AcceptPolicy(mode="quality_geometry", temporal=True)
+    pol = advanced("quality", "geometry", "temporal")
     far_static = (
         6.0,
         3,
@@ -247,6 +255,87 @@ def test_points_not_tracked_in_this_run_still_take_part_in_the_checks(scene):  #
     assert report.count("accepted") == 1
 
 
-def test_quality_geometry_is_for_series_only(scene):  # noqa: F811
+def test_geometry_checks_are_for_series_only(scene):  # noqa: F811
     with pytest.raises(ValueError, match="for series mode"):
-        match_points(scene, mode="block", policy=AcceptPolicy(mode="quality_geometry"))
+        match_points(scene, mode="block", policy=GEO)
+
+
+# ------------------------------------------------------- any combination of the checks
+AGREE, NEUTRAL, FAR = (
+    (0.4, 3, 4),
+    (2.0, 3, 4),
+    (6.0, 3, 4),
+)  # px from the others, 5 markers
+
+
+@pytest.mark.parametrize(
+    ("policy", "ratio", "geo", "temporal", "expected"),
+    [
+        # all: every check must pass
+        (
+            advanced("quality", combine="all"),
+            2.0,
+            FAR,
+            (9.0, 6),
+            "accepted",
+        ),  # geometry off
+        (
+            advanced("quality", "geometry", combine="all"),
+            2.0,
+            NEUTRAL,
+            None,
+            "accepted",
+        ),
+        (advanced("quality", "geometry", combine="all"), 2.0, FAR, None, "pending"),
+        (advanced("quality", "geometry", combine="all"), 1.2, AGREE, None, "pending"),
+        # rescue: agreement accepts a weak match, disagreement rejects it
+        (advanced("quality", "geometry"), 1.2, AGREE, None, "accepted"),
+        (advanced("quality", "geometry"), 1.2, FAR, None, "rejected"),
+        (advanced("quality", "geometry"), 1.2, NEUTRAL, None, "pending"),
+        (advanced("quality", "geometry"), 2.0, FAR, None, "pending"),
+        # geometry and temporal alone, without the quality check
+        (advanced("geometry", combine="all"), 1.0, NEUTRAL, None, "accepted"),
+        (advanced("geometry", combine="all"), 3.0, FAR, None, "pending"),
+        (advanced("temporal", combine="all"), 1.0, FAR, (0.3, 6), "accepted"),
+        (advanced("temporal"), 1.0, AGREE, (5.0, 6), "rejected"),
+        # temporal wins over the static geometry where it exists
+        (advanced("quality", "geometry", "temporal"), 1.2, FAR, (0.3, 6), "accepted"),
+        (advanced("quality", "geometry", "temporal"), 1.2, AGREE, (5.0, 6), "rejected"),
+        # nothing available to check with: the quality thresholds decide
+        (advanced("geometry", combine="all"), 2.0, None, None, "accepted"),
+        (advanced("geometry", combine="all"), 1.0, None, None, "pending"),
+    ],
+)
+def test_combinations_of_the_checks(policy, ratio, geo, temporal, expected):
+    assert (
+        _decide(_result(ratio), policy, SERIES, geo=geo, temporal=temporal)[0]
+        == expected
+    )
+
+
+def test_auto_uses_the_geometry_only_with_enough_markers():
+    auto = AcceptPolicy(mode="auto")
+    three = (6.0, 2, 2)  # three markers in the image: too few for the geometry
+    four = (6.0, 2, 3)
+    assert _decide(_result(2.0), auto, SERIES, n_drift=3, geo=three)[0] == "accepted"
+    status, why = _decide(_result(1.0), auto, SERIES, n_drift=3, geo=three)
+    assert status == "pending" and "3 markers in the image, 4 needed" in why
+    assert _decide(_result(2.0), auto, SERIES, n_drift=3, geo=four)[0] == "pending"
+    # an advanced policy can lower the number
+    lower = advanced("quality", "geometry", combine="all", geo_min_markers=3)
+    assert _decide(_result(2.0), lower, SERIES, geo=three)[0] == "pending"
+
+
+def test_the_policy_checks_are_validated_and_read_from_json():
+    p = AcceptPolicy.from_dict(
+        {"mode": "advanced", "checks": ["quality", "temporal"], "combine": "rescue"}
+    )
+    assert p.checks == ("quality", "temporal") and p.plan()[1] == "rescue"
+    assert AcceptPolicy(mode="advanced", checks="quality, geometry").checks == (
+        "quality",
+        "geometry",
+    )
+    with pytest.raises(ValueError, match="checks must be"):
+        AcceptPolicy(mode="advanced", checks=("quality", "colour"))
+    with pytest.raises(ValueError, match="combine must be"):
+        AcceptPolicy(mode="advanced", combine="some")

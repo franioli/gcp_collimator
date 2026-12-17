@@ -67,7 +67,7 @@ def test_v2_roundtrip_keeps_sources_candidates_and_transforms(tmp_path):
     data = json.loads(path.read_text())
     assert (
         data["version"] == 2
-        and data["settings"]["coregistration_model"] == "similarity"
+        and data["settings"]["transformation"]["markers"]["model"] == "similarity"
     )
     point = data["points"]["D63"]
     assert {m["source"] for m in point["measurements"].values()} == {
@@ -177,12 +177,15 @@ def test_every_parameter_is_written_even_when_unused(tmp_path):
     data = json.loads(path.read_text())
     assert data["crs"] is None and data["excluded_images"] == []
     assert data["points"] == {} and data["series"] == {}
-    assert data["settings"] == {
-        "series_mode": None,
-        "coregistration_model": "auto",
-        "coregistration_robust": "exhaustive",
-        "coregistration_tolerance_px": 3.0,
+    t = data["settings"]["transformation"]
+    assert data["settings"]["series_mode"] is None
+    assert t["source"] == "off"  # a new project estimates no transformation
+    assert t["markers"] == {
+        "model": "auto",
+        "robust": "exhaustive",
+        "tolerance_px": 3.0,
     }
+    assert t["features"]["method"] == "sift" and t["features"]["debug_every"] == 0
     project = Project()
     project.points["A"] = Point("A")
     project.series_masters["p2"] = MASTER
@@ -194,6 +197,7 @@ def test_every_parameter_is_written_even_when_unused(tmp_path):
     assert data["series"]["p2"] == {
         "master": MASTER,
         "reference": None,
+        "mask": None,
         "transforms": {},
     }
     assert load_project(path).series_masters == {"p2": MASTER}
@@ -230,3 +234,46 @@ def test_format_command_normalises_a_file_and_checks_it(tmp_path, capsys):
     assert load_project(path).points["D63"].corrected == {"p2/e.jpg"}
     cli.main(["format", str(path), "--check"])
     assert "already formatted" in capsys.readouterr().out
+
+
+def test_transformation_settings_masks_and_feature_transforms_roundtrip(tmp_path):
+    project = _project()
+    project.transform_source = "features"
+    project.features.method, project.features.work_width = "akaze", 1600
+    project.features.debug_every = 10
+    mask = tmp_path / "masks" / "p2.png"
+    project.series_masks["p2"] = mask
+    project.transforms[IMG] = Drift(
+        "homography", [1, 0, -14.1, 0, 1, -3.3, 1e-8, 0, 1], 690, 663, 1.1, "magsac",
+        None, [], "features", "akaze", 0.62,
+    )  # fmt: skip
+    path = tmp_path / "p.json"
+    save_project(project, path)
+    data = json.loads(path.read_text())
+    assert data["series"]["p2"]["mask"] == "masks/p2.png"  # relative to the project
+    back = load_project(path)
+    assert back.transform_source == "features" and back.features == project.features
+    assert back.series_masks["p2"] == mask.resolve()
+    assert (
+        back.transforms[IMG].coverage == 0.62
+        and back.transforms[IMG].source == "features"
+    )
+
+
+def test_files_without_the_transformation_block_keep_using_the_markers(tmp_path):
+    old = {
+        "version": 2,
+        "settings": {
+            "coregistration_model": "similarity",
+            "coregistration_robust": "lmeds",
+            "coregistration_tolerance_px": 2.0,
+        },
+        "points": {},
+    }
+    back = project_from_dict(old)
+    assert back.transform_source == "markers"
+    assert (back.drift_model, back.drift_robust, back.drift_tolerance_px) == (
+        "similarity", "lmeds", 2.0,
+    )  # fmt: skip
+    assert project_from_dict({"version": 1, "points": {}}).transform_source == "markers"
+    assert Project().transform_source == "off"

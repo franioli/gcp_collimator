@@ -262,21 +262,28 @@ def _match_command(argv: list[str]) -> None:
     )
     p.add_argument(
         "--policy",
-        choices=("auto", "quality", "quality_geometry", "manual"),
+        choices=("auto", "advanced", "manual"),
         default="auto",
-        help="auto: quality criteria, plus the geometric ones where a transformation "
-        "exists (default); quality: peak ratio and score only; quality_geometry "
-        "(series): quality and geometry together, a weaker match that agrees with the "
-        "transform of the other points is accepted and a weak one that disagrees is "
-        "rejected (needs 4 or more markers per image); manual: everything stays "
-        "pending for review",
+        help="auto (default): quality criteria, plus the geometric ones where "
+        "something can check them (needs 4 or more markers in a series image); "
+        "advanced: choose the checks with --checks and how they combine with "
+        "--combine; manual: everything stays pending for review",
     )
     p.add_argument(
-        "--temporal",
-        action="store_true",
-        help="quality_geometry (series): also compare each match with the same "
-        "point in its nearest images in time (a steady offset from the other points "
-        "is accepted, a jump is not); off by default",
+        "--checks",
+        default="quality,geometry",
+        help="advanced: the checks to apply, some of quality (peak ratio, score), "
+        "geometry (series: agreement with the transformation of the other points) and "
+        "temporal (series: agreement with the point's own history in time); "
+        "default: quality,geometry",
+    )
+    p.add_argument(
+        "--combine",
+        choices=("all", "rescue"),
+        default="all",
+        help="advanced: all = every check must pass; rescue = a match that agrees "
+        "geometrically is accepted even below the quality thresholds, and a weak one "
+        "that disagrees is rejected",
     )
     p.add_argument(
         "--temporal-neighbours",
@@ -362,6 +369,8 @@ def _match_command(argv: list[str]) -> None:
     backup_project(args.project)
     policy = AcceptPolicy(
         mode=args.policy,
+        checks=args.checks,
+        combine=args.combine,
         min_peak_ratio=args.min_peak_ratio,
         min_score=args.min_score,
         max_pred_px=args.max_pred_px,
@@ -371,7 +380,6 @@ def _match_command(argv: list[str]) -> None:
         geo_accept_px=args.geo_accept_px,
         geo_min_peak_ratio=args.geo_min_peak_ratio,
         geo_min_markers=args.geo_min_markers,
-        temporal=args.temporal,
         temporal_neighbours=args.temporal_neighbours,
         temporal_px=args.temporal_px,
         on_fail="rejected" if args.reject_failed else "pending",

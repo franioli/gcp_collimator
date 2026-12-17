@@ -2993,11 +2993,13 @@ function renderMatchApplicability() {
       ? "Not used here: no reconstruction is loaded, so there are no oriented images (block mode)."
       : "Not used here: this is not a series project.";
   }
-  // the policy that compares a match with the transformation and the history of the points is
+  // the checks that compare a match with the transformation and the history of the points are
   // for series: in a block project the orientation does the geometry
-  const geometric = document.querySelector('#match-policy option[value="quality_geometry"]');
-  geometric.disabled = !S.seriesMode;
-  if (!S.seriesMode && $("match-policy").value === "quality_geometry") $("match-policy").value = "auto";
+  for (const c of ["geometry", "temporal"]) {
+    $("chk-" + c).disabled = !S.seriesMode;
+    if (!S.seriesMode) $("chk-" + c).checked = false;
+    $("chk-" + c + "-row").classList.toggle("muted", !S.seriesMode);
+  }
   showThresholds();
 }
 
@@ -3106,44 +3108,54 @@ function existingText() {
 }
 
 // Matches points in every image of the scope's series: `all` takes every point measured there.
-// The acceptance policy of a series run: the mode and, for the modes that have them, its thresholds.
+// The acceptance policy of a run: the mode and, for the advanced one, the checks, how they
+// combine and their thresholds.
 function policyBody() {
   const mode = $("match-policy").value;
+  if (mode !== "advanced") return { mode };
   const num = (id, fallback) => ($(id).value === "" || !Number.isFinite(Number($(id).value)) ? fallback : Number($(id).value));
-  if (mode !== "quality" && mode !== "quality_geometry") return { mode };
-  const body = { mode, min_peak_ratio: num("thr-peak-ratio", 1.3), min_score: num("thr-score", 0) };
-  if (mode === "quality_geometry") {
-    Object.assign(body, {
-      max_consensus_px: num("thr-consensus-px", 3),
-      geo_accept_px: num("geo-accept-px", 1),
-      geo_min_peak_ratio: num("geo-min-peak-ratio", 1.1),
-      geo_min_markers: Math.max(3, Math.round(num("geo-min-markers", 4))),
-      temporal: $("thr-temporal").checked,
-      temporal_px: num("thr-temporal-px", 1),
-      temporal_neighbours: Math.max(1, Math.round(num("thr-temporal-n", 3))),
-    });
-  }
+  const checks = ["quality", "geometry", "temporal"].filter((c) => $("chk-" + c).checked && !$("chk-" + c).disabled);
+  const body = {
+    mode,
+    checks: checks.length ? checks : ["quality"],
+    combine: $("adv-combine").value,
+    min_peak_ratio: num("thr-peak-ratio", 1.3),
+    min_score: num("thr-score", 0),
+    max_consensus_px: num("thr-consensus-px", 3),
+    geo_accept_px: num("geo-accept-px", 1),
+    geo_min_peak_ratio: num("geo-min-peak-ratio", 1.1),
+    geo_min_markers: Math.max(3, Math.round(num("geo-min-markers", 4))),
+    temporal_px: num("thr-temporal-px", 1),
+    temporal_neighbours: Math.max(1, Math.round(num("thr-temporal-n", 3))),
+  };
   return body;
 }
 
-// The quality + geometry policy compares a point with the others: warn when the run has too few of
-// them, or no transformation to compare with.
+// The geometric checks compare a point with the others: warn when the run has too few of them,
+// or no transformation to compare with.
 function geometryWarning(n) {
-  if ($("match-policy").value !== "quality_geometry") return "";
-  if (!$("match-use-transform").checked) return " No transformation is estimated, so the geometry is not used: matches are accepted on quality only.";
-  const need = policyBody().geo_min_markers;
-  return n >= need ? "" : ` Quality + geometry needs at least ${need} markers per image and this run tracks ${n}` +
-    " (plus any already measured in the image): where it cannot check, it works like auto.";
+  if ($("match-policy").value !== "advanced") return "";
+  const body = policyBody();
+  if (!body.checks.includes("geometry") && !body.checks.includes("temporal")) return "";
+  if (!$("match-use-transform").checked) return " No transformation is estimated, so the geometry and temporal checks are not used: matches are accepted on quality only.";
+  if (!body.checks.includes("geometry")) return "";
+  return n >= body.geo_min_markers ? "" : ` The geometry check needs at least ${body.geo_min_markers} markers per image and this run tracks ${n}` +
+    " (plus any already measured in the image): where it cannot check, it is skipped.";
 }
 
-// The thresholds are shown for the policies that have them, below the other settings so that
-// nothing above them moves.
+// The advanced settings are shown only for the advanced policy, and each threshold only when its
+// check is on. They sit below the other settings so that nothing above them moves.
 function showThresholds() {
-  const mode = $("match-policy").value;
-  $("policy-thresholds").hidden = mode !== "quality" && mode !== "quality_geometry";
-  $("thr-geometry").hidden = mode !== "quality_geometry";
+  const advanced = $("match-policy").value === "advanced";
+  $("policy-thresholds").hidden = !advanced;
+  const on = (c) => $("chk-" + c).checked && !$("chk-" + c).disabled;
+  $("thr-quality").hidden = !on("quality");
+  $("thr-geometry").hidden = !on("geometry");
+  $("thr-temporal-box").hidden = !on("temporal");
+  $("thr-geo-common").hidden = !(on("geometry") || on("temporal"));
+  $("thr-rescue").hidden = !((on("geometry") || on("temporal")) && $("adv-combine").value === "rescue");
 }
-$("match-policy").onchange = showThresholds;
+for (const id of ["match-policy", "chk-quality", "chk-geometry", "chk-temporal", "adv-combine"]) $(id).onchange = showThresholds;
 showThresholds();
 
 async function matchScope(all) {

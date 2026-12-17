@@ -149,8 +149,8 @@ def test_cli_sets_the_coregistration_model_and_robust_fit(tmp_path, monkeypatch)
     args = [str(tmp_path / "imgs"), "--project", str(path), "--no-browser"]
     cli.main([*args, "--drift-model", "similarity", "--drift-robust", "lmeds"])
     settings = json.loads(path.read_text())["settings"]
-    assert settings["coregistration_model"] == "similarity"
-    assert settings["coregistration_robust"] == "lmeds"
+    assert settings["transformation"]["markers"]["model"] == "similarity"
+    assert settings["transformation"]["markers"]["robust"] == "lmeds"
 
 
 def test_project_records_the_app_version_and_refuses_a_newer_one(tmp_path):

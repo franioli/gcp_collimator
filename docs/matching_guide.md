@@ -48,59 +48,63 @@ match you correct by hand becomes a measurement marked `corrected`, without a sc
 
 **Policy.** What happens to a match once it is found (Settings → Matching → Review):
 
-| Policy | Accepts a match when | Geometry |
-|---|---|---|
-| **Auto** (default) | it passes the quality thresholds (peak ratio ≥ 1.3) and, **where a transformation can check it**, it lies within 3 px of the position the other points predict | used if there is one, otherwise not |
-| **Quality only** | peak ratio (and score, if set) pass the thresholds: nothing else | never |
-| **Quality + geometry** | as auto; and a weaker match that **agrees** with the other points is accepted too, and a weak one that **disagrees** is rejected | always, needs 4 or more markers |
-| **Manual** | never: every match waits for review (the criteria are shown as hints) | hints only |
+| Policy | What it does |
+|---|---|
+| **Auto** (default) | simple and fixed: accepts a match that passes the quality thresholds (peak ratio ≥ 1.3) and, **where something can check its position**, agrees with it. In a series that is the transformation of the other points, **only if the image has 4 or more markers**; with fewer, quality only. In a block project, the orientation's prediction. |
+| **Advanced** | you choose the **checks** and how they **combine**, and can change the thresholds |
+| **Manual** | never accepts: every match waits for review (the criteria are shown as hints) |
 
-A match that fails stays pending, or is rejected if you choose (`--reject-failed`).
-*Quality only* and *Quality + geometry* have thresholds you can change in the same panel
-(*Acceptance thresholds*, below the other settings; *auto* uses the defaults). The thresholds
-are not calibrated on real images.
+A match that is not accepted stays pending, or is rejected if you choose (`--reject-failed`).
 
-**Quality + geometry** compares each match with the transformation fitted *without* that
-point, using the robust fit chosen for the project. With the defaults, in an image with 4 or
-more markers where at least two of the others agree with each other:
+**Advanced: the checks.** Switch on any combination (`--checks quality,geometry,temporal`):
 
-- within **1 px** of the others and peak ratio ≥ **1.1**: accepted, even below the usual 1.3
-  (the reason says "by geometry");
-- more than **3 px** from the others and a weak match (below the quality thresholds):
-  **rejected** instead of left for review;
-- more than 3 px from the others but a strong match: stays for **review** (it may be the
-  others that are wrong, or the point that really moves differently);
-- anything else: as *auto*.
+- **Quality**: the peak ratio and the score reach their thresholds (*lowest peak ratio*, *lowest
+  score*).
+- **Geometry** (series): the match is compared with the transformation fitted *without* that point
+  from the other points of the image, with the robust fit chosen for the project. It **agrees**
+  within 1 px, **disagrees** beyond 3 px, in between it is neutral. It needs *markers needed* (4)
+  points in the image and at least two of the others agreeing with each other.
+- **Temporal** (series): the match is compared with the same point in its nearest images in time.
+  The point's offset from where the other points predict it (their common motion removed) is
+  compared with the median offset in up to 3 images before and 3 after that already have it
+  measured or accepted. This suits a point that moves steadily *differently* from the others (on
+  its own surface), where the geometry check would call every good match a disagreement. It
+  agrees within 1 px and disagrees beyond 3 px. It needs one other marker in the image and 2
+  neighbours, works from the master outward, and **takes precedence over the geometry check where
+  it is available**. It finds *jumps*, not slow errors: a wrong match that follows the same offset
+  as its neighbours passes it.
 
-**Temporal check (optional, off by default).** A point that sits on its own surface can move
-steadily *differently* from the others (a few px, for days), and then a check against the other
-points alone calls every good match a disagreement. With *Also check each point against its own
-history in time* (`--temporal`) the match is compared with the same point in its nearest images in
-time instead. For a match, take its offset from where the other points predict it (their common
-motion removed), and compare it with the median of that offset in up to 3 images before and 3
-after that already have the point measured or accepted. Within **1 px** it agrees (accepted even
-below the usual thresholds, as above); more than **3 px** away it disagrees. Where this check is
-available it **replaces** the check against the other points alone. It needs one other marker in the
-image and at least 2 neighbours, and works from the master outward: where nothing is accepted
-around the image yet, the check is not available and the policy falls back to the one above.
-It finds *jumps*, not slow errors: a wrong match that follows the same offset as its neighbours
-passes it.
+A check that cannot be made (too few markers, no neighbours) is left out, and the review hint
+says why; if no check is left, quality decides.
 
-**Other measured points count.** The transformation and the checks use every point of the project
-that is measured in both the reference and the target image, not only the points tracked in this run.
-Tracking one point on its own is therefore judged against the markers already there.
+**Advanced: how they combine** (`--combine`):
 
-**It needs a decent number of markers.** A point can only be checked against the others, and the
-transformation of the others is only trustworthy if some of them agree. With fewer than
-*markers needed* (4) in the image, or with fewer than two of the others agreeing with each
-other, the policy works as *auto*, and the review hint says "geometry not checked". Track
-all the points together in one run: points tracked in separate runs do not check each other.
-With the three markers of a typical series this policy cannot do more than *auto*.
+- **Strict** (`all`): accepted when quality passes and no geometric check disagrees. Otherwise
+  pending.
+- **Tolerant** (`rescue`): as strict, and also **accepted** when a geometric check *agrees* even if
+  quality fails, down to a *lowest peak ratio on geometry* of 1.1 (the reason says "by geometry");
+  and **rejected** when quality fails *and* a geometric check disagrees. A strong match that
+  disagrees stays for review.
+
+So *Quality only* is `quality` + strict, the old behaviour of auto with geometry is `quality,geometry`
++ strict, and "accept a weaker match that agrees with the others" is `quality,geometry` or
+`quality,temporal` + tolerant. The thresholds are not calibrated on real images.
+
+**Needs a decent number of markers.** The geometry check compares a point with the others, and
+the transformation of the others is only trustworthy if some of them agree. With fewer than
+*markers needed* in the image, or with fewer than two of the others agreeing with each other, the
+check is skipped. Track all the points together in one run, or have the others already measured.
+With three markers per image the geometry check can do little; lower *markers needed* to 3 only if
+your points move rigidly together.
+
+**Other measured points count.** The transformation and the geometry checks use every point of the
+project that is measured in both the reference and the target image, not only the points tracked in
+this run. Tracking one point on its own is therefore judged against the markers already there.
 
 **Tracking without a transformation.** The option *Estimate a transformation while tracking*
 (`--no-transform`) can be switched off. No transformation is then estimated: each point is
 searched alone in the wide window around its old position, refined around the result, and
-accepted on quality only (the policy then works as *quality only*). Use it when the points
+accepted on quality only (the policy then works as an advanced one with the quality check only). Use it when the points
 do not move together, or to see what the matcher finds on its own. The stored coregistration
 transforms are separate: they are fitted from your measurements afterwards, as always.
 
@@ -171,7 +175,7 @@ the current point and keeps what was matched.
 | Option | Meaning | Command line |
 |---|---|---|
 | Method | `robust` (default), `zncc`, `oc` | `--preset` |
-| Match policy | `auto`, `quality`, `quality_geometry` or `manual` (**R** is always manual); thresholds below the settings; *Estimate a transformation while tracking* | `--policy`, `--no-transform` |
+| Match policy | `auto` (default), `advanced` (checks and how they combine, thresholds) or `manual` (**R** is always manual); *Estimate a transformation while tracking* | `--policy`, `--checks`, `--combine`, `--no-transform` |
 | Existing matches | what to do where the point was already tracked: *skip images that have a match*, *retry the rejected matches* (accepted ones are kept), or *re-track all matches* (every match, accepted, pending or rejected, is replaced) | `--existing keep\|rejected\|all` (`--retry-rejected` = `rejected`) |
 | Also re-track measurements | also search where the point is measured by hand or imported, with no match behind it. The measurement is replaced only if the new match is accepted; otherwise the new match waits for review, with its score, and the measurement stays. The master is never matched | `--measurements` |
 | Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
@@ -500,13 +504,14 @@ master and the points to process.
 | Parameter | Default | Meaning | GUI | Command line | Python |
 |---|---|---|---|---|---|
 | mode | block | `block` or `series` | project type, **R**, *Track selected points…* | `--mode` | `mode=` |
-| policy mode | `auto` (GUI, command line, Python); `quality`, `quality_geometry`, `manual` | what accepts a match (see Policy) | Match policy (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
-| geometry: agrees within | 1 px | `quality_geometry`: accepted even below the peak ratio | Agrees within | `--geo-accept-px` | `AcceptPolicy(geo_accept_px=)` |
-| geometry: lowest peak ratio | 1.1 | `quality_geometry`: lowest ratio accepted on geometry alone | Lowest peak ratio on geometry | `--geo-min-peak-ratio` | `AcceptPolicy(geo_min_peak_ratio=)` |
-| geometry: markers needed | 4 | `quality_geometry`: fewest markers in the image to trust it | Markers needed | `--geo-min-markers` | `AcceptPolicy(geo_min_markers=)` |
-| temporal check | off | `quality_geometry`: also compare with the point's own history in time | History (checkbox) | `--temporal` | `AcceptPolicy(temporal=)` |
-| temporal: agrees within | 1 px | accepted within this distance of the neighbours (disagrees beyond the max distance from the drift) | History: agrees within | `--temporal-px` | `AcceptPolicy(temporal_px=)` |
-| temporal: neighbours | 3 | each side, in series order | History: neighbours on each side | `--temporal-neighbours` | `AcceptPolicy(temporal_neighbours=)` |
+| policy mode | `auto` (default: GUI, command line, Python), `advanced`, `manual` | what accepts a match (see Policy) | Match policy (**R**: always manual) | `--policy` | `AcceptPolicy(mode=)` |
+| advanced: checks | quality, geometry | which checks apply: some of `quality`, `geometry`, `temporal` | Advanced policy: checkboxes | `--checks` | `AcceptPolicy(checks=)` |
+| advanced: combine | `all` (strict) | `all`, or `rescue` (tolerant) | How the checks combine | `--combine` | `AcceptPolicy(combine=)` |
+| geometry: agrees within | 1 px | accepted-by-agreement distance (tolerant) | Geometry: agrees within | `--geo-accept-px` | `AcceptPolicy(geo_accept_px=)` |
+| tolerant: lowest peak ratio on geometry | 1.1 | lowest ratio accepted on geometry alone | Tolerant: lowest peak ratio on geometry | `--geo-min-peak-ratio` | `AcceptPolicy(geo_min_peak_ratio=)` |
+| geometry: markers needed | 4 | fewest markers in the image for the geometry to be used (auto and advanced) | Geometry: markers needed | `--geo-min-markers` | `AcceptPolicy(geo_min_markers=)` |
+| temporal: agrees within | 1 px | accepted-by-agreement distance from the neighbours | Temporal: agrees within | `--temporal-px` | `AcceptPolicy(temporal_px=)` |
+| temporal: neighbours | 3 | each side, in series order | Temporal: neighbours on each side | `--temporal-neighbours` | `AcceptPolicy(temporal_neighbours=)` |
 | estimate a transformation | on | series: off tracks each point alone, quality only | Estimate a transformation while tracking | `--no-transform` | `match_points(use_transform=)` |
 | min peak ratio | 1.3 | smallest accepted peak ratio | Lowest peak ratio | `--min-peak-ratio` | `AcceptPolicy(min_peak_ratio=)` |
 | min score | 0 (off) | smallest accepted score | Lowest score | `--min-score` | `AcceptPolicy(min_score=)` |

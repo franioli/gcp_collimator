@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,12 @@ _DECIMALS = 4
 # The model of the motion between two images of a series (`series.fit_drift`):
 # `auto` picks one from the number of markers.
 DRIFT_MODELS = ("auto", "translation", "similarity", "homography")
+# Where the transformation of each image comes from (`Project.transform_source`).
+TRANSFORM_SOURCES = ("off", "features", "markers")
+# Image features: detectors, models and robust estimators (`features.py`).
+FEATURE_METHODS = ("sift", "akaze", "orb")
+FEATURE_MODELS = ("homography", "similarity", "translation")
+FEATURE_ROBUST = ("magsac", "ransac", "lmeds")
 # How the model is made robust to wrong markers (`series.fit_drift`).
 DRIFT_ROBUST = ("exhaustive", "ransac", "lmeds", "magsac", "least_squares")
 
@@ -101,6 +107,49 @@ class Match:
 
 
 @dataclass
+class FeatureSettings:
+    """Estimating the transformation from image features (`features.py`).
+
+    Attributes:
+        method: Detector and descriptor: `sift` (robust to light and haze, slower),
+            `akaze` or `orb` (faster, binary descriptors, weaker).
+        work_width: Width [px] the images are reduced to for detection; the result
+            is in full-resolution pixels.
+        max_features: Most keypoints kept per image.
+        ratio: Lowe's ratio test of the descriptor matching.
+        clahe: Local contrast equalisation before detection (haze).
+        model: `homography`, `similarity` or `translation`.
+        robust: `magsac`, `ransac` or `lmeds` (OpenCV).
+        tolerance_px: Largest distance [px, full resolution] of an inlier.
+        min_inliers: Fewest inliers for a transform to be kept.
+        min_coverage: Smallest share of the image covered by the inliers (convex
+            hull) before the transform is flagged as concentrated.
+        debug_every: Write a figure of the matches for every N-th image; 0: none.
+    """
+
+    method: str = "sift"
+    work_width: int = 2400
+    max_features: int = 6000
+    ratio: float = 0.8
+    clahe: bool = True
+    model: str = "homography"
+    robust: str = "magsac"
+    tolerance_px: float = 3.0
+    min_inliers: int = 30
+    min_coverage: float = 0.25
+    debug_every: int = 0
+
+    def __post_init__(self) -> None:
+        """Validate the choices."""
+        if self.method not in FEATURE_METHODS:
+            raise ValueError(f"method must be one of {FEATURE_METHODS}")
+        if self.model not in FEATURE_MODELS:
+            raise ValueError(f"model must be one of {FEATURE_MODELS}")
+        if self.robust not in FEATURE_ROBUST:
+            raise ValueError(f"robust must be one of {FEATURE_ROBUST}")
+
+
+@dataclass
 class Drift:
     """Image motion between two images of a fixed camera (series mode).
 
@@ -120,7 +169,12 @@ class Drift:
             model fitted without it. None when the inliers are no more than the
             model needs.
         warnings: `minimal` (no spare marker to check the fit) or
-            `outlier_by_prior` (the fixed-camera prior chose between equal fits).
+            `outlier_by_prior` (the fixed-camera prior chose between equal fits);
+            from image features: `concentrated` (the inliers cover little of the
+            image).
+        source: `markers` or `features`; empty if not known.
+        method: Feature method (`sift`, ...); empty for markers.
+        coverage: Share of the image covered by the inliers; None for markers.
     """
 
     kind: str
@@ -131,6 +185,9 @@ class Drift:
     robust: str = ""
     loo_rms_px: float | None = None
     warnings: list[str] = field(default_factory=list)
+    source: str = ""
+    method: str = ""
+    coverage: float | None = None
 
     def apply(self, uv: tuple[float, float]) -> tuple[float, float]:
         """Position in the target image of the pixel `uv` of the reference."""
@@ -195,6 +252,12 @@ class Project:
     drift_robust: str = "exhaustive"
     # series mode: residual [px] up to which a marker agrees with the transform
     drift_tolerance_px: float = 3.0
+    # where the transformation of each image comes from (`TRANSFORM_SOURCES`): the
+    # markers (refitted on every save), image features (an explicit job), or nowhere
+    transform_source: str = "off"
+    features: FeatureSettings = field(default_factory=FeatureSettings)
+    # series mode: stable-area mask (white = stable) of the master of each series
+    series_masks: dict[str, Path] = field(default_factory=dict)
     # series mode: coregistration transform of each image, image -> master of its
     # series (`series.coregister`), fitted from the manual and accepted measurements
     transforms: dict[str, Drift] = field(default_factory=dict)
@@ -425,6 +488,9 @@ def _transform_to_dict(d: Drift) -> dict[str, Any]:
         "rms_px": _num(d.rms_px),
         "loo_rms_px": None if d.loo_rms_px is None else _num(d.loo_rms_px),
         "warnings": list(d.warnings),
+        "source": d.source,
+        "method": d.method,
+        "coverage": None if d.coverage is None else round(d.coverage, 4),
     }
 
 
@@ -439,6 +505,9 @@ def _transform_from_dict(d: dict[str, Any]) -> Drift:
         d.get("robust", ""),
         d.get("loo_rms_px"),
         list(d.get("warnings", [])),
+        d.get("source", ""),
+        d.get("method", ""),
+        d.get("coverage"),
     )
 
 
@@ -452,6 +521,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     src = project.sources
     keys = sorted(
         set(project.series_masters)
+        | set(project.series_masks)
         | set(project.transform_reference)
         | {k for n in project.transforms if (k := series_key(n)) is not None}
     )
@@ -461,6 +531,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             "master": project.series_masters.get(key),
             # the image the transforms map to when no master is chosen
             "reference": project.transform_reference.get(key),
+            "mask": _rel(project.series_masks.get(key), base),
         }
         entry["transforms"] = {
             n: _transform_to_dict(d)
@@ -481,9 +552,15 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
         "crs": project.crs or None,
         "settings": {
             "series_mode": project.series_mode,  # null: decided from the folders
-            "coregistration_model": project.drift_model,
-            "coregistration_robust": project.drift_robust,
-            "coregistration_tolerance_px": project.drift_tolerance_px,
+            "transformation": {
+                "source": project.transform_source,
+                "features": asdict(project.features),
+                "markers": {
+                    "model": project.drift_model,
+                    "robust": project.drift_robust,
+                    "tolerance_px": project.drift_tolerance_px,
+                },
+            },
         },
         "excluded_images": sorted(project.excluded_images),
         "points": {p.label: _point_to_dict(p) for p in project.points.values()},
@@ -502,7 +579,7 @@ def _load_points_v1(project: Project, data: dict[str, Any]) -> None:
         )
 
 
-def _load_points_v2(project: Project, data: dict[str, Any]) -> None:
+def _load_points_v2(project: Project, data: dict[str, Any], base: Path) -> None:
     for label, p in data.get("points", {}).items():
         point = Point(label, p.get("world"), check=p.get("type") == "check")
         for name, m in p.get("measurements", {}).items():
@@ -517,12 +594,35 @@ def _load_points_v2(project: Project, data: dict[str, Any]) -> None:
     settings = data.get("settings", {})
     mode = settings.get("series_mode")
     project.series_mode = None if mode is None else bool(mode)
-    model = settings.get("coregistration_model", "auto")
+    t = settings.get("transformation")
+    if t is None:
+        # a file from before the transformation settings: what it did, from the markers
+        t = {
+            "source": "markers",
+            "markers": {
+                "model": settings.get("coregistration_model", "auto"),
+                "robust": settings.get("coregistration_robust", "exhaustive"),
+                "tolerance_px": settings.get("coregistration_tolerance_px", 3.0),
+            },
+        }
+    source = t.get("source", "off")
+    project.transform_source = source if source in TRANSFORM_SOURCES else "off"
+    known = {f.name for f in fields(FeatureSettings)}
+    try:
+        project.features = FeatureSettings(
+            **{k: v for k, v in t.get("features", {}).items() if k in known}
+        )
+    except ValueError:
+        project.features = FeatureSettings()
+    markers = t.get("markers", {})
+    model = markers.get("model", "auto")
     project.drift_model = model if model in DRIFT_MODELS else "auto"
-    robust = settings.get("coregistration_robust", "exhaustive")
+    robust = markers.get("robust", "exhaustive")
     project.drift_robust = robust if robust in DRIFT_ROBUST else "exhaustive"
-    project.drift_tolerance_px = float(settings.get("coregistration_tolerance_px", 3.0))
+    project.drift_tolerance_px = float(markers.get("tolerance_px", 3.0))
     for key, entry in data.get("series", {}).items():
+        if entry.get("mask"):
+            project.series_masks[key] = _abs(entry["mask"], base)  # type: ignore[assignment]
         if entry.get("master"):
             project.series_masters[key] = entry["master"]
         if entry.get("reference"):
@@ -548,7 +648,7 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
     )
     project.excluded_images = set(data.get("excluded_images", []))
     if version >= 2:
-        _load_points_v2(project, data)
+        _load_points_v2(project, data, base)
         return project
     # format 1: the settings were at the top level; the tracking drifts are dropped
     project.series_masters = dict(data.get("series_masters", {}))
@@ -556,6 +656,7 @@ def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:
     project.series_mode = None if mode is None else bool(mode)
     model = data.get("drift_model", "auto")
     project.drift_model = model if model in DRIFT_MODELS else "auto"
+    project.transform_source = "markers"  # what files of this format did
     _load_points_v1(project, data)
     return project
 

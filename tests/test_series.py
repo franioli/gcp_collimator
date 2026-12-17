@@ -132,7 +132,12 @@ def test_consensus_criteria_send_matches_to_review(scene):
 
 
 def test_a_drift_from_too_few_points_goes_to_review(scene):
-    few = AcceptPolicy(mode="auto", min_drift_points=3)
+    few = AcceptPolicy(
+        mode="advanced",
+        checks=("quality", "geometry"),
+        min_drift_points=3,
+        geo_min_markers=1,
+    )
     report = match_points(scene, mode="series", labels=["P5"], policy=few)
     assert report.count("pending") == 2
     assert all("drift agrees with 1 points" in o.reason for o in report.outcomes)

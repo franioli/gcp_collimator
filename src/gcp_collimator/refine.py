@@ -52,7 +52,9 @@ PRESETS: dict[str, MatchParams] = {
     "robust": ROBUST_PARAMS,
 }
 _PRESET_HELP = ", ".join(PRESETS)
-_MODES = ("manual", "auto", "quality", "quality_geometry")
+_MODES = ("manual", "auto", "advanced")
+_CHECKS = ("quality", "geometry", "temporal")
+_COMBINE = ("all", "rescue")
 _ON_FAIL = ("pending", "rejected")
 
 
@@ -60,21 +62,45 @@ _ON_FAIL = ("pending", "rejected")
 class AcceptPolicy:
     """What happens to a match.
 
+    Three modes. **manual**: every match stays `pending` until reviewed (the
+    criteria are still evaluated and shown as hints). **auto**: simple and fixed:
+    the quality criteria (peak ratio, score) and, where something can check the
+    position, the geometric ones: in a series, the agreement with the transformation
+    of the other points, if the image has at least `geo_min_markers` of them;
+    in block mode, the distance from the orientation's prediction. A match passing
+    every criterion is `accepted`. **advanced**: choose the checks and how they
+    combine, below.
+
+    The checks of an advanced policy (`checks`):
+      * `quality`: peak ratio and score reach `min_peak_ratio` / `min_score`.
+      * `geometry` (series): the match agrees with the transformation fitted
+        without it from the other points of the image (needs `geo_min_markers`
+        points in the image, two of the others agreeing with each other).
+      * `temporal` (series): the match agrees with the same point in its nearest
+        images in time: the offset of the point from where the other points predict
+        it (their common motion removed) is compared with the median offset in up to
+        `temporal_neighbours` images each side already measured or accepted. A
+        point that moves steadily differently from the others agrees; a jump does
+        not. Where it is available it takes precedence over `geometry`.
+    A geometric check *agrees* within `geo_accept_px` (`temporal_px`), *disagrees*
+    beyond `max_consensus_px`, and is neutral in between. A check that cannot be
+    made (too few markers, no neighbours) is left out; with none left, quality decides.
+
+    `combine`:
+      * `all`: every check must pass: quality reaches its thresholds, and no
+        geometric check disagrees. Otherwise the match is `pending` (or `rejected`
+        with `on_fail`).
+      * `rescue`: as `all`, and a match that fails the quality thresholds is
+        still accepted when a geometric check *agrees*, if its peak ratio reaches
+        `geo_min_peak_ratio`; and a match that fails quality **and** disagrees
+        geometrically is `rejected` instead of left for review. A match that
+        passes quality but disagrees geometrically stays for review.
+
     Attributes:
-        mode: `manual`: every match stays `pending` until reviewed (the
-            criteria below are still evaluated and reported as hints);
-            `auto`: use what exists: the quality criteria (peak ratio, score)
-            and, where a transformation or orientation is there, the geometric
-            ones (distance from the prediction, agreement with the other
-            points); a match passing every criterion is `accepted`;
-            `quality`: only peak ratio and score; no geometry is used;
-            `quality_geometry` (series): quality and geometry together: where
-            the transform of the other points can check the match (see
-            `geo_min_markers`), a match that agrees with them within
-            `geo_accept_px` is accepted even with a peak ratio down to
-            `geo_min_peak_ratio`, and a match that disagrees by more than
-            `max_consensus_px` and also fails the quality criteria is
-            `rejected` instead of left for review; elsewhere it works as `auto`.
+        mode: `manual`, `auto` or `advanced`.
+        checks: Advanced: the checks to apply, some of `quality`, `geometry`,
+            `temporal`.
+        combine: Advanced: `all` or `rescue`.
         min_peak_ratio: Smallest accepted peak ratio (uniqueness of the match).
             On the synthetic dataset of `docs/matching_methods.md` 1.3 flags
             95 % of the complete errors, with 1.6 % of them among the accepted
@@ -92,36 +118,30 @@ class AcceptPolicy:
             point and where the match of the target template falls in the
             reference image (forward-backward check, a strong test for a single
             measurement); 0 disables it and skips the extra matching.
-        max_consensus_px: Series: largest distance [px] of the match from the
-            position the drift of the other points predicts; also the tolerance
-            of the drift fit. Initial value, not calibrated.
+        max_consensus_px: Series: a match farther than this [px] from the position
+            the transformation of the other points predicts disagrees with them;
+            also the tolerance of the transformation fit. Initial value, not
+            calibrated.
         min_drift_points: Series: fewest points the drift must agree with; 1
             accepts a drift estimated from the point itself (no consensus), 2
             or more require the points to agree.
-        geo_accept_px: `quality_geometry`: a match this close [px] to the position
-            the other points predict is accepted even below `min_peak_ratio`.
-        geo_min_peak_ratio: `quality_geometry`: the lowest peak ratio accepted on the
+        geo_accept_px: A match this close [px] to the position the other points
+            predict agrees with them.
+        geo_min_peak_ratio: `rescue`: the lowest peak ratio accepted on the
             strength of the geometry alone.
-        geo_min_markers: `quality_geometry`: the fewest points in the image (this one
-            included, two of the others agreeing) for the geometry to be trusted.
-            With fewer, the mode behaves like `auto`. Uncalibrated.
-        temporal: `quality_geometry`, series: also compare each match with the same
-            point in its nearest images in time. The offset of the point from
-            where the other points predict it (their common motion removed) is
-            compared with the median offset of the point in up to
-            `temporal_neighbours` images before and after, which already have it
-            measured or accepted. A point that moves steadily differently from the
-            others (on its own surface) agrees; a jump does not. Where this check
-            is available it replaces the check against the other points alone.
+        geo_min_markers: The fewest points in the image (this one included, two
+            of the others agreeing) for the geometry to be used, in `auto` and in
+            the `geometry` check. With fewer, the check is skipped. Uncalibrated.
         temporal_neighbours: Neighbours taken on each side.
-        temporal_px: Agrees within this distance [px] of its neighbours (a
-            disagreement is farther than `max_consensus_px`).
+        temporal_px: Agrees within this distance [px] of its neighbours.
         temporal_min_neighbours: Fewest neighbours for the check to count.
-        on_fail: Auto mode, match failing a criterion: leave it `pending` for
-            review or mark it `rejected`.
+        on_fail: A match failing a criterion: leave it `pending` for review or
+            mark it `rejected`.
     """
 
     mode: str = "manual"
+    checks: tuple[str, ...] = ("quality", "geometry")
+    combine: str = "all"
     min_peak_ratio: float = 1.3
     min_score: float = 0.0
     max_pred_px: float = 5.0
@@ -132,7 +152,6 @@ class AcceptPolicy:
     geo_accept_px: float = 1.0
     geo_min_peak_ratio: float = 1.1
     geo_min_markers: int = 4
-    temporal: bool = False
     temporal_neighbours: int = 3
     temporal_px: float = 1.0
     temporal_min_neighbours: int = 2
@@ -142,6 +161,23 @@ class AcceptPolicy:
         """Validate the choices."""
         if self.mode not in _MODES or self.on_fail not in _ON_FAIL:
             raise ValueError(f"mode must be one of {_MODES}, on_fail one of {_ON_FAIL}")
+        if isinstance(self.checks, str):
+            self.checks = tuple(c for c in self.checks.replace(",", " ").split() if c)
+        self.checks = tuple(self.checks)
+        if not self.checks or any(c not in _CHECKS for c in self.checks):
+            raise ValueError(f"checks must be some of {_CHECKS}, got {self.checks!r}")
+        if self.combine not in _COMBINE:
+            raise ValueError(f"combine must be one of {_COMBINE}")
+
+    def plan(self) -> tuple[frozenset[str], str]:
+        """The checks that apply and how they combine, whatever the mode.
+
+        `manual` and `auto` use the fixed set of `auto` (quality and geometry, all
+        must pass); `advanced` uses `checks` and `combine`.
+        """
+        if self.mode == "advanced":
+            return frozenset(self.checks), self.combine
+        return frozenset(("quality", "geometry")), "all"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AcceptPolicy:
@@ -334,28 +370,20 @@ def _decide(
     geo: tuple[float | None, int, int] | None = None,
     temporal: tuple[float | None, int] | None = None,
 ) -> tuple[str, str]:
-    """Status and reasons (hints) of a successful match.
+    """Status and reasons (hints) of a successful match, by the policy's checks.
 
     `n_drift` is the number of points the drift agreed with (series mode),
     `back_px` the distance of the back match from the reference point (block
     mode, if computed). `geo` (series mode) is the check against the transform of
     the other points: the distance [px] from the position it predicts (None if it
     could not be fitted), how many other points agree with it, and how many others
-    there are (`series.leave_one_out`). When it is there it replaces `n_drift` and
-    the distance from the drift, which included the point itself.
-
-    `temporal` (series, `quality_geometry` with `AcceptPolicy.temporal`) is the
-    deviation [px] of the match from the same point's offset in its neighbours in
-    time and how many neighbours there are.
-
-    With the `quality` mode no geometry is used at all: only the peak ratio, the
-    score and the refinement flags decide.
+    there are (`series.leave_one_out`). `temporal` is the deviation [px] of the
+    match from the same point's offset in its neighbours in time and how many
+    neighbours there are. See `AcceptPolicy` for how the checks combine.
     """
-    if policy.mode == "quality":
-        status, n_drift, back_px, geo = ImageStatus(), None, None, None
-    quality = []  # peak ratio and score: how good the match looks
-    reasons = []
-    geo_reasons = []  # agreement with the other points
+    checks, combine = policy.plan()
+    quality: list[str] = []  # peak ratio and score: how good the match looks
+    hard: list[str] = []  # criteria that always keep a match from being accepted
     if not result.peak_ratio >= policy.min_peak_ratio:
         quality.append(
             f"peak ratio {result.peak_ratio:.2f} below {policy.min_peak_ratio:g}"
@@ -363,109 +391,113 @@ def _decide(
     if policy.min_score > 0 and not result.score >= policy.min_score:
         quality.append(f"score {result.score:.2f} below {policy.min_score:g}")
     assert result.uv is not None
-    if status.source in ("triangulated", "world") and status.predicted is not None:
-        d = math.dist(result.uv, status.predicted)
-        if d > policy.max_pred_px:
-            reasons.append(
-                f"{d:.1f} px from the prediction (limit {policy.max_pred_px:g})"
-            )
-    elif status.source == "depth" and status.epipolar:
-        d = _polyline_distance(result.uv, status.epipolar)
-        if d > policy.max_epipolar_px:
-            reasons.append(
-                f"{d:.1f} px from the epipolar curve (limit {policy.max_epipolar_px:g})"
-            )
-    # the check counts only if two of the others agree with each other: otherwise the
-    # transform of the others is a guess (which of them is wrong?) and the earlier
-    # check against the drift of all points is kept
+    if policy.mode != "advanced":  # block mode: the orientation checks the position
+        if status.source in ("triangulated", "world") and status.predicted is not None:
+            d = math.dist(result.uv, status.predicted)
+            if d > policy.max_pred_px:
+                hard.append(
+                    f"{d:.1f} px from the prediction (limit {policy.max_pred_px:g})"
+                )
+        elif status.source == "depth" and status.epipolar:
+            d = _polyline_distance(result.uv, status.epipolar)
+            if d > policy.max_epipolar_px:
+                hard.append(
+                    f"{d:.1f} px from the epipolar curve "
+                    f"(limit {policy.max_epipolar_px:g})"
+                )
+        if policy.max_back_px > 0:
+            if back_px is None:
+                hard.append("back match failed")
+            elif back_px > policy.max_back_px:
+                hard.append(
+                    f"back match {back_px:.1f} px from the reference point "
+                    f"(limit {policy.max_back_px:g})"
+                )
+    hard += [f"flag {f}" for f in result.flags if f in ("ecc_failed", "refine_failed")]
+
+    # the geometric checks (series): the verdict is agree / neutral / disagree, or None
+    verdict: str | None = None
+    what = ""
+    geo_reasons: list[str] = []
+    notes: list[str] = []
+    n_markers = geo[2] + 1 if geo is not None else 1
     verified = geo is not None and geo[0] is not None and geo[1] >= 2
-    geo_d = geo[0] if geo is not None and geo[0] is not None else math.inf
-    if verified:
-        assert geo is not None
-        if geo_d > policy.max_consensus_px:
-            geo_reasons.append(
-                f"{geo_d:.1f} px from the transform of the other points "
-                f"(limit {policy.max_consensus_px:g})"
-            )
-        if geo[1] < policy.min_drift_points:
-            geo_reasons.append(
-                f"{geo[1]} other points agree with the transform, "
-                f"{policy.min_drift_points} required"
-            )
-    elif status.source == "series" and status.predicted is not None:
-        d = math.dist(result.uv, status.predicted)
-        if d > policy.max_consensus_px:
-            geo_reasons.append(
-                f"{d:.1f} px from the drift of the other points "
-                f"(limit {policy.max_consensus_px:g})"
-            )
-    if policy.max_back_px > 0 and policy.mode != "quality":
-        if back_px is None:
-            reasons.append("back match failed")
-        elif back_px > policy.max_back_px:
-            reasons.append(
-                f"back match {back_px:.1f} px from the reference point "
-                f"(limit {policy.max_back_px:g})"
-            )
-    if not verified and n_drift is not None and n_drift < policy.min_drift_points:
-        geo_reasons.append(
-            f"drift agrees with {n_drift} points, {policy.min_drift_points} required"
-        )
-    reasons += [
-        f"flag {f}" for f in result.flags if f in ("ecc_failed", "refine_failed")
-    ]
-    note = ""
-    if policy.mode == "quality_geometry" and (
-        geo is not None or status.source == "series" or temporal is not None
-    ):
-        n_markers = geo[2] + 1 if geo is not None else 1
-        static_ok = verified and geo is not None and n_markers >= policy.geo_min_markers
-        time_ok = (
-            policy.temporal
+    if "temporal" in checks or "geometry" in checks:
+        dev: float | None = None
+        agree_px = policy.geo_accept_px
+        if (
+            "temporal" in checks
             and temporal is not None
             and temporal[0] is not None
             and temporal[1] >= policy.temporal_min_neighbours
-        )
-        if time_ok or static_ok:
-            if time_ok:
-                assert temporal is not None and temporal[0] is not None
-                dev, agree_px = temporal[0], policy.temporal_px
-                what = f"{dev:.1f} px from the same point in its neighbours in time"
-                # the point's own history decides: it replaces the static verdict
-                geo_reasons = (
-                    [f"{what} (limit {policy.max_consensus_px:g})"]
-                    if dev > policy.max_consensus_px
-                    else []
-                )
-            else:
-                dev, agree_px = geo_d, policy.geo_accept_px
-                what = f"{dev:.1f} px from the other points"
-            score_ok = policy.min_score <= 0 or result.score >= policy.min_score
-            if (
-                dev <= agree_px
-                and result.peak_ratio >= policy.geo_min_peak_ratio
-                and score_ok
-                and not reasons
-            ):
-                return "accepted", f"by geometry: {what}" if quality else ""
-            if dev > policy.max_consensus_px and quality:
-                return "rejected", "; ".join(quality + geo_reasons + reasons)
-        else:
-            why = (
-                f"{n_markers} markers in the image, {policy.geo_min_markers} needed"
-                if n_markers < policy.geo_min_markers
-                else "fewer than two of the other points agree with each other"
+        ):
+            dev, agree_px = temporal[0], policy.temporal_px
+            what = f"{dev:.1f} px from the same point in its neighbours in time"
+        elif "temporal" in checks:
+            notes.append(
+                "temporal check not available (needs one other marker and "
+                f"{policy.temporal_min_neighbours} neighbours in time)"
             )
-            note = f"geometry not checked: {why}"
-            if policy.temporal:
-                note += "; temporal check not available (needs one other marker and "
-                note += f"{policy.temporal_min_neighbours} neighbours in time)"
-    all_reasons = quality + geo_reasons + reasons
+        if dev is None and "geometry" in checks:
+            if n_markers < policy.geo_min_markers:
+                notes.append(
+                    f"geometry not checked: {n_markers} markers in the image, "
+                    f"{policy.geo_min_markers} needed"
+                )
+            elif verified and geo is not None and geo[0] is not None:
+                dev = geo[0]
+                what = f"{dev:.1f} px from the transform of the other points"
+            elif status.source == "series" and status.predicted is not None:
+                # the other points disagree among themselves: the drift of all the
+                # points, the point itself included, is the only guide
+                d = math.dist(result.uv, status.predicted)
+                what = f"{d:.1f} px from the drift of the other points"
+                verdict = "disagree" if d > policy.max_consensus_px else "neutral"
+                if verdict == "disagree":
+                    geo_reasons.append(f"{what} (limit {policy.max_consensus_px:g})")
+                if n_drift is not None and n_drift < policy.min_drift_points:
+                    verdict = "disagree"
+                    geo_reasons.append(
+                        f"drift agrees with {n_drift} points, "
+                        f"{policy.min_drift_points} required"
+                    )
+            else:
+                notes.append(
+                    "geometry not checked: fewer than two of the other points "
+                    "agree with each other"
+                )
+        if dev is not None:
+            verdict = (
+                "disagree"
+                if dev > policy.max_consensus_px
+                else "agree"
+                if dev <= agree_px
+                else "neutral"
+            )
+            if verdict == "disagree":
+                geo_reasons.append(f"{what} (limit {policy.max_consensus_px:g})")
+
+    q: bool | None = (not quality) if "quality" in checks else None
+    hints = quality + geo_reasons + hard
     if policy.mode == "manual":
-        return "pending", "; ".join(all_reasons)
-    if not all_reasons:
+        return "pending", "; ".join(hints)
+    if q is None and verdict is None:
+        q = not quality  # nothing else can decide: the quality thresholds do
+    plain = q is not False and verdict != "disagree" and not hard
+    if plain:
         return "accepted", ""
-    return policy.on_fail, "; ".join([*all_reasons, note] if note else all_reasons)
+    if combine == "rescue":
+        score_ok = policy.min_score <= 0 or result.score >= policy.min_score
+        if (
+            verdict == "agree"
+            and result.peak_ratio >= policy.geo_min_peak_ratio
+            and score_ok
+            and not hard
+        ):
+            return "accepted", f"by geometry: {what}"
+        if verdict == "disagree" and q is not True:
+            return "rejected", "; ".join(hints)
+    return policy.on_fail, "; ".join([*hints, *notes])
 
 
 def _record(
@@ -675,11 +707,15 @@ def match_points(
     )  # fmt: skip
     logger.debug("parameters: %s", params)
     logger.debug("policy: %s", policy)
-    if mode == "block" and policy.mode == "quality_geometry":
+    if (
+        mode == "block"
+        and policy.mode == "advanced"
+        and ({"geometry", "temporal"} & set(policy.checks))
+    ):
         raise ValueError(
-            "the quality_geometry policy compares matches with the transformation and "
-            "the history of the points, so it is for series mode; in block mode use "
-            "auto, quality or manual"
+            "the geometry and temporal checks compare matches with the transformation "
+            "and the history of the points, so they are for series mode; in block "
+            "mode use auto, manual, or an advanced policy with the quality check only"
         )
     if mode == "series":
         _match_series(
@@ -843,8 +879,9 @@ def _match_series(
     cancel: Callable[[], bool] | None = None,
 ) -> None:
     """Series mode of `match_points`."""
-    if not use_transform and policy.mode in ("auto", "quality_geometry"):
-        policy = replace(policy, mode="quality")  # nothing to check the geometry with
+    if not use_transform and policy.mode != "manual":
+        # no transformation: nothing to check the geometry with, quality decides
+        policy = replace(policy, mode="advanced", checks=("quality",), combine="all")
     names = [im.name for im in list_images(project)]
     wide = replace(params, search_radius=series_radius)
     local = replace(params, search_radius=local_radius)
@@ -976,7 +1013,7 @@ def _match_series(
                 # (robustly) from the pairs measured and the matches found in this image
                 support_ratio = (
                     policy.geo_min_peak_ratio
-                    if policy.mode == "quality_geometry"
+                    if policy.mode == "advanced" and policy.combine == "rescue"
                     else policy.min_peak_ratio
                 )
                 samples = list(known.get(ref, []))
@@ -996,7 +1033,7 @@ def _match_series(
                         project.drift_model,
                         project.drift_robust,
                     )
-                    if use_transform and policy.mode != "quality"
+                    if use_transform and {"geometry", "temporal"} & policy.plan()[0]
                     else [None] * len(samples)
                 )
                 geo_of = {o: c for o, c in zip(owners, checks, strict=True) if o and c}
@@ -1017,9 +1054,7 @@ def _match_series(
                         _temporal_deviation(
                             project, label, ref, target, members, check.offset, policy
                         )
-                        if check is not None
-                        and policy.mode == "quality_geometry"
-                        and policy.temporal
+                        if check is not None and "temporal" in policy.plan()[0]
                         else None
                     )
                     decision, reason = (

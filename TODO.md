@@ -2,6 +2,9 @@
 
 What I have to finish soon. Everything else is in [ROADMAP.md](ROADMAP.md).
 
+0. **Transformation from image features** (plan written, waiting for the answers to its open
+   questions): [PLAN_FEATURE_COREGISTRATION.md](plans/PLAN_FEATURE_COREGISTRATION.md).
+
 1. **Smaller stored transforms.** The project file grew (815 KB vs 596 KB for Belvedere)
    because every image stores a 3x3 matrix. Write them compactly or not at all
    ([PLAN_COREGISTRATION.md](plans/PLAN_COREGISTRATION.md), "Implementation notes").

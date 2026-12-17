@@ -470,6 +470,10 @@ button.layout.on, button.layout[aria-pressed="true"] { background: var(--accent)
 .setting-help.bad { color: #f0a030; }
 #policy-thresholds .setting-label, #policy-thresholds .setting-help { display: block; }
 #policy-thresholds .setting-label { margin-top: 10px; }
+.setting-stack { display: flex; flex-direction: column; gap: 16px; }
+#policy-thresholds { grid-column: 1 / -1; border-top: 1px solid var(--control-border); padding-top: 12px; }
+.adv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 20px; align-items: start; margin-top: 8px; }
+.adv-grid > div > .setting-label:first-child, .adv-grid > div > .setting-help:first-child { margin-top: 0; }
 #policy-thresholds > .setting-label { margin-top: 0; }
 .setting select, .setting input:not([type=checkbox]) { width: 100%; max-width: 420px; }
 .setting[hidden] { display: none; }

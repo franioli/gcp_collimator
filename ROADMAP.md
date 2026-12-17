@@ -22,7 +22,7 @@ In the order of [TODO.md](TODO.md).
 
 | Topic | What is left | Plan |
 |---|---|---|
-| Coregistration | polish: faster exhaustive fit with 15+ markers (vectorise the hypotheses), "advance to the next" after a hand correction, check the method references in the docs | [PLAN_COREGISTRATION.md](plans/PLAN_COREGISTRATION.md) |
+| Coregistration | **transformation from image features** with a stable-area mask and a Transformation settings tab ([plan](plans/PLAN_FEATURE_COREGISTRATION.md)); polish: faster exhaustive fit with 15+ markers (vectorise the hypotheses), "advance to the next" after a hand correction, check the method references in the docs | [PLAN_COREGISTRATION.md](plans/PLAN_COREGISTRATION.md) |
 | Template matching | warp plane per point, re-triangulation, real-data validation, wide-baseline pairs | [PLAN_MATCHING.md](plans/PLAN_MATCHING.md) |
 | Series | parallel matching (threads, same results whatever the count) | [PLAN_SERIES.md](plans/PLAN_SERIES.md) |
 | Other software | OpenDroneMap, Ames Stereo Pipeline, MicMac v2; check points per format | [PLAN_FORMATS.md](plans/PLAN_FORMATS.md) |
