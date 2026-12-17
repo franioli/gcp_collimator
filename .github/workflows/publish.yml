@@ -1,19 +1,23 @@
-# Build, test and publish gnsskit to PyPI when a GitHub release is published.
+# On every version tag (v*): test, build, publish to PyPI and create the GitHub release.
 # Uses PyPI Trusted Publishing: no token is stored; PyPI trusts this workflow
-# (configured once on pypi.org -> gnsskit -> Settings -> Publishing, environment "pypi").
-name: Publish to PyPI
+# (configured once on pypi.org -> gcp-collimator -> Settings -> Publishing, workflow
+# "publish.yml", environment "pypi").
+#
+# Release: `uv version --bump minor`, commit, `git tag -a vX.Y.Z -m "..."`,
+# `git push origin main vX.Y.Z`.
+name: Release (PyPI + GitHub)
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write # needed by Trusted Publishing
-      contents: read
+      contents: write # needed to create the GitHub release
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3 # no moving major tag: update the full version
@@ -32,5 +36,16 @@ jobs:
       - name: Build
         run: uv build
 
-      - name: Publish
-        run: uv publish
+      # --check-url skips files already on PyPI, so a re-run after a failed release step works
+      - name: Publish to PyPI
+        run: uv publish --check-url https://pypi.org/simple/
+
+      # A pre-release (1.0.0rc1, 0.3.0.dev1, ...) is marked as such on GitHub
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then :; else flags="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" --generate-notes $flags
