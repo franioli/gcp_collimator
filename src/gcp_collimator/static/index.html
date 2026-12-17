@@ -12,7 +12,7 @@
     <button type="button" class="rail-btn" data-view="matching" id="rail-matching" aria-pressed="false" title="Series: template matching and review, one series at a time" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg><span>Match</span><span id="rail-pending" class="rail-badge" hidden></span></button>
     <button type="button" class="rail-btn" data-view="export" aria-pressed="false" title="Export points, quality report and images"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>Export</span></button>
     <div class="rail-spacer"></div>
-    <button type="button" class="rail-btn" id="btn-settings" title="Settings: project, viewer, display, matching"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
+    <button type="button" class="rail-btn" id="btn-settings" title="Settings: project, viewer, display, matching"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Settings</span></button>
     <button type="button" class="rail-btn" id="btn-help" title="Help: quick start, colours and keyboard shortcuts (?)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg><span>Help</span></button>
   </nav>
   <aside id="sidebar" data-block="side-panel" aria-label="Side panel">
@@ -124,9 +124,13 @@
         measured: templates are cut there.</p>
     </section>
     <section id="match-section" data-block="match-options" aria-labelledby="h-match">
-      <h2 id="h-match">Template matching</h2>
-      <p class="muted small"><b>R</b> finds the active point in the current image. Method, policy,
-        warp and the other options are in <a href="#" id="link-match-options">Settings → Matching</a>.</p>
+      <div class="section-head">
+        <h2 id="h-match">Template matching</h2>
+        <button type="button" id="btn-match-settings" class="icon-btn" aria-label="Matching settings" title="Matching settings: method, masks, review policy, bank, warp, band">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        </button>
+      </div>
+      <p class="muted small"><b>R</b> finds the active point in the current image. The wrench button sets how matching works.</p>
       <div id="match-actions" class="buttons">
         <button id="btn-match-series" type="button" title="Match the selected points (or the active point) in every image of this series">Match selected…</button>
         <button id="btn-match-all" type="button" class="secondary" title="Match every point that is measured in this series in all its images">Match all measured…</button>
@@ -563,55 +567,77 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         </section>
         <section data-panel="matching" hidden>
           <h4>Template matching</h4>
-          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session. Defaults suit most cases.</p>
-          <div class="settings-grid">
-            <label class="setting"><span class="setting-label">Method</span>
-              <select id="match-preset">
-                <option value="robust">robust (default)</option>
-                <option value="zncc">zncc: plain correlation</option>
-                <option value="oc">oc: orientation correlation</option>
-              </select>
-              <span class="setting-help">robust: best of two similarity measures, refined on locally normalised intensities; oc copes with lighting changes.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Match policy</span>
-              <select id="match-policy">
-                <option value="manual">manual: review all</option>
-                <option value="auto">auto: accept passing</option>
-              </select>
-              <span class="setting-help">For <i>Match series…</i>; <b>R</b> is always manual.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Rejected before</span>
-              <select id="match-rejected">
-                <option value="skip">skip those images</option>
-                <option value="again">match again</option>
-              </select>
-              <span class="setting-help">Images where you rejected a match of the point in an earlier run.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Template warp</span>
-              <select id="match-warp">
-                <option value="none">none</option>
-                <option value="facing">facing the reference camera</option>
-                <option value="bisector">halfway between the cameras</option>
-                <option value="vertical">vertical (georeferenced)</option>
-              </select>
-              <span class="setting-help">Oriented images, oblique or wide-baseline views: resample the template with a local plane. A wrong plane fails like no warp.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Search band [px]</span>
-              <input type="number" id="match-band" min="0.5" step="0.5" value="4">
-              <span class="setting-help">One measurement only: distance from the epipolar curve. 15-40 px if the orientation is rough.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Back-check limit [px]</span>
-              <input type="number" id="match-back" min="0" step="0.5" value="0">
-              <span class="setting-help">The match is searched back in the reference image and must land this close to the original point. 0: off.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Template bank (series)</span>
-              <input type="number" id="match-bank" min="0" step="1" value="0">
-              <span class="setting-help">Also try the templates of this many nearest epochs and keep the best score.</span>
-            </label>
-            <label class="setting"><span class="setting-label">Masks folder</span>
-              <input type="text" id="match-masks" placeholder="(none)">
-              <span class="setting-help">On the machine running the app: one .png per image, same relative path; black pixels are not used.</span>
-            </label>
+          <p class="muted small">Used by <b>R</b> and <i>Match series…</i>; kept for this session. Defaults suit most cases. A group for one kind of project is grayed out when it does not apply to this one.</p>
+
+          <div class="settings-group">
+            <h5 class="settings-group-title">Matcher</h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Method</span>
+                <select id="match-preset">
+                  <option value="robust">robust (default)</option>
+                  <option value="zncc">zncc: plain correlation</option>
+                  <option value="oc">oc: orientation correlation</option>
+                </select>
+                <span class="setting-help">robust: best of two similarity measures, refined on locally normalised intensities; oc copes with lighting changes.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Masks folder</span>
+                <input type="text" id="match-masks" placeholder="(none)">
+                <span class="setting-help">On the machine running the app: one .png per image, same relative path; black pixels are not used.</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <h5 class="settings-group-title">Review</h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Match policy</span>
+                <select id="match-policy">
+                  <option value="manual">manual: review all</option>
+                  <option value="auto">auto: accept passing</option>
+                </select>
+                <span class="setting-help">For <i>Match series…</i>; <b>R</b> is always manual.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Rejected before</span>
+                <select id="match-rejected">
+                  <option value="skip">skip those images</option>
+                  <option value="again">match again</option>
+                </select>
+                <span class="setting-help">Images where you rejected a match of the point in an earlier run.</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-group" data-applies="series">
+            <h5 class="settings-group-title">Series projects <span class="setting-tag">fixed camera over time</span></h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Template bank</span>
+                <input type="number" id="match-bank" min="0" step="1" value="0">
+                <span class="setting-help">By default the template is cut in the master only. With N, the templates of the N nearest other images where the point is already marked (before or after) are tried too, and the best score wins. For scenes that change (snow, shadows). A run takes about N+1 times as long. 0: master only. Details: matching guide, template bank.</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-group" data-applies="block">
+            <h5 class="settings-group-title">Block mode <span class="setting-tag">oriented images</span></h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Template warp</span>
+                <select id="match-warp">
+                  <option value="none">none</option>
+                  <option value="facing">facing the reference camera</option>
+                  <option value="bisector">halfway between the cameras</option>
+                  <option value="vertical">vertical (georeferenced)</option>
+                </select>
+                <span class="setting-help">Oblique or wide-baseline views: resample the template with a local plane. A wrong plane fails like no warp.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Search band [px]</span>
+                <input type="number" id="match-band" min="0.5" step="0.5" value="4">
+                <span class="setting-help">One measurement only: distance from the epipolar curve. 15-40 px if the orientation is rough.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Back-check limit [px]</span>
+                <input type="number" id="match-back" min="0" step="0.5" value="0">
+                <span class="setting-help">The match is searched back in the reference image and must land this close to the original point. 0: off.</span>
+              </label>
+            </div>
           </div>
         </section>
       </div>

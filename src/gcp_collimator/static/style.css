@@ -528,3 +528,13 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 .export-column .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .export-column.off code { color: #777; }
 .export-move { padding: 0 6px; line-height: 16px; }
+.setting-tag { margin-left: 6px; padding: 0 6px; border: 1px solid #555; border-radius: 8px; font-size: 10px; font-weight: normal; text-transform: none; letter-spacing: 0; color: #aaa; }
+[data-applies].na { opacity: .5; }
+.setting-na { color: #d9a400; }
+.section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.section-head h2 { margin: 0; }
+.icon-btn { padding: 2px 6px; background: transparent; border: 1px solid #3a3a3d; }
+.icon-btn .ico { width: 16px; height: 16px; }
+.settings-group { margin: 0 0 14px; padding-top: 8px; border-top: 1px solid #333; }
+.settings-group-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #ddd; text-transform: uppercase; letter-spacing: .03em; }
+.settings-group .setting-na { margin: 0 0 6px; }

@@ -1618,7 +1618,7 @@ for (const b of document.querySelectorAll("#dlg-settings [data-tab]")) b.onclick
 $("settings-close").onclick = () => $("dlg-settings").close();
 $("dlg-settings").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $("btn-settings").onclick = (e) => { e.currentTarget.blur(); showSettings(); };
-$("link-match-options").onclick = (e) => { e.preventDefault(); showSettings("matching"); };
+$("btn-match-settings").onclick = (e) => { e.currentTarget.blur(); showSettings("matching"); };
 
 window.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
@@ -1882,6 +1882,7 @@ async function reloadState() {
   $("crs").value = st.crs || "";
   renderExportButtons();
   S.oriented = st.oriented;
+  renderMatchApplicability();
   S.sources = st.sources;
   S.native = st.native_dialog;
   S.projectPath = st.project_path;
@@ -2840,6 +2841,27 @@ function setScope(key) {
   const first = S.images.find((im) => im.series === key);
   const target = S.series[key].master || (first && first.name);
   if (target) openImage(target).catch((err) => msgError(err));
+}
+
+// Matching options that apply to only one kind of project: block mode needs oriented images,
+// the template bank is for series. The others are grayed out, with the reason.
+function renderMatchApplicability() {
+  for (const row of document.querySelectorAll("#dlg-settings [data-applies]")) {
+    const kind = row.dataset.applies;
+    const applies = kind === "block" ? !!S.oriented : !!S.seriesMode;
+    row.classList.toggle("na", !applies);
+    for (const input of row.querySelectorAll("input, select")) input.disabled = !applies;
+    let note = row.querySelector(".setting-na");
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "muted small setting-na";
+      row.querySelector(".settings-group-title").after(note);
+    }
+    note.hidden = applies;
+    note.textContent = kind === "block"
+      ? "Not used here: no reconstruction is loaded, so there are no oriented images (block mode)."
+      : "Not used here: this is not a series project.";
+  }
 }
 
 // Options of the matching section, as the body of /api/match.

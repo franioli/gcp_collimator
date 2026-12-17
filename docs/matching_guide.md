@@ -104,8 +104,11 @@ To process many points and images at once use the command line.
 
 ### The options panel
 
-*Settings → Matching* (rail at the bottom left) holds the options of **R** and
-*Match series…*; they are kept for the session. While a matching runs, the **Match**
+*Settings → Matching* (rail at the bottom left, or the wrench button in the *Template matching*
+box) holds the options of **R** and *Match series…*; they are kept for the session. They are
+in four groups: **Matcher** (method, masks folder), **Review** (match policy, rejected before),
+**Series projects** (template bank) and **Block mode** (template warp, search band, back-check
+limit). The last two are grayed out, with the reason, when they do not apply to the project. While a matching runs, the **Match**
 panel shows how many point-image pairs are done and a **Cancel** button: it stops after
 the current point and keeps what was matched.
 
@@ -115,9 +118,9 @@ the current point and keeps what was matched.
 | Match policy | `manual` or `auto` (**R** is always manual) | `--policy` |
 | Rejected before | skip or match again the images where you rejected a match | `--retry-rejected` |
 | Template warp | block: resample the template with a local plane (`facing`, `bisector`, `vertical`); `vertical` for the ground of a georeferenced block | `--warp` |
-| Search band | block, one measurement: distance [px] from the epipolar curve (default 4; 15-40 if the orientation is rough) | `--band-px` |
-| Template bank | series: also try the templates of this many nearest epochs, keep the best score (0: reference only) | `--bank` |
-| Back-check limit | block: the match is searched back in the reference image and must land within this distance [px] of the original point (0: off) | `--max-back-px` |
+| Search band | block mode only (needs oriented images), one measurement: distance [px] from the epipolar curve (default 4; 15-40 if the orientation is rough) | `--band-px` |
+| Template bank | series projects only: also try the templates of this many nearest marked images, keep the best score (0: reference only); see [the template bank](#the-template-bank) | `--bank` |
+| Back-check limit | block mode only: the match is searched back in the reference image and must land within this distance [px] of the original point (0: off) | `--max-back-px` |
 | Masks folder | folder **on the machine running the app** with one `.png` per image, same relative path (`a/b.jpg` → `a/b.png`); black pixels of the reference are not used | `--masks` |
 
 ### Run it from the command line
@@ -236,6 +239,53 @@ app on the project first.
 With the policy *auto*, a match is accepted when: peak ratio ≥ 1.3, within 3 px of the
 drift prediction, the drift agrees with at least 1 point, and no refinement step
 failed.
+
+### The template bank
+
+By default the template of a point is cut in one image only, the master, and searched in
+every other epoch. When the scene changes (snow in one image and bare ground in another,
+long shadows at another hour) that one template may not look like the marker any more, and
+the match is weak or wrong. The **template bank** gives the search more templates to choose
+from.
+
+With a bank of N (*Settings → Matching → Template bank*, `--bank N`), for each image being
+matched the program tries:
+
+1. the template of the **reference** (the master), always;
+2. plus the templates of up to **N other images** of the series where that point is already
+   marked, by hand or by a match you accepted. Each of these templates is cut at the point's
+   position in *its own* image.
+
+Every template is searched in the target image around the same expected position, and the
+one with the **best score wins**. The winner is stored with the match as its reference, so
+you can tell which image the template came from.
+
+Which other images? The **nearest to the target in the list of the series' images**, on
+both sides: the images before and after it, counted in images (the list is sorted by file
+name, which carries the timestamp), not in hours. The reference and the target itself are
+left out; images where the point is not marked are skipped. Example, N = 2, a series of ten
+images, the point marked in 01 (the master), 03, 04, 06 and 08, matching image 05:
+
+```
+image:    01   02   03   04   [05]  06   07   08   09   10
+marked:   M    .    x    x    ?     x    .    x    .    .
+templates tried for 05:  01 (master) + 04 + 06   (03 and 08 are further away)
+```
+
+When two images are equally near, the earlier name goes first.
+
+Things to know:
+
+- The bank works in the **local search** (step 3 above). The wide search and the drift fit
+  use the reference template only.
+- It grows as you work: the matches you accept become templates for the next run, so it
+  helps most after a first pass has been reviewed.
+- Masks apply to the template of each image of the bank, as to the master's.
+- It costs time: each point-image pair is searched N + 1 times, so a run takes about
+  N + 1 times as long.
+- Use it when the appearance changes over the series. For a stable scene the master alone is
+  enough. The values to try are small, 2 or 3 as a first guess; this is a suggestion, not a
+  calibrated default (the bank has only been tested on synthetic data so far).
 
 ### Tips
 
