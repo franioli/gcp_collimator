@@ -2246,6 +2246,7 @@ function columnPicker(o, key) {
       const what = document.createElement("span");
       what.className = "muted";
       what.textContent = info[name] || "";
+      what.title = info[name] || "";
       label.append(check, code, what);
       const move = (delta, text) => {
         const b = document.createElement("button");
@@ -2677,7 +2678,13 @@ function driftShift(im) {
 function epochValue(im, key) {
   if (key === "markers") return im.measured;
   if (key === "pending") return im.pending;
+  if (key === "score") return im.score;
+  if (key === "ratio") return im.ratio;
   if (key === "drift") { const s = driftShift(im); return s ? s.size : null; }
+  if (key === "dx" || key === "dy") { const s = driftShift(im); return s ? s[key] : null; }
+  if (key === "model") return im.drift ? im.drift.kind : null;
+  if (key === "pts") return im.drift ? im.drift.n_inliers : null;
+  if (key === "rms") return im.drift ? im.drift.rms_px : null;
   return im.name;
 }
 
@@ -2716,17 +2723,23 @@ function renderScopeEpochs() {
   for (const im of sortedEpochs()) {
     const tr = document.createElement("tr");
     tr.className = (im.name === current ? "active " : "") + (chosen.has(im.name) ? "sel" : "");
-    const name = im.name.split("/").pop().replace(/\.[^.]+$/, "") + (im.name === d.master ? " (M)" : "");
+    const mark = im.name === d.master ? " (M)" : !d.master && im.name === d.reference ? " (ref)" : "";
+    const name = im.name.split("/").pop().replace(/\.[^.]+$/, "") + mark;
     cell(tr, name, "name").title = im.name;
     cell(tr, im.measured || "", "num " + (im.measured ? "" : "muted"));
     cell(tr, im.pending || "", "num " + (im.pending ? "pending" : "muted"));
+    cell(tr, fmt(im.score, 2), "num").title = "lowest match score in this image";
+    cell(tr, fmt(im.ratio, 2), "num").title = "lowest peak ratio in this image";
+    // the drift from the master, one cell per piece of information
     const dr = im.drift;
     const shift = driftShift(im);
-    let text = "";
-    if (dr && shift) {
-      text = `${dr.kind} ${shift.dx >= 0 ? "+" : ""}${fmt(shift.dx, 1)}, ${shift.dy >= 0 ? "+" : ""}${fmt(shift.dy, 1)} px · ${dr.n_inliers}/${dr.n} pts · rms ${fmt(dr.rms_px, 1)}`;
-    }
-    cell(tr, text, "small muted").title = "shift of the image centre from the master (px), points the fit agrees with, rms of the fit residuals (0 with one point: nothing to disagree with)";
+    const signed = (v) => (v == null ? "" : (v >= 0 ? "+" : "") + fmt(v, 1));
+    cell(tr, dr ? dr.kind : "", "small muted");
+    cell(tr, shift ? signed(shift.dx) : "", "num");
+    cell(tr, shift ? signed(shift.dy) : "", "num");
+    cell(tr, shift ? fmt(shift.size, 1) : "", "num");
+    cell(tr, dr ? `${dr.n_inliers}/${dr.n}` : "", "num muted");
+    cell(tr, dr ? fmt(dr.rms_px, 2) : "", "num muted");
     tr.onclick = (e) => clickEpoch(e, im.name).catch((err) => msgError(err));
     body.append(tr);
   }

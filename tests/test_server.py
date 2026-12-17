@@ -318,32 +318,42 @@ def test_series_detail_and_epoch_review(tmp_path):
     assert r.status_code == 404
 
 
-def test_series_detail_is_valid_json_without_inliers(tmp_path):
-    from gcp_collimator.project import Drift, Match, Point
+def test_series_detail_drift_scores_and_valid_json(tmp_path):
+    from gcp_collimator.project import Match, Point
 
     for key in ("p2", "p3"):
         (tmp_path / key).mkdir()
-        for i in range(2):
+        for i in range(3):
             Image.new("RGB", (40, 30)).save(tmp_path / key / f"{i}.jpg")
     project = Project()
     project.sources.image_dir = tmp_path
-    project.series_masters["p2"] = "p2/0.jpg"
-    # a drift that no pair agrees with: its rms is NaN
-    project.drift["p2/1.jpg"] = {
-        "p2/0.jpg": Drift(
-            "translation", [1.0, 0, 0, 0, 1, 0, 0, 0, 1], 1, 0, float("nan")
-        )
-    }
-    project.points["A"] = Point("A")
-    project.points["A"].matches["p2/1.jpg"] = Match(
-        uv=(1.0, 1.0), status="pending", peak_ratio=float("nan")
+    # two markers seen in the first and in the second image, shifted by (+5, -2);
+    # no master: the first image with a marker is the reference
+    for label, (x, y) in {"A": (10.0, 10.0), "B": (20.0, 15.0)}.items():
+        point = project.points[label] = Point(label)
+        point.observations["p2/0.jpg"] = (x, y)
+        point.observations["p2/1.jpg"] = (x + 5, y - 2)
+    # a match with no peak ratio (NaN is not valid JSON) and one with both values
+    project.points["A"].matches["p2/2.jpg"] = Match(
+        uv=(1.0, 1.0), status="pending", score=0.7, peak_ratio=float("nan")
+    )
+    project.points["B"].matches["p2/2.jpg"] = Match(
+        uv=(1.0, 1.0), status="pending", score=0.9, peak_ratio=1.8
     )
     client = create_app(Session(project, tmp_path / "p.json")).test_client()
     r = client.get("/api/series/p2")
     assert b"NaN" not in r.get_data()
-    assert r.get_json()["pending"][0]["peak_ratio"] is None
-    drift = next(i for i in r.get_json()["images"] if i["name"] == "p2/1.jpg")["drift"]
-    assert drift["rms_px"] is None and drift["n_inliers"] == 0
+    got = r.get_json()
+    assert got["reference"] == "p2/0.jpg" and got["master"] is None
+    rows = {i["name"]: i for i in got["images"]}
+    drift = rows["p2/1.jpg"]["drift"]
+    assert drift["kind"] == "translation" and drift["n"] == 2
+    assert drift["matrix"][2:6:3] == [5.0, -2.0]  # tx, ty
+    assert rows["p2/0.jpg"]["drift"] is None  # the reference itself
+    assert rows["p2/2.jpg"]["drift"] is None  # no marker measured there
+    # the weakest match of the image; the missing ratio is ignored
+    assert rows["p2/2.jpg"]["score"] == 0.7 and rows["p2/2.jpg"]["ratio"] == 1.8
+    assert rows["p2/1.jpg"]["score"] is None  # measured by hand: no score
 
 
 def test_world_coordinates_edit_without_reconstruction(tmp_path):
@@ -477,3 +487,19 @@ def test_save_dialog_offers_the_format_extension(monkeypatch):
     assert "*.xml|XML file" in xml
     default = native_dialog._command(Path("/tmp/a.csv"), "Export", "save")
     assert "*.csv|CSV file" in default
+
+
+def test_open_project_from_a_newer_version_is_refused(tmp_path):
+    import json
+
+    other = tmp_path / "newer.json"
+    other.write_text(
+        json.dumps(
+            {"version": 1, "app_version": "999.0.0", "sources": {}, "points": {}}
+        )
+    )
+    client = create_app(Session(Project(), tmp_path / "p.json")).test_client()
+    r = client.post("/api/project/open", json={"path": str(other)})
+    assert r.status_code == 400
+    assert "999.0.0" in r.get_json()["error"] and "newer" in r.get_json()["error"]
+    assert not (tmp_path / "newer.json.bak").exists()  # nothing was backed up or saved

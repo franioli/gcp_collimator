@@ -28,6 +28,7 @@ from .log import ENV_LEVEL, LEVELS, setup_logging
 from .project import (
     CSV_STYLES,
     Project,
+    ProjectVersionError,
     backup_project,
     export_csv,
     load_project,
@@ -267,7 +268,10 @@ def _match_command(argv: list[str]) -> None:
     setup_logging(args.log_level, str(args.log_file) if args.log_file else None)
     if not args.project.is_file():
         sys.exit(f"no such project: {args.project}")
-    project = load_project(args.project)
+    try:
+        project = load_project(args.project)
+    except ProjectVersionError as err:
+        sys.exit(str(err))
     backup_project(args.project)
     policy = AcceptPolicy(
         mode=args.policy,
@@ -339,7 +343,10 @@ def main(argv: list[str] | None = None) -> None:
         args.project = Path("collimation.json")
 
     if args.project.exists():
-        project = load_project(args.project)
+        try:
+            project = load_project(args.project)
+        except ProjectVersionError as err:
+            sys.exit(str(err))
         backup_project(args.project)
     else:
         project = Project()

@@ -154,13 +154,21 @@
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
       <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
+      <p class="muted small">The last six columns are the <b>drift from the master</b> (from the reference image, marked <i>ref</i>, when no master is set): the motion of each image, fitted from the points measured in both. Shifts are in pixels.</p>
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
             <th data-key="name" title="image of the series (M: master); click to open">Image</th>
             <th data-key="markers" class="num" title="points measured in this image (manual measurements and accepted matches)">Markers</th>
             <th data-key="pending" class="num" title="matches waiting for review">Pend.</th>
-            <th data-key="drift" title="shift of the image centre from the master, fitted from the matched points: x, y [px]; then points the fit agrees with, rms">Drift to master</th>
+            <th data-key="score" class="num" title="lowest match score of the points tracked in this image (empty for manual measurements)">Score</th>
+            <th data-key="ratio" class="num" title="lowest peak ratio of the matches in this image: first peak over the second one, higher is more distinct">Ratio</th>
+            <th data-key="model" title="Drift from the master: the model fitted to the motion of the image (translation, similarity or homography; more points allow a richer model)">Model</th>
+            <th data-key="dx" class="num" title="Drift from the master: shift of the image centre in x [px]">dx</th>
+            <th data-key="dy" class="num" title="Drift from the master: shift of the image centre in y [px]">dy</th>
+            <th data-key="drift" class="num" title="Drift from the master: size of the shift of the image centre [px]">Shift</th>
+            <th data-key="pts" class="num" title="Drift from the master: points the fit agrees with / points it used">Pts</th>
+            <th data-key="rms" class="num" title="Drift from the master: rms of the fit residuals of the agreeing points [px] (0 with a single point: nothing to disagree with)">RMS</th>
           </tr></thead>
           <tbody></tbody>
         </table>

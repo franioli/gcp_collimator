@@ -10,10 +10,49 @@ import re
 import shutil
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
 FORMAT_VERSION = 1
+
+
+class ProjectVersionError(ValueError):
+    """The project was written by a newer gcp-collimator than the one running."""
+
+
+def app_version() -> str:
+    """Version of the installed gcp-collimator ("0" when it is not installed)."""
+    try:
+        return version("gcp-collimator")
+    except PackageNotFoundError:
+        return "0"
+
+
+def _release(text: str) -> tuple[int, ...]:
+    """The first three numbers of a version ("0.2.0.dev1" -> (0, 2, 0))."""
+    return tuple(int(n) for n in re.findall(r"\d+", text.split("+")[0])[:3])
+
+
+def check_app_version(data: dict[str, Any], source: str = "this project") -> None:
+    """Refuse a project written by a newer gcp-collimator than the running one.
+
+    An older version does not know the newer fields (masters, matches, ...) and
+    would drop them when it saves the project. Projects without `app_version`
+    (older files) are accepted.
+
+    Raises:
+        ProjectVersionError: The project is from a newer version.
+    """
+    written = data.get("app_version")
+    if written and _release(str(written)) > _release(app_version()):
+        raise ProjectVersionError(
+            f"{source} was written by gcp-collimator {written}, newer than the "
+            f"{app_version()} you are running. Opening it here could lose the "
+            "newer settings when it is saved: update gcp-collimator to open it."
+        )
+
+
 PIXEL_CONVENTION = (
     "colmap: origin at the top-left corner of the top-left pixel, pixel centres at +0.5"
 )
@@ -264,6 +303,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     src = project.sources
     return {
         "version": FORMAT_VERSION,
+        "app_version": app_version(),
         "pixel_convention": PIXEL_CONVENTION,
         "sources": {
             "image_dir": _rel(src.image_dir, base),
@@ -371,7 +411,9 @@ def backup_project(path: Path | str) -> Path:
 def load_project(path: Path | str) -> Project:
     """Read a project JSON file."""
     path = Path(path)
-    return project_from_dict(json.loads(path.read_text()), path.parent)
+    data = json.loads(path.read_text())
+    check_app_version(data, str(path))
+    return project_from_dict(data, path.parent)
 
 
 def _parse_table(text: str) -> list[dict[str, str]]:

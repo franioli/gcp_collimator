@@ -135,3 +135,38 @@ def test_cli_project_type(tmp_path, monkeypatch):
     assert stored() is True
     cli.main([str(path), "--project-type", "auto", "--no-browser"])
     assert stored() == "auto"
+
+
+def test_project_records_the_app_version_and_refuses_a_newer_one(tmp_path):
+    import pytest
+
+    from gcp_collimator.project import (
+        ProjectVersionError,
+        app_version,
+    )
+
+    path = tmp_path / "p.json"
+    save_project(Project(), path)
+    assert json.loads(path.read_text())["app_version"] == app_version()
+    load_project(path)  # the same version opens
+
+    data = json.loads(path.read_text())
+    data["app_version"] = "0.0.1"  # older: fine
+    path.write_text(json.dumps(data))
+    load_project(path)
+    del data["app_version"]  # files from before the field existed: fine
+    path.write_text(json.dumps(data))
+    load_project(path)
+
+    data["app_version"] = "999.2.0.dev1"  # newer: refused, and said why
+    path.write_text(json.dumps(data))
+    with pytest.raises(ProjectVersionError, match=r"999\.2\.0\.dev1.*newer"):
+        load_project(path)
+
+    # a command line refuses before it touches the file or its backup
+    from gcp_collimator import cli
+
+    before = path.read_text()
+    with pytest.raises(SystemExit, match="newer"):
+        cli.main([str(path), "--no-browser"])
+    assert path.read_text() == before and not (tmp_path / "p.json.bak").exists()

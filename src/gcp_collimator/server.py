@@ -51,7 +51,7 @@ from .project import (
 )
 from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
 from .report import report_csv
-from .series import group_series, series_key
+from .series import fit_drift, group_series, series_key
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,21 @@ _HAS_CV2 = importlib.util.find_spec("cv2") is not None
 def json_num(v: float) -> float | None:
     """A number for JSON: NaN and infinities (not valid JSON) become None."""
     return v if v == v and abs(v) != float("inf") else None
+
+
+def _drift_from(points: list[Any], reference: str | None, name: str) -> Any:
+    """Motion of the image `name` from `reference`, fitted from the points in both."""
+    if reference is None or name == reference:
+        return None
+    pairs = [
+        (p.observations[reference], p.observations[name])
+        for p in points
+        if reference in p.observations and name in p.observations
+    ]
+    try:
+        return fit_drift(pairs)
+    except ImportError:  # no OpenCV: the median translation of the first two pairs
+        return fit_drift(pairs[:2])
 
 
 def with_export_extension(path: Path, ext: str) -> Path:
@@ -228,16 +243,28 @@ class Session:
         masters = set(self.project.series_masters.values())
         inside = set(members)
         points = list(self.project.points.values())
+        # drift is measured, not stored: from the points seen in both an image and the
+        # reference, the master or else the first image of the series with a marker
+        reference = master or next(
+            (n for n in members if any(n in p.observations for p in points)), None
+        )
         images = []
         for name in members:
-            drift = (self.project.drift.get(name) or {}).get(master or "")
-            statuses = [p.matches[name].status for p in points if name in p.matches]
+            drift = _drift_from(points, reference, name)
+            matches = [p.matches[name] for p in points if name in p.matches]
+            statuses = [m.status for m in matches]
+            # the weakest of the matches of this image (accepted or waiting for review)
+            used = [m for m in matches if m.status in ("accepted", "pending")]
+            scores = [json_num(m.score) for m in used]
+            ratios = [json_num(m.peak_ratio) for m in used]
             images.append(
                 {
                     "name": name,
                     "measured": sum(name in p.observations for p in points),
                     "pending": statuses.count("pending"),
                     "rejected": statuses.count("rejected"),
+                    "score": min((v for v in scores if v is not None), default=None),
+                    "ratio": min((v for v in ratios if v is not None), default=None),
                     "drift": None
                     if drift is None
                     else {
@@ -277,6 +304,7 @@ class Session:
         return {
             "key": key,
             "master": master,
+            "reference": reference,
             "n": len(members),
             "images": images,
             "points": rows,
