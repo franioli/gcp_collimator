@@ -365,6 +365,9 @@ def _record(
             label, image, decision, result.peak_ratio, result.score, reference,
             f" ({reason})" if reason else "",
         )  # fmt: skip
+        old = point.matches.get(image)
+        if old is not None and old.status == "accepted" and decision != "accepted":
+            point.observations.pop(image, None)  # its measurement was that old match
         point.matches[image] = Match(
             result.uv,
             decision,
@@ -413,6 +416,7 @@ def match_points(
     policy: AcceptPolicy | None = None,
     orientation: Orientation | None = None,
     retry_rejected: bool = False,
+    existing: str = "keep",
     series_radius: int = 60,
     local_radius: int = 8,
     references: Mapping[str, str] | None = None,
@@ -453,7 +457,13 @@ def match_points(
         policy: Accept policy (default: automatic acceptance, for headless
             use; the app passes a manual one).
         orientation: Block mode: orientation backend (default: the project's).
-        retry_rejected: Match again the images where a match was rejected.
+        retry_rejected: Match again the images where a match was rejected (the
+            same as `existing="rejected"`).
+        existing: What to do with the matches already in the project. `keep`:
+            leave the images that have one (accepted or rejected) alone;
+            `rejected`: match the rejected ones again, keep the accepted ones;
+            `all`: match again every image that has a match (accepted, pending or
+            rejected) and replace it. Manual measurements are never replaced.
         series_radius: Series: search radius of the first, wide matching [px].
         local_radius: Series: search radius around the drift prediction [px].
         references: Series: reference image to use for given points.
@@ -496,6 +506,10 @@ def match_points(
     if folder is None or not folder.is_dir():
         raise ValueError("the project has no image folder")
     policy = policy or AcceptPolicy(mode="auto")
+    if existing not in ("keep", "rejected", "all"):
+        raise ValueError("existing must be keep, rejected or all")
+    if retry_rejected and existing == "keep":
+        existing = "rejected"
     masters = set(masters or ()) | set(project.series_masters.values())
     names = [im.name for im in list_images(project)]
     wanted = list(images) if images is not None else names
@@ -511,7 +525,7 @@ def match_points(
     logger.debug("policy: %s", policy)
     if mode == "series":
         _match_series(
-            project, folder, selected, wanted, params, policy, retry_rejected,
+            project, folder, selected, wanted, params, policy, existing,
             series_radius, local_radius, references, masters, report,
             masks_path, bank, progress, cancel,
         )  # fmt: skip
@@ -543,10 +557,11 @@ def match_points(
             if run.stopped():
                 break
             run.step()
-            if name in point.observations:
-                continue  # measured by hand or already accepted
             old = point.matches.get(name)
-            if old is not None and old.status == "rejected" and not retry_rejected:
+            redo = existing == "all" and old is not None and old.status == "accepted"
+            if name in point.observations and not redo:
+                continue  # measured by hand, or an accepted match that is kept
+            if old is not None and old.status == "rejected" and existing == "keep":
                 report.skipped.append((label, name, "rejected before"))
                 continue
             st = status.get(name)
@@ -638,7 +653,7 @@ def _match_series(
     wanted: list[str],
     params: MatchParams,
     policy: AcceptPolicy,
-    retry_rejected: bool,
+    existing: str,
     series_radius: int,
     local_radius: int,
     references: Mapping[str, str] | None,
@@ -696,13 +711,18 @@ def _match_series(
                     continue
                 if ref == target:
                     continue
-                if target in point.observations:  # a known pair: exact drift sample
+                old = point.matches.get(target)
+                redo = (
+                    existing == "all" and old is not None and old.status == "accepted"
+                )
+                if target in point.observations and not redo:
+                    # a known pair: an exact drift sample (measured, or a kept match)
                     pairs.setdefault(ref, []).append(
                         (point.observations[ref], point.observations[target])
                     )
+                    report.skipped.append((label, target, "already measured"))
                     continue
-                old = point.matches.get(target)
-                if old is not None and old.status == "rejected" and not retry_rejected:
+                if old is not None and old.status == "rejected" and existing == "keep":
                     report.skipped.append((label, target, "rejected before"))
                     continue
                 by_ref.setdefault(ref, []).append(label)

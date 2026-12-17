@@ -503,3 +503,12 @@ def test_open_project_from_a_newer_version_is_refused(tmp_path):
     assert r.status_code == 400
     assert "999.0.0" in r.get_json()["error"] and "newer" in r.get_json()["error"]
     assert not (tmp_path / "newer.json.bak").exists()  # nothing was backed up or saved
+
+
+def test_match_request_validates_the_existing_option(tmp_path):
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
+    project = Project()
+    project.sources.image_dir = tmp_path
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    r = client.post("/api/match", json={"mode": "series", "existing": "nope"})
+    assert r.status_code == 400 and "existing" in r.get_json()["error"]

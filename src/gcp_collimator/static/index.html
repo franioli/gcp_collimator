@@ -597,12 +597,13 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
                 </select>
                 <span class="setting-help">For <i>Match series…</i>; <b>R</b> is always manual.</span>
               </label>
-              <label class="setting"><span class="setting-label">Rejected before</span>
-                <select id="match-rejected">
-                  <option value="skip">skip those images</option>
-                  <option value="again">match again</option>
+              <label class="setting"><span class="setting-label">Existing matches</span>
+                <select id="match-existing">
+                  <option value="keep">keep all</option>
+                  <option value="rejected">redo the rejected ones only</option>
+                  <option value="all">redo all, replacing them</option>
                 </select>
-                <span class="setting-help">Images where you rejected a match of the point in an earlier run.</span>
+                <span class="setting-help">Images where the point already has a match from an earlier run. <i>Keep all</i> skips them; <i>redo the rejected</i> searches again where you rejected the match and keeps the accepted ones; <i>redo all</i> replaces every match, accepted, pending or rejected. Your manual measurements are never replaced.</span>
               </label>
             </div>
           </div>

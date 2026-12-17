@@ -2923,9 +2923,18 @@ async function matchActive() {
   const mode = S.seriesMode && key && S.series[key].n > 1 ? "series" : "block";
   await runMatch(
     // an explicit request: rejected matches are proposed again
-    { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" }, retry_rejected: true },
+    { mode, labels: [S.label], images: [pane.name], policy: { mode: "manual" }, existing: "rejected" },
     `matching ${S.label} in ${shortPath(pane.name)}`,
   );
+}
+
+// What the run does with the matches already there, for the confirmation question.
+function existingText() {
+  switch ($("match-existing").value) {
+    case "all": return ". The matches already found there, accepted, pending or rejected, are replaced by new ones.";
+    case "rejected": return ", and so are those with an accepted match. Where you rejected a match, it is searched again.";
+    default: return ", and so are those that already have a match, accepted or rejected.";
+  }
 }
 
 // Matches points in every image of the scope's series: `all` takes every point measured there.
@@ -2942,13 +2951,12 @@ async function matchScope(all) {
   const images = S.images.filter((im) => im.series === key).map((im) => im.name);
   const ok = window.confirm(
     `Match ${labels.length} point${labels.length > 1 ? "s" : ""} in the ${images.length} images of series ${key}?` +
-      " Images where a point is already measured are skipped" +
-      ($("match-rejected").value === "skip" ? ", and so are those where you rejected a match before." : ".") +
+      " Images where a point is measured by hand are skipped" + existingText() +
       " This can take a while on a long series.",
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, retry_rejected: $("match-rejected").value === "again" },
+    { mode: "series", labels, images, policy: { mode: $("match-policy").value }, existing: $("match-existing").value },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }

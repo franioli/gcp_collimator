@@ -817,10 +817,15 @@ def create_app(session: Session) -> Flask:
         `series_radius`, `local_radius`, `masters` (series: images to cut the
         templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
         `policy` (`AcceptPolicy` fields; default manual review) and
-        `retry_rejected`. Stoppable with `/api/match/cancel`; the response then
+        `existing` (`keep`, `rejected` or `all`: what to do with the matches already
+        there, see `match_points`; `retry_rejected` still means `rejected`).
+        Stoppable with `/api/match/cancel`; the response then
         has `cancelled` set and keeps what was matched.
         """
         body = request.get_json(force=True)
+        existing = str(body.get("existing") or "keep")
+        if existing not in ("keep", "rejected", "all"):
+            abort(400, "existing must be keep, rejected or all")
         policy = AcceptPolicy.from_dict({"mode": "manual", **body.get("policy", {})})
         params = params_from_preset(
             str(body.get("preset", "robust")), body.get("search_radius")
@@ -847,6 +852,7 @@ def create_app(session: Session) -> Flask:
                     policy=policy,
                     orientation=session.orientation,
                     retry_rejected=bool(body.get("retry_rejected", False)),
+                    existing=existing,
                     mode=str(body.get("mode", "block")),
                     series_radius=int(body.get("series_radius", 60)),
                     local_radius=int(body.get("local_radius", 8)),

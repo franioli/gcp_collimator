@@ -262,7 +262,19 @@ def _match_command(argv: list[str]) -> None:
         help="auto mode: reject the matches failing a criterion instead of "
         "leaving them pending",
     )
-    p.add_argument("--retry-rejected", action="store_true")
+    p.add_argument(
+        "--existing",
+        choices=("keep", "rejected", "all"),
+        default="keep",
+        help="matches already in the project: keep (skip the images that have one), "
+        "rejected (match the rejected ones again), all (replace every match; manual "
+        "measurements are kept)",
+    )
+    p.add_argument(
+        "--retry-rejected",
+        action="store_true",
+        help="the same as --existing rejected",
+    )
     _log_options(p)
     args = p.parse_args(argv)
     setup_logging(args.log_level, str(args.log_file) if args.log_file else None)
@@ -306,6 +318,7 @@ def _match_command(argv: list[str]) -> None:
             params=params_from_preset(args.preset, args.search_radius),
             policy=policy,
             retry_rejected=args.retry_rejected,
+            existing=args.existing,
             mode=args.mode,
             series_radius=args.series_radius,
             local_radius=args.local_radius,

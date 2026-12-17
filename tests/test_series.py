@@ -487,3 +487,55 @@ def test_template_bank_uses_the_epoch_that_looks_most_like_the_target(tmp_path):
     alone, banked = run(0), run(1)
     assert alone.reference == "cam/e0.png" and banked.reference == "cam/e1.png"
     assert banked.score > alone.score
+
+
+def test_a_second_run_says_that_everything_is_already_measured(scene):
+    first = match_points(scene, mode="series")
+    assert first.count("accepted") == 12
+    again = match_points(scene, mode="series")
+    assert again.outcomes == []  # nothing to match: the points are all there
+    assert any("12 already measured" in line for line in again.summary())
+
+
+def _accepted(project) -> int:
+    return sum(
+        m.status == "accepted"
+        for p in project.points.values()
+        for m in p.matches.values()
+    )
+
+
+def test_existing_matches_keep_redo_rejected_or_redo_all(scene):
+    manual = AcceptPolicy(mode="manual")
+    match_points(scene, mode="series")
+    assert _accepted(scene) == 12
+
+    # keep (the default): the images that have a match are left alone
+    assert match_points(scene, mode="series", existing="keep").outcomes == []
+
+    # redo the rejected only: with none rejected, the accepted ones stay
+    assert match_points(scene, mode="series", existing="rejected").outcomes == []
+    scene.points["P0"].matches["camA/epoch1.png"].status = "rejected"
+    del scene.points["P0"].observations["camA/epoch1.png"]
+    assert match_points(scene, mode="series", existing="keep").outcomes == []
+    again = match_points(scene, mode="series", existing="rejected")
+    assert [(o.label, o.image) for o in again.outcomes] == [("P0", "camA/epoch1.png")]
+    assert _accepted(scene) == 12  # the rejected one is accepted now
+
+    # redo all: every match is searched again and replaced
+    done = match_points(scene, mode="series", existing="all")
+    assert len(done.outcomes) == 12 and _accepted(scene) == 12
+
+    # a replacement that is not accepted gives its measurement back
+    pending = match_points(scene, mode="series", existing="all", policy=manual)
+    assert len(pending.outcomes) == 12 and _accepted(scene) == 0
+    assert "camA/epoch1.png" not in scene.points["P1"].observations
+    assert scene.points["P1"].matches["camA/epoch1.png"].status == "pending"
+
+
+def test_redo_all_never_replaces_a_manual_measurement(scene):
+    true = _moved(POINTS["P0"], MOTIONS["epoch1.png"])
+    scene.points["P0"].observations["camA/epoch1.png"] = true  # measured by hand
+    report = match_points(scene, mode="series", labels=["P0"], existing="all")
+    assert scene.points["P0"].observations["camA/epoch1.png"] == true
+    assert ("P0", "camA/epoch1.png", "already measured") in report.skipped
