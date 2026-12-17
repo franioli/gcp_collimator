@@ -1,4 +1,4 @@
-"""Project file format 2 (PLAN_COREGISTRATION.md section 7)."""
+"""Project file format 2 (plans/PLAN_COREGISTRATION.md section 7)."""
 
 import json
 

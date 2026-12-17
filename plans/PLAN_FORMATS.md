@@ -222,7 +222,7 @@ id lat lon height sigma_x sigma_y sigma_z  img1 col row sigma_col sigma_row  img
   `--datum`. Export refuses unless `project.crs` is geographic; reprojection is
   out of scope.
 - Sigmas: module constants (1.0 m, 1.0 px) until the model has per-point
-  accuracy (`PLAN.md`, "Per-point accuracy").
+  accuracy ([PLAN_ACCURACY.md](PLAN_ACCURACY.md)).
 - Image name: basename. **[unverified]** whether ASP matches a basename against
   a full path given on the command line.
 - Pixel offset -0.5 **[unverified]**.
@@ -285,4 +285,4 @@ To settle per format when it is implemented:
 - Auto-detecting the format from the file contents.
 
 Per-point accuracy (`Point.sigma`) is a feature of the app, not of one format:
-see `PLAN.md`.
+see [ROADMAP.md](../ROADMAP.md).

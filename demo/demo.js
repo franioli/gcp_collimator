@@ -245,10 +245,16 @@ function detail(label) {
 
 // ------------------------------------------------------------- routes
 const DEMO_FORMATS = [
-  { name: "markers-csv", description: "CSV image coordinates: image_name,marker_name,u,v (pycolmap_ba)", can_export: true, can_import: true },
-  { name: "world-csv", description: "CSV world coordinates: marker_name,X,Y,Z (pycolmap_ba)", can_export: true, can_import: true },
-  { name: "metashape-xml", description: "Metashape markers XML: world + image projections (Import Markers; replaces the chunk's markers)", can_export: true, can_import: false },
-  { name: "metashape-txt", description: "Metashape reference text: label X Y Z (Reference pane > Import)", can_export: true, can_import: false },
+  { name: "markers-csv", label: "Image coordinates (CSV)", coords: "image", software: "gcp-collimator", filename: "{stem}_markers.csv", extension: ".csv", needs_crs: false,
+    description: "Image coordinates: image_name, marker_name, u, v, the pycolmap_ba layout",
+    options: [{ name: "sort", label: "Sort by", choices: [["image", "image, then marker"], ["marker", "marker, then image"]], default: "image", kind: "choice", help: "" }],
+    can_export: true, can_import: false },
+  { name: "world-csv", label: "World coordinates (CSV)", coords: "world", software: "gcp-collimator", filename: "{stem}_world.csv", extension: ".csv", needs_crs: false,
+    description: "World coordinates: marker_name, X, Y, Z (pycolmap_ba)", options: [], can_export: true, can_import: false },
+  { name: "metashape-xml", label: "Markers XML (image + world)", coords: "image and world", software: "Metashape", filename: "{stem}_metashape_markers.xml", extension: ".xml", needs_crs: true,
+    description: "Image and world coordinates in one file: Metashape Import Markers (replaces the chunk's markers)", options: [], can_export: true, can_import: false },
+  { name: "metashape-txt", label: "Reference text (world only)", coords: "world", software: "Metashape", filename: "{stem}_metashape_reference.txt", extension: ".txt", needs_crs: false,
+    description: "World coordinates only: Metashape Reference pane > Import", options: [], can_export: true, can_import: false },
 ];
 
 async function route(method, url, body, form) {
@@ -311,15 +317,17 @@ const FILE_STEM = "demo_collimation";
 const WKT = /^\s*(PROJCS|GEOGCS|GEOCCS|COMPD_CS|LOCAL_CS|PROJCRS|GEOGCRS|COMPOUNDCRS|ENGCRS|GEODCRS|BOUNDCRS)\s*\[/;
 const num = (v) => String(v); // repr-like: shortest round-trip
 
-function exportFile(format) {
+function exportFile(format, options = {}) {
   const points = [...DEMO.points.values()];
   const warnings = [];
   if (format === "markers-csv") {
     const rows = ["image_name,marker_name,u,v"];
-    for (const p of points) for (const n of Object.keys(p.observations).sort()) {
-      const o = p.observations[n];
-      rows.push(`${n},${p.label},${o.x.toFixed(3)},${o.y.toFixed(3)}`);
-    }
+    const items = [];
+    for (const p of points) for (const n of Object.keys(p.observations)) items.push([n, p.label, p.observations[n]]);
+    const byImage = (options.sort || "image") === "image";
+    const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    items.sort((a, b) => (byImage ? cmp(a[0], b[0]) || cmp(a[1], b[1]) : cmp(a[1], b[1]) || cmp(a[0], b[0])));
+    for (const [n, label, o] of items) rows.push(`${n},${label},${o.x.toFixed(3)},${o.y.toFixed(3)}`);
     return { name: `${FILE_STEM}_markers.csv`, text: rows.join("\n") + "\n", warnings };
   }
   if (format === "world-csv") {
@@ -425,22 +433,22 @@ window.addEventListener("DOMContentLoaded", () => {
     report.replaceWith(btn);
     btn.onclick = () => { const f = reportFile(); download(f.name, f.text); document.getElementById("st-msg").textContent = `downloaded ${f.name}`; };
   }
-  // replace the app's export handler (it asks the server) with a browser download
-  const old = document.getElementById("btn-export");
-  if (old) {
-    const btn = old.cloneNode(true);
-    old.replaceWith(btn);
-    btn.title = "exports are built in your browser and downloaded: nothing is stored";
-    btn.onclick = () => {
-      const format = document.getElementById("export-format").value;
-      try {
-        const f = exportFile(format);
-        download(f.name, f.text);
-        const note = f.warnings.length ? " - " + f.warnings.join(" ") : "";
-        document.getElementById("st-msg").textContent = `downloaded ${f.name}${note}`;
-      } catch (err) {
-        document.getElementById("st-msg").textContent = err.message;
-      }
-    };
-  }
+  // the app's export buttons (one per format, drawn by the app) ask the server: build the file
+  // here instead and download it. A capture listener runs before the button's own handler.
+  const blocks = document.getElementById("export-blocks");
+  if (blocks) blocks.addEventListener("click", (e) => {
+    const btn = e.target.closest(".export-btn");
+    if (!btn) return;
+    e.stopPropagation();
+    const f0 = FORMATS.find((x) => x.name === btn.dataset.format); // the app's list and choices
+    const options = Object.fromEntries(((f0 && f0.options) || []).map((o) => [o.name, exportChoices[optionKey(f0, o)] ?? o.default]));
+    try {
+      const f = exportFile(btn.dataset.format, options);
+      download(f.name, f.text);
+      const note = f.warnings.length ? " - " + f.warnings.join(" ") : "";
+      document.getElementById("st-msg").textContent = `downloaded ${f.name}${note}`;
+    } catch (err) {
+      document.getElementById("st-msg").textContent = err.message;
+    }
+  }, true);
 });

@@ -1,7 +1,7 @@
 # Template matching methods
 
 How `gcp_collimator.matching` locates a point of one image in another image.
-It covers what is implemented today (phase 1 of [PLAN_MATCHING.md](../PLAN_MATCHING.md)),
+It covers what is implemented today (phase 1 of [PLAN_MATCHING.md](../plans/PLAN_MATCHING.md)),
 why each step is there, what it costs and where it fails. The numbers come from
 the synthetic evaluation (section 7): [scripts/synth_matching.py](../scripts/synth_matching.py)
 generates the dataset and [scripts/eval_matching.py](../scripts/eval_matching.py)

@@ -1,4 +1,4 @@
-"""Robust fit of the coregistration model (PLAN_COREGISTRATION.md section 4)."""
+"""Robust fit of the coregistration model (plans/PLAN_COREGISTRATION.md section 4)."""
 
 import math
 

@@ -543,3 +543,18 @@ def test_remove_projections_of_points_in_images(tmp_path):
     )
     assert r.status_code == 404
     assert "0.jpg" in project.points["B"].observations
+
+
+def test_demo_formats_have_the_fields_the_app_reads(tmp_path):
+    """The static demo answers /api/formats itself: keep its shape like the server's."""
+    import re
+    from pathlib import Path
+
+    demo = (Path(__file__).parents[1] / "demo" / "demo.js").read_text()
+    block = demo[demo.index("const DEMO_FORMATS") : demo.index("async function route")]
+    client = create_app(Session(Project(), tmp_path / "p.json")).test_client()
+    server_keys = set(client.get("/api/formats").get_json()[0])
+    for name in re.findall(r'name: "([a-z-]+)", label: "[^"]*", coords:', block):
+        entry = block[block.index(f'name: "{name}"') :].split("\n  { name:")[0]
+        missing = [k for k in server_keys if not re.search(rf"\b{k}:", entry)]
+        assert not missing, f"demo format {name} lacks {missing}"

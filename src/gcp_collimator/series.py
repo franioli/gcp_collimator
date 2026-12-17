@@ -4,7 +4,7 @@ A series is the set of images of one camera taken at different times; they are
 told apart by the first folder of the image name (`p2/...`, `p3/...`); images at
 the top level belong to no series. The camera does not move much, so a point is
 found in another epoch near its old position, shifted by a drift common to the
-points: estimated here from the point pairs (`fit_drift`). See PLAN_MATCHING.md.
+points: estimated here from the point pairs (`fit_drift`). See plans/PLAN_MATCHING.md.
 """
 
 from __future__ import annotations

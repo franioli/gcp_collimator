@@ -2,7 +2,7 @@
 
 Where `refine.match_points` decides what to match and what to accept, this
 module matches one point of one reference image in one target image using the
-orientation (see `PLAN_MATCHING.md`, section 4). The pure image code is in
+orientation (see `plans/PLAN_MATCHING.md`, section 4). The pure image code is in
 `gcp_collimator.matching`.
 """
 

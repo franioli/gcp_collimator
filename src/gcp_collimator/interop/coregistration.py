@@ -4,7 +4,7 @@ For every image of every series: the markers with their displacement from the
 master, and the transform that maps a pixel of the image to the master image
 (`[u_m, v_m, 1] ~ matrix @ [u, v, 1]`). Points and images are transformed or warped
 afterwards by the reader; nothing here changes a stored measurement
-(PLAN_COREGISTRATION.md sections 3 and 8).
+(plans/PLAN_COREGISTRATION.md sections 3 and 8).
 """
 
 from __future__ import annotations

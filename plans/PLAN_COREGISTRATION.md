@@ -2,7 +2,7 @@
 
 **Status:** steps 2-10 implemented on 2026-12-17, **not committed** (see "Implementation
 notes" below). The plan text that follows is kept as designed.
-Builds on the coregistration-model work (`CONTEXT_coregistration_model.md`), committed.
+Builds on the coregistration-model work ([CONTEXT_coregistration_model.md](CONTEXT_coregistration_model.md)), committed.
 
 ## Implementation notes (2026-12-17)
 
@@ -434,7 +434,7 @@ Measured (`json.dumps` only, no disk write, matches synthetic):
 
 JSON stays readable, diffable and hand-fixable. SQLite pays off at the last row, where every
 autosave rewrites tens of MB, or with several writers. The criteria in
-[PLAN.md](PLAN.md) "Project storage" hold. The v2 sections map 1:1 to tables when it
+[PLAN_STORAGE.md](PLAN_STORAGE.md) holds. The v2 sections map 1:1 to tables when it
 comes.
 
 ## 11. Steps
@@ -457,7 +457,7 @@ comes.
 9. Review fix (§5): scope reload after edits, picking a pending match. GUI texts,
    robust-fit setting and difference view (§9); docs: `docs/matching_guide.md` (definition,
    direction, conventions, validity near the markers), `docs/usage.md` (format v2,
-   export, snippet); update PLAN.md's storage note.
+   export, snippet); update the storage note.
 10. Check in the browser on a scratch copy of `belvedere.json` (port 8792): v1 upgrades,
    Epochs table values unchanged, the difference view of a warped image shows no
    displacement at the markers, the export loads and its warp matches; a match corrected
@@ -472,7 +472,7 @@ Decided (2026-12-17):
 - **Stored coordinates rounded to 4 decimals** (0.0001 px); matrices at full precision.
 - **Transforms only to the master**, in the project and in the export. Image → image
   transforms follow from §3 and are not exported. A "moving master" is a future idea,
-  in [PLAN.md](PLAN.md) A.3 "Moving master for long series"; out of scope here.
+  in [PLAN_MOVING_MASTER.md](PLAN_MOVING_MASTER.md); out of scope here.
 - **A corrected measurement keeps only its corrected position.** The position the matcher
   proposed is dropped with the score and ratio.
 - **Raw image coordinates only** (§1): the transform is never applied to stored points.

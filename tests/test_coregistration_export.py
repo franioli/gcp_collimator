@@ -1,4 +1,4 @@
-"""The coregistration export (PLAN_COREGISTRATION.md section 8)."""
+"""The coregistration export (plans/PLAN_COREGISTRATION.md section 8)."""
 
 import json
 

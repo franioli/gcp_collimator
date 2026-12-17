@@ -1,6 +1,6 @@
 # gcp-collimator: template matching (independent feature plan)
 
-Developed on its own branch; `PLAN.md` (priority 1) only points here.
+Developed on its own branch; [ROADMAP.md](../ROADMAP.md) only points here.
 
 Goal: one matching engine for
 
@@ -254,7 +254,7 @@ parameter panel) is not.
   working on the project in place.
 - `POST /api/match` `{labels, mode, image?, params?, policy?}`: one image (key
   `R` on the current image) or all (button "Propagate" on the selected
-  points). Synchronous: ms per point-image; a job with progress (as the bundle adjustment in `PLAN.md`) only
+  points). Synchronous: ms per point-image; a job with progress (as the bundle adjustment in `PLAN_ADJUSTMENT.md`) only
   if large blocks need it.
 - `POST /api/match/review` `{label, image, status}` for accept / reject.
 - Parameter panel: preset, method, sizes, policy.
@@ -371,7 +371,7 @@ breaks what is merged):
 | 5 | **Validation on real data** | measurement | `bank` and masks were only tested on synthetic data; `max_back_px` has no calibrated default (off); `max_epipolar_px` and the 1.3 peak ratio are initial values from synthetic images; sub-pixel accuracy needs manual measurements at a second epoch as ground truth. Real data so far: one aerial block (enrich nadir 2) and one stereo pair. |
 | 6 | **"not found (border)"** | investigate | Belvedere p2 series: 9-14 of 248 images give no match (3 % of synthetic pairs). Synthetic study says a spurious peak on an unmatchable case, not a small window; not yet checked on the real series. |
 | 7 | **Review aid** | idea | Show the template and the match crops side by side in the review list. |
-| 8 | **Long-run job model** | later | Progress is a poll of `/api/match/progress` and Cancel a flag; a proper job model shared with the bundle adjustment (`PLAN.md` A.3) is not built. |
+| 8 | **Long-run job model** | later | Progress is a poll of `/api/match/progress` and Cancel a flag; a proper job model shared with the bundle adjustment (`PLAN_ADJUSTMENT.md`) is not built. |
 | 9 | **Docs: API section** | docs | `docs/matching_guide.md` section 7 (Python API, HTTP endpoints) is still a placeholder. |
 
 **Known limits, not planned to change:** the masks folder is a path on the machine
@@ -400,7 +400,7 @@ matchers. Notes from the survey:
 reference, so it matches a model of the target: synthetic template
 (checkerboard, circle, cross) with ECC / LSM (Gruen 1985, S. Afr. J.
 Photogramm. 14(3):175-187; LSM also gives a precision `sigma0^2 (A^T A)^-1`
-for the per-point accuracy in `PLAN.md`), saddle point (`cornerSubPix`, Forstner &
+for the per-point accuracy in `PLAN_ACCURACY.md`), saddle point (`cornerSubPix`, Forstner &
 Gulch 1987) for checkerboards, ellipse fit for circles. It reuses `core` and
 `subpixel`; new: `targets.py`, a target type per project or point, and a front
 end (key + preview of the fitted model).

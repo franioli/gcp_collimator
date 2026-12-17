@@ -446,7 +446,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
     """Serialise a project (format 2); source paths are written relative to `base`.
 
     The tracking drifts (`Project.drift`) are not written: they only guide a
-    matching run. See PLAN_COREGISTRATION.md section 7.
+    matching run. See plans/PLAN_COREGISTRATION.md section 7.
     """
     base = Path(base).resolve()
     src = project.sources

@@ -5,7 +5,7 @@ engine (`gcp_collimator.matching`, which needs the `match` extra). A point
 measured by hand in one or more images is searched in the other images starting
 from the predicted position; every match is stored in `Point.matches` and is
 either accepted into the measurements automatically or left pending for review,
-as the `AcceptPolicy` says. See `PLAN_MATCHING.md`.
+as the `AcceptPolicy` says. See `plans/PLAN_MATCHING.md`.
 """
 
 from __future__ import annotations

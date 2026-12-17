@@ -1,4 +1,4 @@
-"""Coregistration transforms, image -> master (PLAN_COREGISTRATION.md section 3)."""
+"""Coregistration transforms, image -> master (plans/PLAN_COREGISTRATION.md, 3)."""
 
 import math
 

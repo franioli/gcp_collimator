@@ -6,7 +6,7 @@ review `items`). Phase 3 (across series) not started.
 
 Plan for projects with more than one series (fixed cameras over time, e.g.
 Belvedere `p2/…` and `p3/…`) that see the same markers. Matching engine:
-[PLAN_MATCHING.md](PLAN_MATCHING.md); UI phases: [PLAN.md](PLAN.md) part B.
+[PLAN_MATCHING.md](PLAN_MATCHING.md); UI phases: [PLAN_UI.md](PLAN_UI.md).
 
 ## 1. What is wrong today
 

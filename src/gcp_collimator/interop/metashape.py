@@ -7,7 +7,7 @@ with coordinates (0.5, 0.5) (Pro manual 2.1, "Camera models"), the same as the
 project's COLMAP convention, so `PIXEL_OFFSET` is 0.
 
 What Metashape needs in the markers XML was established by importing test files
-(Metashape 2.1); see `PLAN_FORMATS.md` §3.1. In short: sensors with `id`,
+(Metashape 2.1); see `plans/PLAN_FORMATS.md` §3.1. In short: sensors with `id`,
 `label`, `type` and `resolution`, a `sensor_id` on every camera, and camera
 labels equal to the image file stems (cameras are matched by label, the ids in
 the file are arbitrary). Importing the file replaces all markers of the chunk,
@@ -15,7 +15,7 @@ and without a CRS in the file the chunk CRS is reset to Local.
 
 Check points: `Point.check` is written as a disabled reference. Reading does not
 bring it back: disabled references are skipped with a warning, because they can
-also be markers that were never surveyed (see `PLAN_FORMATS.md` section 8).
+also be markers that were never surveyed (see `plans/PLAN_FORMATS.md` section 8).
 """
 
 from __future__ import annotations
