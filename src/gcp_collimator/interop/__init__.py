@@ -8,6 +8,9 @@ the UI take the available formats from.
 from __future__ import annotations
 
 from ..project import (
+    DEFAULT_MARKER_COLUMNS,
+    MARKER_COLUMN_HELP,
+    MARKER_COLUMNS,
     Project,
     export_csv,
     parse_observation_rows,
@@ -34,14 +37,29 @@ FORMATS: dict[str, Format] = {
         Format(
             "markers-csv",
             "{stem}_markers.csv",
-            "Image coordinates: image_name, marker_name, u, v (pycolmap_ba); sorted by "
-            "marker, the marker_name column comes first",
+            "Image coordinates: by default image_name, marker_name, u, v, the "
+            "pycolmap_ba layout; more columns (world coordinates, ...) in the settings",
             label="Image coordinates (CSV)",
             coords="image",
             write=lambda p, _s, o: Exported(
-                export_csv(p, "markers", sort=o.get("sort", "image"))
+                export_csv(
+                    p,
+                    "markers",
+                    sort=o.get("sort", "image"),
+                    columns=o.get("columns", DEFAULT_MARKER_COLUMNS),
+                )
             ),
             options=(
+                FormatOption(
+                    "columns",
+                    "Columns",
+                    tuple((c, MARKER_COLUMN_HELP[c]) for c in MARKER_COLUMNS),
+                    DEFAULT_MARKER_COLUMNS,
+                    kind="columns",
+                    help="Default: image_name, marker_name, u, v, the pycolmap_ba "
+                    "layout (MarkerConstraints.observations). Tick other columns "
+                    "to add them, and move them with the arrows.",
+                ),
                 FormatOption(
                     "sort",
                     "Sort by",
@@ -115,7 +133,7 @@ def export_text(
         option = next((o for o in f.options if o.name == name), None)
         if option is None:
             continue  # not an option of this format
-        if value not in {v for v, _ in option.choices}:
+        if option.kind == "choice" and value not in {v for v, _ in option.choices}:
             raise ValueError(f"{name} must be one of {[v for v, _ in option.choices]}")
         chosen[name] = value
     return f.write(project, image_sizes or {}, chosen)

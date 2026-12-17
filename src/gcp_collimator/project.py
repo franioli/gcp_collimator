@@ -543,7 +543,84 @@ def merge_observations(
 CSV_STYLES = ("markers", "world")
 
 
-def export_csv(project: Project, style: str = "markers", sort: str = "image") -> str:
+# Columns of the image coordinate CSV: the first four are the pycolmap_ba layout.
+MARKER_COLUMNS = (
+    "image_name",
+    "marker_name",
+    "u",
+    "v",
+    "X",
+    "Y",
+    "Z",
+    "type",
+    "series",
+    "source",
+    "score",
+)
+DEFAULT_MARKER_COLUMNS = "image_name,marker_name,u,v"
+MARKER_COLUMN_HELP = {
+    "image_name": "image file name (with the series folder)",
+    "marker_name": "marker label",
+    "u": "image x coordinate [px]",
+    "v": "image y coordinate [px]",
+    "X": "world X coordinate of the marker (empty without)",
+    "Y": "world Y coordinate of the marker (empty without)",
+    "Z": "world Z coordinate of the marker (empty without)",
+    "type": "control or check point",
+    "series": "series of the image (first folder of its name)",
+    "source": "manual measurement, or accepted match",
+    "score": "score of the accepted match (empty if manual)",
+}
+
+
+def parse_marker_columns(text: str | Iterable[str]) -> tuple[str, ...]:
+    """Column names of the image coordinate CSV, in order; case does not matter.
+
+    Raises:
+        ValueError: No column, or a name that is not in `MARKER_COLUMNS`.
+    """
+    names = re.split(r"[,;\s]+", text.strip()) if isinstance(text, str) else list(text)
+    names = [n for n in names if n]
+    known = {c.lower(): c for c in MARKER_COLUMNS}
+    unknown = [n for n in names if n.lower() not in known]
+    if not names or unknown:
+        what = f"unknown column {unknown[0]!r}" if unknown else "no column"
+        raise ValueError(f"{what}; use some of: {', '.join(MARKER_COLUMNS)}")
+    return tuple(known[n.lower()] for n in names)
+
+
+def _marker_cell(column: str, name: str, point: Point, uv: tuple[float, float]) -> str:
+    """One cell of the image coordinate CSV."""
+    match = point.matches.get(name)
+    accepted = match is not None and match.status == "accepted"
+    if column == "image_name":
+        return name
+    if column == "marker_name":
+        return point.label
+    if column in ("u", "v"):
+        return f"{uv[0 if column == 'u' else 1]:.3f}"
+    if column in ("X", "Y", "Z"):
+        # repr: lossless, see the world CSV
+        return (
+            "" if point.world is None else repr(float(point.world["XYZ".index(column)]))
+        )
+    if column == "type":
+        return "check" if point.check else "control"
+    if column == "series":
+        return name.partition("/")[0] if "/" in name else ""
+    if column == "source":
+        return "match" if accepted else "manual"
+    # score: of an accepted match, empty for a manual measurement
+    score = match.score if accepted else float("nan")
+    return "" if score != score else f"{score:.3f}"
+
+
+def export_csv(
+    project: Project,
+    style: str = "markers",
+    sort: str = "image",
+    columns: str | Iterable[str] = DEFAULT_MARKER_COLUMNS,
+) -> str:
     """Export the project as CSV text.
 
     Args:
@@ -552,14 +629,17 @@ def export_csv(project: Project, style: str = "markers", sort: str = "image") ->
             (pycolmap_ba `MarkerConstraints.observations`); `world` -> one row
             per point with world coordinates, `marker_name,X,Y,Z` (the
             matching `MarkerConstraints.xyz`; points without them are skipped).
-        sort: For `markers`: `image` (rows by image, then marker; columns
-            `image_name,marker_name,u,v`) or `marker` (rows by marker, then
-            image; the marker column comes first).
+        sort: For `markers`: `image` (rows by image, then marker) or `marker`
+            (rows by marker, then image).
+        columns: For `markers`: the columns, in order, from `MARKER_COLUMNS`
+            (a list or a comma separated text); independent of the sort. The
+            default is the pycolmap_ba layout; without `image_name`,
+            `marker_name`, `u` and `v` the file cannot be read back.
     """
     if style not in CSV_STYLES:
         raise ValueError(f"unknown CSV style {style!r}, use one of {CSV_STYLES}")
     if sort not in ("image", "marker"):
-        raise ValueError(f"unknown sort {sort!r}, use image or marker")
+        raise ValueError("sort must be image or marker")
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     if style == "world":
@@ -570,21 +650,19 @@ def export_csv(project: Project, style: str = "markers", sort: str = "image") ->
                 # for geographic coordinates (1e-4 deg is ~11 m)
                 writer.writerow((point.label, *(repr(float(v)) for v in point.world)))
     else:
+        names = parse_marker_columns(columns)
         rows = [
-            (name, point.label, x, y)
+            (name, point, uv)
             for point in project.points.values()
-            for name, (x, y) in point.observations.items()
+            for name, uv in point.observations.items()
         ]
-        if sort == "image":
-            rows.sort(key=lambda r: (r[0], r[1]))
-            writer.writerow(("image_name", "marker_name", "u", "v"))
-            order = (0, 1)
-        else:
-            rows.sort(key=lambda r: (r[1], r[0]))
-            writer.writerow(("marker_name", "image_name", "u", "v"))
-            order = (1, 0)
-        for row in rows:
-            writer.writerow(
-                (row[order[0]], row[order[1]], f"{row[2]:.3f}", f"{row[3]:.3f}")
-            )
+        # the sort keys are the image and the marker, whatever the columns
+        rows.sort(
+            key=(lambda r: (r[0], r[1].label))
+            if sort == "image"
+            else (lambda r: (r[1].label, r[0]))
+        )
+        writer.writerow(names)
+        for name, point, uv in rows:
+            writer.writerow([_marker_cell(c, name, point, uv) for c in names])
     return buf.getvalue()

@@ -36,8 +36,12 @@ class FormatOption:
 
     name: str
     label: str
-    choices: tuple[tuple[str, str], ...]  # (value, label)
+    choices: tuple[tuple[str, str], ...]  # (value, label); empty for a text option
     default: str
+    # "choice": one of `choices`; "text": free text, checked by the writer;
+    # "columns": an ordered selection of `choices`, as a comma separated text
+    kind: str = "choice"
+    help: str = ""  # a hint shown with the option
 
 
 @dataclass(frozen=True)

@@ -513,3 +513,18 @@ select, input[type=number] { background: var(--control-bg); color: var(--text); 
 #export-crs-warning { flex-basis: 100%; margin: 2px 0 0; }
 .export-options { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0 0 2px; color: #bbb; }
 .export-options .option { margin: 0; }
+.export-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.export-head .export-title { margin: 0; }
+.export-settings { margin: 6px 0 8px; padding: 6px 8px; border: 1px solid #3a3a3d; border-radius: 4px; background: #1c1c1f; }
+.export-option-group { margin: 0 0 6px; }
+.export-text { flex: 1 1 100%; min-width: 0; }
+.export-help { flex-basis: 100%; font-size: 11px; }
+.export-option-title { margin: 6px 0 2px; color: #bbb; }
+.export-help { margin: 0 0 4px; }
+.export-columns { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px; }
+.export-column { display: flex; align-items: center; gap: 4px; }
+.export-column label { flex: 1 1 auto; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.export-column code { flex: none; }
+.export-column .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-column.off code { color: #777; }
+.export-move { padding: 0 6px; line-height: 16px; }

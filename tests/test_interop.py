@@ -125,14 +125,38 @@ def test_markers_csv_sort_option():
         "img2.jpg,B,1.000,2.000",
     ]
     by_marker = export_text(project, "markers-csv", options={"sort": "marker"}).text
-    assert by_marker.splitlines() == [
+    assert by_marker.splitlines() == [  # the sort does not move the columns
+        "image_name,marker_name,u,v",
+        "img2.jpg,A,5.000,6.000",
+        "img1.jpg,B,3.000,4.000",
+        "img2.jpg,B,1.000,2.000",
+    ]
+    marker_first = export_text(
+        project,
+        "markers-csv",
+        options={"sort": "marker", "columns": "marker_name, image_name, u, v"},
+    ).text
+    assert marker_first.splitlines() == [
         "marker_name,image_name,u,v",
         "A,img2.jpg,5.000,6.000",
         "B,img1.jpg,3.000,4.000",
         "B,img2.jpg,1.000,2.000",
     ]
+    # more columns, in any order; case does not matter
+    project.points["B"].world = [1.5, 2.0, 3.0]
+    project.points["B"].check = True
+    extra = export_text(
+        project,
+        "markers-csv",
+        options={"columns": "marker_name,x,Z,type,series,source"},
+    ).text.splitlines()
+    assert extra[0] == "marker_name,X,Z,type,series,source"
+    assert extra[1] == "B,1.5,3.0,check,,manual"
+    assert extra[2] == "A,,,control,,manual"  # no world coordinates: empty cells
+    with pytest.raises(ValueError, match="unknown column 'nope'"):
+        export_text(project, "markers-csv", options={"columns": "image_name,nope"})
     with pytest.raises(ValueError):
         export_text(project, "markers-csv", options={"sort": "nope"})
     # the marker-first file reads back: columns are found by name
-    back = import_text(by_marker, "markers-csv")
+    back = import_text(marker_first, "markers-csv")
     assert len(back.observations) == 3

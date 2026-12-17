@@ -207,11 +207,17 @@
     <section data-block="export" aria-labelledby="h-export">
       <h2 id="h-export">Export</h2>
       <div class="export-card">
-        <p class="export-title">Markers and coordinates</p>
+        <div class="export-head">
+          <p class="export-title">Markers and coordinates</p>
+          <button type="button" id="btn-export-settings" class="secondary" aria-expanded="false" aria-controls="export-settings" title="Sort, columns and one file per series">Settings</button>
+        </div>
+        <div id="export-settings" class="export-settings" hidden>
+          <div id="export-options"></div>
+          <label id="export-split-row" class="export-check small" title="Series projects only: one file per series, named <name>_<series>.<ext>">
+            <input type="checkbox" id="export-split"> one file per series
+          </label>
+        </div>
         <div id="export-blocks"></div>
-        <label id="export-split-row" class="export-check small" title="Series projects only: one file per series, named <name>_<series>.<ext>">
-          <input type="checkbox" id="export-split"> one file per series
-        </label>
       </div>
       <div class="export-card">
         <p class="export-title">Quality report</p>

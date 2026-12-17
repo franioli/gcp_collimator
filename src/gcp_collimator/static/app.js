@@ -2207,10 +2207,163 @@ async function loadFormats() {
   renderExportButtons();
 }
 
+// Values of the format options (sort, columns, ...), kept across redraws: "format.option" -> value.
+const exportChoices = {};
+const exportColumnOrder = {}; // "format.option" -> every column in its row order (ticked or not)
+const optionKey = (f, o) => `${f.name}.${o.name}`;
+
+// An ordered selection (the columns of a CSV): a row per column with a checkbox, what it
+// holds and arrows to move it; the value is the ticked ones in row order.
+function columnPicker(o, key) {
+  const names = o.choices.map(([v]) => v);
+  const defaults = o.default.split(",").filter(Boolean);
+  const info = Object.fromEntries(o.choices);
+  const ticked = new Set((exportChoices[key] ?? o.default).split(",").filter(Boolean));
+  let order = exportColumnOrder[key] || [...defaults, ...names.filter((n) => !defaults.includes(n))];
+  const box = document.createElement("div");
+  box.className = "export-columns";
+  const save = () => {
+    exportColumnOrder[key] = order;
+    exportChoices[key] = order.filter((n) => ticked.has(n)).join(",");
+  };
+  const draw = () => {
+    box.replaceChildren();
+    order.forEach((name, i) => {
+      const row = document.createElement("div");
+      row.className = "export-column";
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = ticked.has(name);
+      check.onchange = () => {
+        if (!check.checked && ticked.size === 1) { check.checked = true; return; } // keep one column
+        if (check.checked) ticked.add(name); else ticked.delete(name);
+        save();
+        draw();
+      };
+      const code = document.createElement("code");
+      code.textContent = name;
+      const what = document.createElement("span");
+      what.className = "muted";
+      what.textContent = info[name] || "";
+      label.append(check, code, what);
+      const move = (delta, text) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "secondary export-move";
+        b.textContent = text;
+        b.title = delta < 0 ? "move up" : "move down";
+        b.disabled = i + delta < 0 || i + delta >= order.length;
+        b.onclick = () => { [order[i], order[i + delta]] = [order[i + delta], order[i]]; save(); draw(); };
+        return b;
+      };
+      row.append(label, move(-1, "↑"), move(1, "↓"));
+      row.classList.toggle("off", !ticked.has(name));
+      box.append(row);
+    });
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "secondary";
+    reset.textContent = "pycolmap_ba layout";
+    reset.title = `Back to ${o.default}`;
+    reset.onclick = () => {
+      ticked.clear();
+      defaults.forEach((n) => ticked.add(n));
+      order = [...defaults, ...names.filter((n) => !defaults.includes(n))];
+      save();
+      draw();
+    };
+    box.append(reset);
+  };
+  save();
+  draw();
+  return box;
+}
+
+// Settings button of the Markers and coordinates box: the options and "one file per series".
+$("btn-export-settings").onclick = (e) => {
+  const open = $("export-settings").hidden;
+  $("export-settings").hidden = !open;
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  e.currentTarget.blur();
+};
+
+// The choices of the formats that have some, in the settings panel: radio buttons for a choice
+// between values, a text field for free text (e.g. the columns).
+function renderExportOptions() {
+  const host = $("export-options");
+  host.replaceChildren();
+  for (const f of FORMATS.filter((x) => x.can_export && (x.options || []).length)) {
+    const group = document.createElement("div");
+    group.className = "export-option-group";
+    const title = document.createElement("p");
+    title.className = "export-group-title small";
+    title.textContent = `${f.software}: ${f.label || f.name}`;
+    group.append(title);
+    for (const o of f.options) {
+      const key = optionKey(f, o);
+      const value = exportChoices[key] ?? o.default;
+      if (o.kind === "columns") {
+        const head = document.createElement("p");
+        head.className = "small export-option-title";
+        head.textContent = o.label + ":";
+        group.append(head);
+        if (o.help) {
+          const help = document.createElement("p");
+          help.className = "muted small export-help";
+          help.textContent = o.help;
+          group.append(help);
+        }
+        group.append(columnPicker(o, key));
+        continue;
+      }
+      const row = document.createElement("div");
+      row.className = "export-options small";
+      const name = document.createElement("span");
+      name.textContent = o.label + ":";
+      row.append(name);
+      if (o.kind === "text") {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "export-text";
+        input.value = value;
+        input.spellcheck = false;
+        input.setAttribute("aria-label", o.label);
+        input.dataset.option = key;
+        input.oninput = () => { exportChoices[key] = input.value; };
+        row.append(input);
+        if (o.help) {
+          const help = document.createElement("span");
+          help.className = "muted export-help";
+          help.textContent = o.help;
+          row.append(help);
+        }
+      } else {
+        for (const [v, text] of o.choices) {
+          const label = document.createElement("label");
+          label.className = "option";
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = `opt-${key}`;
+          radio.value = v;
+          radio.checked = v === value;
+          radio.dataset.option = key;
+          radio.onchange = () => { exportChoices[key] = v; };
+          label.append(radio, " " + text);
+          row.append(label);
+        }
+      }
+      group.append(row);
+    }
+    host.append(group);
+  }
+}
+
 // One block per software that reads the files (the "software" of each format): a title and
 // one button per format. The file name is in each tooltip; a format that needs the CRS
 // warns under its block when the project has none.
 function renderExportButtons() {
+  renderExportOptions();
   const stem = (S.projectPath || "project").split("/").pop().replace(/\.json$/i, "");
   const exportable = FORMATS.filter((f) => f.can_export);
   const host = $("export-blocks");
@@ -2230,32 +2383,9 @@ function renderExportButtons() {
       b.dataset.format = f.name;
       b.textContent = f.label || f.name;
       b.title = `${f.description}. File: ${f.filename.replace("{stem}", stem)}`;
-      block.append(b);
-      // choices of the format (e.g. the sort order), shown under its button as radio buttons
-      const chosen = () => Object.fromEntries((f.options || []).map((o) => [
-        o.name,
-        (block.querySelector(`input[name="opt-${f.name}-${o.name}"]:checked`) || {}).value || o.default,
-      ]));
+      const chosen = () => Object.fromEntries((f.options || []).map((o) => [o.name, exportChoices[optionKey(f, o)] ?? o.default]));
       b.onclick = () => exportMarkers(f.name, b, chosen()).catch((err) => msgError(err, "Export failed"));
-      for (const o of f.options || []) {
-        const row = document.createElement("div");
-        row.className = "export-options small";
-        const name = document.createElement("span");
-        name.textContent = o.label + ":";
-        row.append(name);
-        for (const [value, text] of o.choices) {
-          const label = document.createElement("label");
-          label.className = "option";
-          const radio = document.createElement("input");
-          radio.type = "radio";
-          radio.name = `opt-${f.name}-${o.name}`;
-          radio.value = value;
-          radio.checked = value === o.default;
-          label.append(radio, " " + text);
-          row.append(label);
-        }
-        block.append(row);
-      }
+      block.append(b);
     }
     if (!S.crs && members.some((f) => f.needs_crs)) {
       const warning = document.createElement("p");

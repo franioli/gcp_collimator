@@ -445,15 +445,24 @@ def test_export_sort_option(tmp_path):
     client = create_app(Session(project, tmp_path / "p.json")).test_client()
     default = client.get("/api/export?format=markers-csv").get_data(as_text=True)
     assert default.startswith("image_name,marker_name")
-    marker = client.get("/api/export?format=markers-csv&sort=marker").get_data(
+    cols = "marker_name,image_name,u"
+    marker = client.get(f"/api/export?format=markers-csv&columns={cols}").get_data(
         as_text=True
     )
-    assert marker.startswith("marker_name,image_name")
+    assert marker.startswith("marker_name,image_name,u\n")
+    assert client.get("/api/export?format=markers-csv&columns=nope").status_code == 400
     assert client.get("/api/export?format=markers-csv&sort=nope").status_code == 400
-    options = next(
-        f for f in client.get("/api/formats").get_json() if f["name"] == "markers-csv"
-    )["options"]
-    assert options[0]["name"] == "sort" and options[0]["default"] == "image"
+    options = {
+        o["name"]: o
+        for f in client.get("/api/formats").get_json()
+        if f["name"] == "markers-csv"
+        for o in f["options"]
+    }
+    assert list(options) == ["columns", "sort"]  # the columns come first
+    assert options["sort"]["default"] == "image"
+    assert options["columns"]["kind"] == "columns"
+    assert options["columns"]["default"] == "image_name,marker_name,u,v"
+    assert "X" in [value for value, _ in options["columns"]["choices"]]
 
 
 def test_save_dialog_offers_the_format_extension(monkeypatch):

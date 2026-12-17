@@ -997,6 +997,8 @@ def create_app(session: Session) -> Flask:
                             "label": o.label,
                             "choices": [list(c) for c in o.choices],
                             "default": o.default,
+                            "kind": o.kind,
+                            "help": o.help,
                         }
                         for o in f.options
                     ],
