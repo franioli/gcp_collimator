@@ -418,8 +418,12 @@ def coregister(project: Project, names: Iterable[str]) -> None:
     measurements (pending matches are not measurements), with the project's model,
     robust method and tolerance, so the residuals are in master pixels. An image
     with no marker in common with the master has no transform. Without OpenCV a
-    translation is fitted.
+    translation is fitted. Only when the transformation source is `markers`: the
+    feature-based transforms come from `features.estimate_transforms`, and with the
+    source `off` there are none.
     """
+    if project.transform_source != "markers":
+        return
     names = list(names)
     keys = {series_key(n) for n in names} - {None}
     for name in [n for n in project.transforms if series_key(n) in keys]:
@@ -612,3 +616,67 @@ def offset_from_others(
     x, y = drift.apply(point.observations[reference])
     u, v = point.observations[image]
     return (u - x, v - y)
+
+
+def _to_master(project: Project, name: str) -> np.ndarray | None:
+    """Stored image-feature transform `name` -> master (identity for the master)."""
+    key = series_key(name)
+    if key is not None and project.reference_images().get(key) == name:
+        return np.eye(3)
+    drift = project.transforms.get(name)
+    if drift is None or drift.source != "features":
+        return None
+    return np.array(drift.matrix).reshape(3, 3)
+
+
+def feature_drift(project: Project, reference: str, image: str) -> Drift | None:
+    """Transform `reference` -> `image` from their image-feature transforms.
+
+    Both go through the master: `H_image^-1 H_reference`. None if either image has
+    no feature transform (the master itself needs none).
+    """
+    a = _to_master(project, reference)
+    b = _to_master(project, image)
+    if a is None or b is None:
+        return None
+    own = [project.transforms[n] for n in (reference, image) if n in project.transforms]
+    m = np.linalg.inv(b) @ a
+    return Drift(
+        "homography",
+        [float(v) for v in (m / m[2, 2]).ravel()],
+        min(d.n for d in own),
+        min(d.n_inliers for d in own),
+        math.sqrt(sum(d.rms_px**2 for d in own)),
+        own[0].robust,
+        None,
+        sorted({w for d in own for w in d.warnings}),
+        "features",
+        own[0].method,
+        min(d.coverage for d in own if d.coverage is not None)
+        if any(d.coverage is not None for d in own)
+        else None,
+    )
+
+
+def offset_from_transform(
+    project: Project, label: str, reference: str, image: str
+) -> tuple[float, float] | None:
+    """Where a point is in `image` against what the feature transform predicts.
+
+    The offset (dx, dy) [px] of the measurement from the position the image-feature
+    transform maps the point's `reference` measurement to. None if the point is not
+    measured in both images or a transform is missing.
+    """
+    point = project.points.get(label)
+    if (
+        point is None
+        or reference not in point.observations
+        or image not in point.observations
+    ):
+        return None
+    drift = feature_drift(project, reference, image)
+    if drift is None:
+        return None
+    px, py = drift.apply(point.observations[reference])
+    ox, oy = point.observations[image]
+    return (ox - px, oy - py)

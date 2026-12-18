@@ -26,7 +26,7 @@ DRIFT_MODELS = ("auto", "translation", "similarity", "homography")
 # Where the transformation of each image comes from (`Project.transform_source`).
 TRANSFORM_SOURCES = ("off", "features", "markers")
 # Image features: detectors, models and robust estimators (`features.py`).
-FEATURE_METHODS = ("sift", "akaze", "orb")
+FEATURE_METHODS = ("sift", "orb")  # OpenCV 5 has no AKAZE in the standard build
 FEATURE_MODELS = ("homography", "similarity", "translation")
 FEATURE_ROBUST = ("magsac", "ransac", "lmeds")
 # How the model is made robust to wrong markers (`series.fit_drift`).
@@ -112,11 +112,14 @@ class FeatureSettings:
 
     Attributes:
         method: Detector and descriptor: `sift` (robust to light and haze, slower),
-            `akaze` or `orb` (faster, binary descriptors, weaker).
+            or `orb` (faster, binary descriptors, weaker).
         work_width: Width [px] the images are reduced to for detection; the result
             is in full-resolution pixels.
         max_features: Most keypoints kept per image.
         ratio: Lowe's ratio test of the descriptor matching.
+        max_shift_px: Farthest [px, full resolution] a feature may be from its place in
+            the master to be matched: the camera is fixed, so a true match is near and
+            all the farther candidates are wrong. 0: no limit.
         clahe: Local contrast equalisation before detection (haze).
         model: `homography`, `similarity` or `translation`.
         robust: `magsac`, `ransac` or `lmeds` (OpenCV).
@@ -130,12 +133,13 @@ class FeatureSettings:
     method: str = "sift"
     work_width: int = 2400
     max_features: int = 6000
-    ratio: float = 0.8
+    ratio: float = 0.9
+    max_shift_px: float = 150.0
     clahe: bool = True
     model: str = "homography"
     robust: str = "magsac"
     tolerance_px: float = 3.0
-    min_inliers: int = 30
+    min_inliers: int = 15
     min_coverage: float = 0.25
     debug_every: int = 0
 
@@ -147,6 +151,8 @@ class FeatureSettings:
             raise ValueError(f"model must be one of {FEATURE_MODELS}")
         if self.robust not in FEATURE_ROBUST:
             raise ValueError(f"robust must be one of {FEATURE_ROBUST}")
+        if self.max_shift_px < 0:
+            raise ValueError("max_shift_px must be 0 or more")
 
 
 @dataclass
@@ -258,6 +264,13 @@ class Project:
     features: FeatureSettings = field(default_factory=FeatureSettings)
     # series mode: stable-area mask (white = stable) of the master of each series
     series_masks: dict[str, Path] = field(default_factory=dict)
+    # series mode: what the image-feature transforms of a series were estimated with
+    # (`features.estimation_signature`); a different one now means they are stale
+    feature_signature: dict[str, str] = field(default_factory=dict)
+    # image quality (`quality.py`): the statistics of each measured image; the score
+    # is computed from them against the other images of the series, so it is not stored
+    quality: dict[str, dict[str, float]] = field(default_factory=dict)
+    quality_reject_below: float = -1.5  # a score below it makes a reject candidate
     # series mode: coregistration transform of each image, image -> master of its
     # series (`series.coregister`), fitted from the manual and accepted measurements
     transforms: dict[str, Drift] = field(default_factory=dict)
@@ -354,7 +367,7 @@ def exclude_images(project: Project, names: Iterable[str]) -> int:
     project.series_masters = {
         key: name for key, name in project.series_masters.items() if name not in names
     }
-    project.excluded_images |= names
+    project.excluded_images |= names  # their image statistics stay: see `scores_for`
     return dropped
 
 
@@ -524,6 +537,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
         | set(project.series_masks)
         | set(project.transform_reference)
         | {k for n in project.transforms if (k := series_key(n)) is not None}
+        | {k for n in project.quality if (k := series_key(n)) is not None}
     )
     series: dict[str, Any] = {}
     for key in keys:
@@ -532,10 +546,17 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
             # the image the transforms map to when no master is chosen
             "reference": project.transform_reference.get(key),
             "mask": _rel(project.series_masks.get(key), base),
+            # what the image-feature transforms were estimated with (null: none)
+            "estimated_with": project.feature_signature.get(key),
         }
         entry["transforms"] = {
             n: _transform_to_dict(d)
             for n, d in sorted(project.transforms.items())
+            if series_key(n) == key
+        }
+        entry["quality"] = {
+            n: {k: round(v, 4) for k, v in m.items()}
+            for n, m in sorted(project.quality.items())
             if series_key(n) == key
         }
         series[key] = entry
@@ -552,6 +573,7 @@ def project_to_dict(project: Project, base: Path | str = ".") -> dict[str, Any]:
         "crs": project.crs or None,
         "settings": {
             "series_mode": project.series_mode,  # null: decided from the folders
+            "quality": {"reject_below": project.quality_reject_below},
             "transformation": {
                 "source": project.transform_source,
                 "features": asdict(project.features),
@@ -594,6 +616,9 @@ def _load_points_v2(project: Project, data: dict[str, Any], base: Path) -> None:
     settings = data.get("settings", {})
     mode = settings.get("series_mode")
     project.series_mode = None if mode is None else bool(mode)
+    project.quality_reject_below = float(
+        (settings.get("quality") or {}).get("reject_below", -1.5)
+    )
     t = settings.get("transformation")
     if t is None:
         # a file from before the transformation settings: what it did, from the markers
@@ -623,12 +648,16 @@ def _load_points_v2(project: Project, data: dict[str, Any], base: Path) -> None:
     for key, entry in data.get("series", {}).items():
         if entry.get("mask"):
             project.series_masks[key] = _abs(entry["mask"], base)  # type: ignore[assignment]
+        if entry.get("estimated_with"):
+            project.feature_signature[key] = entry["estimated_with"]
         if entry.get("master"):
             project.series_masters[key] = entry["master"]
         if entry.get("reference"):
             project.transform_reference[key] = entry["reference"]
         for name, t in entry.get("transforms", {}).items():
             project.transforms[name] = _transform_from_dict(t)
+        for name, m in (entry.get("quality") or {}).items():
+            project.quality[name] = {k: float(v) for k, v in m.items()}
 
 
 def project_from_dict(data: dict[str, Any], base: Path | str = ".") -> Project:

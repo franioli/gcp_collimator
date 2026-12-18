@@ -22,7 +22,8 @@ In the order of [TODO.md](TODO.md).
 
 | Topic | What is left | Plan |
 |---|---|---|
-| Coregistration | **transformation from image features** with a stable-area mask and a Transformation settings tab ([plan](plans/PLAN_FEATURE_COREGISTRATION.md)); polish: faster exhaustive fit with 15+ markers (vectorise the hypotheses), "advance to the next" after a hand correction, check the method references in the docs | [PLAN_COREGISTRATION.md](plans/PLAN_COREGISTRATION.md) |
+| Coregistration | **transformation from image features** is built ([plan](plans/PLAN_FEATURE_COREGISTRATION.md)); next for it: a "stale" status, source and coverage in the Epochs table, drawing the mask in the viewer, optical flow, a nearer reference than the master ([moving master](plans/PLAN_MOVING_MASTER.md)); polish: faster exhaustive fit with 15+ markers (vectorise the hypotheses), "advance to the next" after a hand correction, check the method references in the docs | [PLAN_COREGISTRATION.md](plans/PLAN_COREGISTRATION.md) |
+| Image quality | built: a series-relative score, Epochs column, remove below a threshold. Next: use the trained `iqclass` classifier (DINOv2 + labels, in `/home/francesco/dev/imge-quality`, data preparation only so far) as a second score source, e.g. by importing a CSV of image, usable score; skip or down-weight poor images in tracking instead of removing them; a "restore removed images" list | [usage guide](docs/usage.md) |
 | Template matching | warp plane per point, re-triangulation, real-data validation, wide-baseline pairs | [PLAN_MATCHING.md](plans/PLAN_MATCHING.md) |
 | Series | parallel matching (threads, same results whatever the count) | [PLAN_SERIES.md](plans/PLAN_SERIES.md) |
 | Other software | OpenDroneMap, Ames Stereo Pipeline, MicMac v2; check points per format | [PLAN_FORMATS.md](plans/PLAN_FORMATS.md) |

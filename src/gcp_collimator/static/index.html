@@ -97,6 +97,7 @@
             <th data-key="name" title="image name (click a heading to sort; again to reverse)">Image</th>
             <th data-key="state" title="measured / pending match / predicted position / epipolar line">State</th>
             <th data-key="markers" class="num" title="number of points measured in this image (control and check)">Markers</th>
+            <th data-key="coreg" id="th-coreg" title="coregistration transform of the image to the master of its series: ✓ available (hover for the model, the points and the error), – none, M the master; series projects only">Coreg.</th>
             <th data-key="resid" class="num" title="distance between the measurement and the position projected from the other images [px]">Resid px</th>
           </tr></thead>
           <tbody></tbody>
@@ -161,11 +162,19 @@
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
       <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
+      <div id="quality-bar" class="buttons">
+        <button id="btn-quality" type="button" class="secondary" title="Measure the quality of the images of this series (blur, fog and haze, low light, washed out) and score each against the others of the series: 0 is typical, negative is worse. Takes a few seconds per hundred images.">Assess quality</button>
+        <label class="small" title="images scored below this are reject candidates (the default is about the worst tenth of an archive with bad images in it)">reject below <input type="number" id="quality-below" step="0.1" style="width: 5em"></label>
+        <button id="btn-quality-reject" type="button" class="danger" title="List the images of this series scored below the threshold and, after confirmation, take them out of the project (the files stay; their measurements are removed)">Remove below threshold…</button>
+        <label class="option small"><input type="checkbox" id="quality-auto"> remove them right after assessing</label>
+        <span id="quality-status" class="muted small"></span>
+      </div>
       <p class="muted small">Displacements are from the reference image (the master, or the one marked <i>ref</i>) to each image, in pixels. <b>Pt dx, Pt dy</b>: the <b>selected point</b> (the mean if several are selected). <b>Mean dx, Mean dy, Mean shift</b>: the mean displacement of <b>all the markers</b> measured in both images, as components and as the length of the vector; <b>Spread</b>: how much their displacements differ from each other around that mean (an RMS; large values point to rotation, scale or a wrong marker). <b>Model</b> and the columns after it: the <b>transform of the image to the master</b> (image → master; translation, similarity or homography) fitted from all those markers; <b>Model dx, Model dy</b> are the displacement of the image centre that the transform undoes (the same sign as the marker displacements, so they compare), <b>Pts</b> the markers it agrees with, <b>RMS</b> their residual, <b>LOO</b> the error of predicting each agreeing marker from the others (it is not 0 when RMS is, and is empty when there is no marker to spare). A <b>!</b> after the model: <i>minimal</i>, no marker to spare so the fit cannot be checked, or <i>by prior</i>, equal fits told apart by the fixed-camera prior.</p>
       <div class="tablebox">
         <table id="scope-epochs" class="grid" aria-label="Epochs of this series">
           <thead><tr>
             <th data-key="name" title="image of the series (M: master); click to open">Image</th>
+            <th data-key="quality" class="num" title="image quality against the other images of this series: 0 is typical, negative is worse (blur, fog or haze, low light, washed out); red below the threshold. Hover a value for the reason. Run Assess quality first.">Quality</th>
             <th data-key="markers" class="num" title="points measured in this image (manual measurements and accepted matches)">Markers</th>
             <th data-key="pending" class="num" title="matches waiting for review">Pend.</th>
             <th data-key="score" class="num" title="lowest match score of the points tracked in this image (empty for manual measurements)">Score</th>
@@ -255,6 +264,8 @@
           e.g. to start a new project without the removed ones. The originals are not changed.</p>
         <div class="buttons">
           <button type="button" id="btn-copy-images" class="secondary" title="Copy the images of the project to another folder, e.g. to make a new project without the removed images">Copy images…</button>
+          <button type="button" id="btn-move-excluded" class="secondary" title="Move the files of the images removed from the project (by hand or by quality) to another folder, keeping their sub-folders">Move removed images…</button>
+          <span id="excluded-count" class="muted small"></span>
         </div>
       </div>
       <p id="export-hint" class="muted small hint"></p>
@@ -512,6 +523,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
         <button type="button" role="tab" data-tab="viewer"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7"/><rect x="13" y="4" width="8" height="7"/><rect x="3" y="13" width="8" height="7"/><rect x="13" y="13" width="8" height="7"/></svg>Viewer</button>
         <button type="button" role="tab" data-tab="display"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>Display</button>
         <button type="button" role="tab" data-tab="matching" id="settings-tab-matching" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1"/><rect x="10" y="10" width="11" height="11" rx="1"/></svg>Matching</button>
+        <button type="button" role="tab" data-tab="transformation" id="settings-tab-transformation" hidden><svg viewBox="0 0 24 24"><rect x="3" y="5" width="10" height="8"/><path d="M13 9l8 4-8 6z"/></svg>Coregistration</button>
         <button type="button" id="settings-close" class="secondary">Close</button>
       </nav>
       <div class="help-body settings-body">
@@ -684,32 +696,7 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
           <div class="settings-group" data-applies="series">
             <h5 class="settings-group-title">Series projects <span class="setting-tag">fixed camera over time</span></h5>
             <div class="settings-grid">
-              <div class="setting">
-                <label class="option"><input type="checkbox" id="match-use-transform" checked> Estimate a transformation while tracking</label>
-                <span class="setting-help">On (default): the images of a series are first matched in a wide window, a transformation between the images is fitted from the points (model and robust fit below) and each point is searched again in a small window where it predicts. Off: no transformation is estimated; each point is searched alone around its old position and accepted on its quality only (the policy then works as an advanced policy with the quality check only). Use it when the points do not move together, or to see the raw matcher.</span>
-              </div>
-              <label class="setting"><span class="setting-label">Image coregistration model</span>
-                <select id="match-model">
-                  <option value="auto">Auto (recommended)</option>
-                  <option value="translation">Translation: a shift</option>
-                  <option value="similarity">Similarity: shift, rotation, scale</option>
-                  <option value="homography">Homography: change of view</option>
-                </select>
-                <span class="setting-help"><b>What it is.</b> The camera is fixed but moves a little between epochs (wind, ground, temperature), so the same marker sits at a different pixel in each image. The <b>transform</b> maps each image onto the <b>master</b> of its series: a point at (u, v) in the image is at H·(u, v) in the master, and warping the image with H removes the apparent displacement. It is fitted to the markers measured in both images. Your measurements always stay in the pixels of their own image; the transform is stored and exported next to them.</span>
-                <span class="setting-help"><b>What it is used for.</b> Matching uses it to predict where each point is, so only a small window is searched and a match that disagrees with it is flagged. The predictions in the viewer, the <i>Model</i> columns of the Epochs table and the difference view (D) use it too.</span>
-                <span class="setting-help"><b>The choices.</b> <i>Auto</i> takes the simplest model the markers can check: translation for 1 or 2 markers, similarity from 3, homography from 6. <i>Translation</i>: a shift only. <i>Similarity</i>: a shift, a rotation and one scale (from 2 markers). <i>Homography</i>: a full change of view, exact if the camera only turned (from 4 markers, and 6 to check it). With fewer markers than the model needs, the next simpler one is used; the <i>Model</i> column of the Epochs table shows which. It is saved in the project, and changing it fits the transforms again.</span>
-              </label>
-              <label class="setting"><span class="setting-label">Robust fit</span>
-                <select id="match-robust">
-                  <option value="exhaustive">Exhaustive (recommended)</option>
-                  <option value="ransac">RANSAC (OpenCV)</option>
-                  <option value="lmeds">LMedS (OpenCV)</option>
-                  <option value="magsac">MAGSAC++ (OpenCV, homography)</option>
-                  <option value="least_squares">Least squares (no rejection)</option>
-                </select>
-                <span class="setting-help"><b>What it is.</b> How the fit ignores a wrong marker. A model of <i>k</i> markers (translation 1, similarity 2, homography 4) can tell which one is wrong only with <i>k</i> + 2 or more; with fewer it can only notice that something disagrees. <i>Exhaustive</i> tries every minimal subset (up to 500), keeps the one the most markers agree with, and where two fit equally well prefers the one that moves the image least beyond a shift, as a fixed camera does. It gives the same result every run and is meant for the few markers of a series. <i>RANSAC</i> and <i>LMedS</i> are the OpenCV estimators (LMedS needs no pixel tolerance); <i>MAGSAC++</i> applies to the homography only (the others use <i>exhaustive</i>); <i>least squares</i> uses every marker with no rejection, to see what the robust fit removed. The same method is used by tracking. Saved in the project.</span>
-              </label>
-                                          <label class="setting"><span class="setting-label">Template bank</span>
+              <label class="setting"><span class="setting-label">Template bank</span>
                 <input type="number" id="match-bank" min="0" step="1" value="0">
                 <span class="setting-help">By default the template is cut in the master only. With N, the templates of the N nearest other images where the point is already marked (before or after) are tried too, and the best score wins. For scenes that change (snow, shadows). A run takes about N+1 times as long. 0: master only. Details: matching guide, template bank.</span>
               </label>
@@ -738,6 +725,134 @@ cam01_150000.jpg,D63,777.54,1575.51</pre></dd>
               </label>
             </div>
           </div>
+        </section>
+        <section data-panel="transformation" hidden>
+          <h4>Coregistration <span class="muted small">(series: each image onto its master)</span></h4>
+          <p class="muted small">A fixed camera moves a little between epochs, so a marker sits at a different pixel in each image. The <b>transform</b> maps a pixel of an image to the <b>master</b> of its series (a point at (u, v) is at H·(u, v) in the master); warping the image with H removes the apparent displacement. Your measurements always stay in the pixels of their own image: the transform is stored and exported next to them, and you apply it afterwards. It is used to place the search window while tracking, to check the matches, for the predictions, the <i>Model</i> columns of the Epochs table and the difference view (D).</p>
+          <div class="settings-group">
+            <h5 class="settings-group-title">Source</h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Estimate the transformation from</span>
+                <select id="tf-source">
+                  <option value="off">Nothing (no transformation)</option>
+                  <option value="features">Image features (recommended)</option>
+                  <option value="markers">Markers</option>
+                </select>
+                <span class="setting-help"><b>Image features:</b> local features (SIFT, ORB) matched between each image and the master, inside a stable-area mask that leaves out what moves (glacier, snow, vegetation, sky). Hundreds of matches give a robust homography whatever the number of markers. It takes minutes for a series, so it is run on demand (<i>Estimate now</i>) and cached. <b>Markers:</b> fitted from the markers measured in both images, updated at every edit; needs several well spread markers for a good model. <b>Nothing:</b> no transform; tracking searches each point alone around its old position and accepts on quality only. Changing the source drops the stored transforms of the other source.</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-group" id="tf-group-features" hidden>
+            <h5 class="settings-group-title">Image features <span class="setting-tag">estimated on request</span></h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Method</span>
+                <select id="tf-method">
+                  <option value="sift">SIFT (robust, slower)</option>
+                  <option value="orb">ORB (fast, weaker)</option>
+                </select>
+                <span class="setting-help">SIFT copes with light and haze changes; ORB is several times faster but finds fewer and less reliable matches. Start with SIFT.</span>
+              </label>
+              <div class="setting" id="tf-masks-box">
+                <span class="setting-label">Stable-area mask, per series</span>
+                <div id="tf-masks"></div>
+                <span class="setting-help">A PNG or JPEG, any size (it is resized to the master): <b>white = stable, use it; black = ignore</b>. A rough mask is enough: leave out the glacier, the snow, vegetation, water and the sky. Without a mask the whole image is used, and a moving surface can bias the transform. Type the file path and press Enter.</span>
+              </div>
+              <label class="setting"><span class="setting-label">Working width [px]</span>
+                <input type="number" id="tf-width" min="400" step="100">
+                <span class="setting-help">Detection runs on the images reduced to this width; the result is in full-resolution pixels. Wider: slower, a little more precise.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Most features per image</span>
+                <input type="number" id="tf-maxfeat" min="500" step="500">
+                <span class="setting-help">Keypoints kept per image (the strongest).</span>
+              </label>
+              <label class="setting"><span class="setting-label">Ratio test</span>
+                <input type="number" id="tf-ratio" min="0.5" max="0.99" step="0.01">
+                <span class="setting-help">A match is kept if its best candidate is this much closer than the second best (Lowe). Lower: fewer and more reliable matches. With the search radius below, a high value (0.9) is safe and finds many more matches in haze.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Search radius [px]</span>
+                <input type="number" id="tf-maxshift" min="0" step="10">
+                <span class="setting-help">The camera is fixed, so a feature can only have moved a little: it is matched only to master features within this distance (full-resolution pixels). Every farther candidate is wrong, and removing them gives about ten times more correct matches in hazy images. Use about ten times the largest motion you expect (the motion of this project's cameras is under 25 px). 0: no limit.</span>
+              </label>
+              <div class="setting">
+                <label class="option"><input type="checkbox" id="tf-clahe"> Equalise local contrast first</label>
+                <span class="setting-help">Helps in haze and flat light; leave on unless the images are already contrasty.</span>
+              </div>
+              <label class="setting"><span class="setting-label">Model</span>
+                <select id="tf-model">
+                  <option value="homography">Homography: change of view (recommended)</option>
+                  <option value="similarity">Similarity: shift, rotation, scale</option>
+                  <option value="translation">Translation: a shift</option>
+                </select>
+                <span class="setting-help">A camera that only turns about its centre gives an exact homography; a shift of the camera adds parallax that no single model describes.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Robust fit</span>
+                <select id="tf-robust">
+                  <option value="magsac">MAGSAC++ (recommended)</option>
+                  <option value="ransac">RANSAC</option>
+                  <option value="lmeds">LMedS</option>
+                </select>
+                <span class="setting-help">How the fit ignores wrong matches. MAGSAC++ needs the least tuning of the pixel tolerance; with the similarity it is replaced by RANSAC.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Tolerance [px]</span>
+                <input type="number" id="tf-tol" min="0.5" step="0.5">
+                <span class="setting-help">A match agrees with the model within this distance (full-resolution pixels).</span>
+              </label>
+              <label class="setting"><span class="setting-label">Minimum inliers</span>
+                <input type="number" id="tf-mininl" min="4" step="1">
+                <span class="setting-help">An image with fewer agreeing matches gets no transform, and the reason is shown.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Minimum coverage</span>
+                <input type="number" id="tf-mincov" min="0" max="1" step="0.05">
+                <span class="setting-help">Share of the image inside the hull of the agreeing matches. Below it the transform is kept but flagged <i>concentrated</i>: it is reliable only near those matches.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Debug figures: every N-th image</span>
+                <input type="number" id="tf-debug" min="0" step="1">
+                <span class="setting-help">Writes a figure of the matches (agreeing in green, the others in red, the mask outline on the master) for every N-th image to the folder <code>PROJECT_debug/</code> next to the project file. 0: none.</span>
+              </label>
+            </div>
+            <div id="tf-states" class="tf-state"></div>
+            <div class="buttons">
+              <button id="tf-estimate" type="button">Estimate now</button>
+              <button id="tf-cancel" type="button" class="secondary" hidden>Cancel</button>
+              <select id="tf-clear-series" title="which series to clear"></select>
+              <button id="tf-clear" type="button" class="danger" title="Remove the estimated transforms (the measurements are not touched)">Clear transformations</button>
+              <span id="tf-status" class="muted small"></span>
+            </div>
+          </div>
+
+          <div class="settings-group" id="tf-group-markers" hidden>
+            <h5 class="settings-group-title">Markers <span class="setting-tag">updated at every edit</span></h5>
+            <div class="settings-grid">
+              <label class="setting"><span class="setting-label">Image coregistration model</span>
+                <select id="match-model">
+                  <option value="auto">Auto (recommended)</option>
+                  <option value="translation">Translation: a shift</option>
+                  <option value="similarity">Similarity: shift, rotation, scale</option>
+                  <option value="homography">Homography: change of view</option>
+                </select>
+                <span class="setting-help"><b>What it is.</b> The camera is fixed but moves a little between epochs (wind, ground, temperature), so the same marker sits at a different pixel in each image. The <b>transform</b> maps each image onto the <b>master</b> of its series: a point at (u, v) in the image is at H·(u, v) in the master, and warping the image with H removes the apparent displacement. It is fitted to the markers measured in both images. Your measurements always stay in the pixels of their own image; the transform is stored and exported next to them.</span>
+                <span class="setting-help"><b>What it is used for.</b> Matching uses it to predict where each point is, so only a small window is searched and a match that disagrees with it is flagged. The predictions in the viewer, the <i>Model</i> columns of the Epochs table and the difference view (D) use it too.</span>
+                <span class="setting-help"><b>The choices.</b> <i>Auto</i> takes the simplest model the markers can check: translation for 1 or 2 markers, similarity from 3, homography from 6. <i>Translation</i>: a shift only. <i>Similarity</i>: a shift, a rotation and one scale (from 2 markers). <i>Homography</i>: a full change of view, exact if the camera only turned (from 4 markers, and 6 to check it). With fewer markers than the model needs, the next simpler one is used; the <i>Model</i> column of the Epochs table shows which. It is saved in the project, and changing it fits the transforms again.</span>
+              </label>
+              <label class="setting"><span class="setting-label">Robust fit</span>
+                <select id="match-robust">
+                  <option value="exhaustive">Exhaustive (recommended)</option>
+                  <option value="ransac">RANSAC (OpenCV)</option>
+                  <option value="lmeds">LMedS (OpenCV)</option>
+                  <option value="magsac">MAGSAC++ (OpenCV, homography)</option>
+                  <option value="least_squares">Least squares (no rejection)</option>
+                </select>
+                <span class="setting-help"><b>What it is.</b> How the fit ignores a wrong marker. A model of <i>k</i> markers (translation 1, similarity 2, homography 4) can tell which one is wrong only with <i>k</i> + 2 or more; with fewer it can only notice that something disagrees. <i>Exhaustive</i> tries every minimal subset (up to 500), keeps the one the most markers agree with, and where two fit equally well prefers the one that moves the image least beyond a shift, as a fixed camera does. It gives the same result every run and is meant for the few markers of a series. <i>RANSAC</i> and <i>LMedS</i> are the OpenCV estimators (LMedS needs no pixel tolerance); <i>MAGSAC++</i> applies to the homography only (the others use <i>exhaustive</i>); <i>least squares</i> uses every marker with no rejection, to see what the robust fit removed. The same method is used by tracking. Saved in the project.</span>
+              </label>
+            </div>
+          </div>
+          <div class="settings-group" id="tf-group-warp">
+            <h5 class="settings-group-title">Warp the images <span class="setting-tag">check the result by eye</span></h5>
+            <p class="muted small">Writes each image warped onto the master of its series with its transform: the apparent displacement is gone, so the images can be compared pixel by pixel (flicker them, or difference them). Each file has the size of the master and is black where the image does not reach; the master is copied unchanged, and an image without a transform is skipped. With <i>Debug figures</i> on, <code>_debug/</code> in the output folder also gets, for every N-th image, the warped image over the master (aligned: grey; misaligned: coloured fringes) with its four corners marked and the black bands visible.</p>
+            <div class="buttons"><button id="tf-warp" type="button" class="secondary">Warp the images…</button> <span id="tf-warp-note" class="muted small"></span></div>
+          </div>
+
         </section>
       </div>
     </div>

@@ -324,6 +324,8 @@ button.danger:hover { background: #c4301a; }
 .export-card .buttons { margin-top: 4px; }
 
 .warn { color: #e5c07b; }
+.good { color: #7bc88f; }
+.tf-state { margin: 0.4em 0; }
 
 /* ------------------------------------------- focus, keys, advanced, narrow */
 :focus-visible { outline: 2px solid #4fc1ff; outline-offset: 1px; }

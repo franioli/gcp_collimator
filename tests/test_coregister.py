@@ -19,7 +19,7 @@ NAMES = [MASTER, IMG, "p2/c_empty.jpg", "top.jpg"]
 
 def _project(shift=(14.0, 3.0), master: bool = True) -> Project:
     """Three markers; in the image each is displaced by `shift` from the master."""
-    project = Project()
+    project = Project(transform_source="markers")
     if master:
         project.series_masters["p2"] = MASTER
     for label, uv in {

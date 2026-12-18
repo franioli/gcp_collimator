@@ -18,20 +18,30 @@ import signal
 import sys
 import threading
 import webbrowser
+from dataclasses import replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import numpy as np
+
 from . import __version__
-from .api import export_file, import_file, merge_imported, scan_images
+from .api import export_file, import_file, list_images, merge_imported, scan_images
+from .features import estimate_transforms
 from .interop import FORMATS, Imported
 from .log import ENV_LEVEL, LEVELS, setup_logging
 from .project import (
     CSV_STYLES,
     DRIFT_MODELS,
     DRIFT_ROBUST,
+    FEATURE_METHODS,
+    FEATURE_MODELS,
+    FEATURE_ROBUST,
+    TRANSFORM_SOURCES,
+    FeatureSettings,
     Project,
     ProjectVersionError,
     backup_project,
+    exclude_images,
     export_csv,
     load_project,
     merge_world,
@@ -39,6 +49,13 @@ from .project import (
     read_world_csv,
     save_project,
 )
+from .quality import (
+    DEFAULT_REJECT_BELOW,
+    compute_quality,
+    reject_candidates,
+    scores_for,
+)
+from .series import series_key
 from .server import Session, create_app
 
 logger = logging.getLogger(__name__)
@@ -298,10 +315,18 @@ def _match_command(argv: list[str]) -> None:
         help="temporal: agrees within this distance [px] of its neighbours",
     )
     p.add_argument(
+        "--transform",
+        choices=TRANSFORM_SOURCES,
+        default=None,
+        help="series: where the transformation between images comes from while "
+        "tracking: features (stored, see the transform command), markers, or off "
+        "(each point is searched alone around its old position and accepted on "
+        "quality only); default: the project's setting",
+    )
+    p.add_argument(
         "--no-transform",
         action="store_true",
-        help="series: estimate no transformation while tracking: each point is "
-        "searched alone around its old position and accepted on quality only",
+        help="same as --transform off",
     )
     p.add_argument(
         "--min-score",
@@ -419,7 +444,7 @@ def _match_command(argv: list[str]) -> None:
             band_px=args.band_px,
             masks_dir=args.masks,
             bank=args.bank,
-            use_transform=not args.no_transform,
+            transform="off" if args.no_transform else args.transform,
             cancel=stop.is_set,
         )
     except (ImportError, ValueError, KeyError) as err:
@@ -469,6 +494,180 @@ def _format_command(argv: list[str]) -> None:
     print(f"{args.project}: formatted (previous file: {args.project.name}.bak)")
 
 
+def _transform_command(argv: list[str]) -> None:
+    """`gcp-collimator transform PROJECT`: estimate the image -> master transforms."""
+    d = FeatureSettings()
+    p = argparse.ArgumentParser(
+        prog="gcp-collimator transform",
+        description="Estimate, from image features inside a stable-area mask, the "
+        "transform that brings each image of a series onto its master (image -> "
+        "master, full-resolution COLMAP pixels). Sets the project's transformation "
+        "source to features and saves the project (the old file is kept as "
+        "PROJECT.json.bak). The matches are cached next to the project.",
+    )
+    p.add_argument("project", type=Path, help="project .json file")
+    p.add_argument("--series", help="only this series (default: all)")
+    p.add_argument(
+        "--mask",
+        action="append",
+        default=[],
+        metavar="SERIES=FILE",
+        help="stable-area mask of a series (white = use); repeat for each series",
+    )
+    p.add_argument("--method", choices=FEATURE_METHODS, default=None)
+    p.add_argument("--model", choices=FEATURE_MODELS, default=None)
+    p.add_argument("--robust", choices=FEATURE_ROBUST, default=None)
+    p.add_argument(
+        "--width", type=int, default=None, help=f"working width [{d.work_width}]"
+    )
+    p.add_argument("--max-features", type=int, default=None, help=str(d.max_features))
+    p.add_argument("--ratio", type=float, default=None, help=f"ratio test [{d.ratio}]")
+    p.add_argument(
+        "--max-shift",
+        type=float,
+        default=None,
+        help=f"search radius [px, full resolution]; 0: no limit [{d.max_shift_px:g}]",
+    )
+    p.add_argument("--tolerance", type=float, default=None, help="inlier distance [px]")
+    p.add_argument("--min-inliers", type=int, default=None, help=str(d.min_inliers))
+    p.add_argument("--min-coverage", type=float, default=None, help=str(d.min_coverage))
+    p.add_argument("--no-clahe", action="store_true", help="no contrast equalisation")
+    p.add_argument(
+        "--debug-every",
+        type=int,
+        default=None,
+        metavar="N",
+        help="write a figure of the matches for every N-th image to PROJECT_debug/",
+    )
+    args = p.parse_args(argv)
+    if not args.project.is_file():
+        sys.exit(f"no such file: {args.project}")
+    try:
+        project = load_project(args.project)
+    except (ProjectVersionError, ValueError, KeyError) as err:
+        sys.exit(str(err))
+    if project.sources.image_dir is None:
+        sys.exit("the project has no image folder")
+    picked = {
+        "method": args.method,
+        "model": args.model,
+        "robust": args.robust,
+        "work_width": args.width,
+        "max_features": args.max_features,
+        "ratio": args.ratio,
+        "max_shift_px": args.max_shift,
+        "tolerance_px": args.tolerance,
+        "min_inliers": args.min_inliers,
+        "min_coverage": args.min_coverage,
+        "debug_every": args.debug_every,
+        "clahe": False if args.no_clahe else None,
+    }
+    project.features = replace(
+        project.features, **{k: v for k, v in picked.items() if v is not None}
+    )
+    for item in args.mask:
+        key, _, file = item.partition("=")
+        if not file or not Path(file).is_file():
+            sys.exit(f"--mask expects SERIES=FILE with an existing file, got {item!r}")
+        project.series_masks[key] = Path(file).resolve()
+    project.transform_source = "features"
+    setup_logging("INFO", None)
+    names = [im.name for im in list_images(project)]
+    if args.series:
+        names = [n for n in names if series_key(n) == args.series]
+    stem = args.project.with_suffix("")
+    report = estimate_transforms(
+        project,
+        names,
+        progress=None,
+        cache_dir=stem.parent / f"{stem.name}.cache" / "features",
+        debug_dir=stem.parent / f"{stem.name}_debug",
+    )
+    backup_project(args.project)
+    save_project(project, args.project)
+    print(
+        f"{len(report.estimated)} transform(s) estimated, {len(report.failed)} "
+        f"without ({report.cached} from the cache)"
+    )
+    for key, why in report.skipped_series.items():
+        print(f"series {key} skipped: {why}")
+    for name, why in list(report.failed.items())[:10]:
+        print(f"  {name}: {why}")
+    if len(report.failed) > 10:
+        print(f"  ... and {len(report.failed) - 10} more")
+
+
+def _quality_command(argv: list[str]) -> None:
+    """`gcp-collimator quality PROJECT`: score the images, optionally reject the bad."""
+    p = argparse.ArgumentParser(
+        prog="gcp-collimator quality",
+        description="Measure the quality of the images (blur, fog and haze, low light, "
+        "washed out) and score each against the other images of its series: 0 is "
+        "typical, negative is worse. The statistics are saved in the project (the old "
+        "file is kept as PROJECT.json.bak); the Epochs table shows the score. With "
+        "--reject-below, lists the images under that score; with --apply, takes them "
+        "out of the project too (the files stay, their measurements are dropped).",
+    )
+    p.add_argument("project", type=Path, help="project .json file")
+    p.add_argument("--series", help="only this series (default: all)")
+    p.add_argument(
+        "--reject-below",
+        type=float,
+        default=None,
+        metavar="SCORE",
+        help="images scored below this are reject candidates "
+        f"(default of the app: {DEFAULT_REJECT_BELOW:g}); saved in the project",
+    )
+    p.add_argument(
+        "--apply",
+        action="store_true",
+        help="remove the candidates from the project (without it, only list them)",
+    )
+    p.add_argument("--workers", type=int, default=8, help="threads [8]")
+    args = p.parse_args(argv)
+    if not args.project.is_file():
+        sys.exit(f"no such file: {args.project}")
+    try:
+        project = load_project(args.project)
+    except (ProjectVersionError, ValueError, KeyError) as err:
+        sys.exit(str(err))
+    if project.sources.image_dir is None:
+        sys.exit("the project has no image folder")
+    if args.apply and args.reject_below is None:
+        sys.exit("--apply needs --reject-below SCORE")
+    if args.reject_below is not None:
+        project.quality_reject_below = args.reject_below
+    setup_logging("INFO", None)
+    names = [im.name for im in list_images(project)]
+    if args.series:
+        names = [n for n in names if series_key(n) == args.series]
+    report = compute_quality(project, names, workers=args.workers)
+    scores = scores_for(project, names)
+    below = project.quality_reject_below
+    print(f"{report.computed} image(s) measured, {len(report.failed)} unreadable")
+    for key in sorted({series_key(n) or "" for n in scores}):
+        s = sorted(v.score for n, v in scores.items() if (series_key(n) or "") == key)
+        low = sum(v < below for v in s)
+        print(
+            f"  {key or '(no series)':8s} {len(s):4d} scored, "
+            f"median {np.median(s):+.2f}, lowest {s[0]:+.2f}; {low} below {below:g}"
+        )
+    found = reject_candidates(project, below, args.series, names)
+    for name, sc in found[:15]:
+        print(f"    {sc.score:+6.2f}  {sc.reason:26s} {name}")
+    if len(found) > 15:
+        print(f"    ... and {len(found) - 15} more")
+    backup_project(args.project)
+    if args.apply and found:
+        dropped = exclude_images(project, [n for n, _ in found])
+        print(
+            f"{len(found)} image(s) removed from the project ({dropped} measurements)"
+        )
+    elif found:
+        print("nothing removed (add --apply to remove them from the project)")
+    save_project(project, args.project)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the app."""
     argv = sys.argv[1:] if argv is None else argv
@@ -477,6 +676,12 @@ def main(argv: list[str] | None = None) -> None:
         return
     if argv and argv[0] == "format":
         _format_command(argv[1:])
+        return
+    if argv and argv[0] == "transform":
+        _transform_command(argv[1:])
+        return
+    if argv and argv[0] == "quality":
+        _quality_command(argv[1:])
         return
     args = _parser().parse_args(argv)
     setup_logging(args.log_level, str(args.log_file) if args.log_file else None)

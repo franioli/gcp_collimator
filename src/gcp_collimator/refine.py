@@ -38,10 +38,12 @@ from .project import Drift, Match, Point, Project
 from .series import (
     Pair,
     coregister,
+    feature_drift,
     fit_drift,
     group_series,
     leave_one_out,
     offset_from_others,
+    offset_from_transform,
 )
 
 logger = logging.getLogger(__name__)
@@ -369,6 +371,7 @@ def _decide(
     back_px: float | None = None,
     geo: tuple[float | None, int, int] | None = None,
     temporal: tuple[float | None, int] | None = None,
+    guide: str = "the transform of the other points",
 ) -> tuple[str, str]:
     """Status and reasons (hints) of a successful match, by the policy's checks.
 
@@ -446,7 +449,7 @@ def _decide(
                 )
             elif verified and geo is not None and geo[0] is not None:
                 dev = geo[0]
-                what = f"{dev:.1f} px from the transform of the other points"
+                what = f"{dev:.1f} px from {guide}"
             elif status.source == "series" and status.predicted is not None:
                 # the other points disagree among themselves: the drift of all the
                 # points, the point itself included, is the only guide
@@ -596,7 +599,7 @@ def match_points(
     band_px: float = 4.0,
     masks_dir: Path | str | None = None,
     bank: int = 0,
-    use_transform: bool = True,
+    transform: str | None = None,
     progress: Callable[[int, int], None] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> MatchReport:
@@ -659,13 +662,15 @@ def match_points(
             path and a `.png` extension (`a/b.jpg` -> `a/b.png`): black pixels
             of a reference image are left out of the template (sky, snow,
             vegetation, things that move).
-        use_transform: Series: estimate a transformation (the drift) between the
-            two images to place the small search window and to check the match.
-            With False no transformation is estimated: each point is searched
-            alone, in the wide window around its old position and then refined
-            around the result, and the match is accepted on its quality only
-            (the policy works as `quality`). Slower to trust, but no wrong
-            point can bend the others.
+        transform: Series: where the transformation between the two images comes
+            from, to place the small search window and to check the match:
+            `features` (the stored image-feature transforms, `estimate_transforms`),
+            `markers` (fitted from the points seen in both images) or `off` (none:
+            each point is searched alone, in the wide window around its old
+            position and then refined around the result, and accepted on its quality
+            only, as the policy `quality`; slower to trust, but no wrong point can
+            bend the others). None: the project's `transform_source`. An image
+            without a feature transform is tracked as `off`.
         bank: Series: template bank. Besides the reference, the templates of
             up to this many other epochs with the point (the nearest in the
             series order) are tried around the same position and the one with the
@@ -721,7 +726,7 @@ def match_points(
         _match_series(
             project, folder, selected, wanted, params, policy, existing, measurements,
             series_radius, local_radius, references, masters, report,
-            masks_path, bank, use_transform, progress, cancel,
+            masks_path, bank, transform or project.transform_source, progress, cancel,
         )  # fmt: skip
         coregister(project, [im.name for im in list_images(project)])
         _log_report(report, started)
@@ -874,14 +879,17 @@ def _match_series(
     report: MatchReport,
     masks_dir: Path | None = None,
     bank: int = 0,
-    use_transform: bool = True,
+    transform: str = "markers",
     progress: Callable[[int, int], None] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> None:
     """Series mode of `match_points`."""
-    if not use_transform and policy.mode != "manual":
-        # no transformation: nothing to check the geometry with, quality decides
-        policy = replace(policy, mode="advanced", checks=("quality",), combine="all")
+    # no transformation: nothing to check the geometry with, quality decides
+    quality_only = (
+        policy
+        if policy.mode == "manual"
+        else replace(policy, mode="advanced", checks=("quality",), combine="all")
+    )
     names = [im.name for im in list_images(project)]
     wide = replace(params, search_radius=series_radius)
     local = replace(params, search_radius=local_radius)
@@ -961,23 +969,37 @@ def _match_series(
                 ref_img = _load_gray(str(folder / ref))
                 tgt_img = _load_gray(str(folder / target))
                 ref_mask = _mask_for(masks_dir, ref, ref_img.shape)
-                first = {}
-                for label in group:
-                    uv = project.points[label].observations[ref]
-                    first[label] = match_point(ref_img, uv, tgt_img, uv, wide, ref_mask)
-                    got = first[label]
-                    if got.uv is not None and got.peak_ratio >= policy.min_peak_ratio:
-                        pairs.setdefault(ref, []).append((uv, got.uv))
-                drift = (
-                    fit_drift(
+                # where the transformation comes from for this image: the stored
+                # feature transforms (no wide pass needed), the markers, or none
+                feat = (
+                    feature_drift(project, ref, target)
+                    if transform == "features"
+                    else None
+                )
+                how = (
+                    "features"
+                    if feat
+                    else ("markers" if transform == "markers" else "off")
+                )
+                pol = quality_only if how == "off" else policy
+                first: dict[str, MatchResult] = {}
+                drift: Drift | None = feat
+                if how != "features":
+                    for label in group:
+                        uv = project.points[label].observations[ref]
+                        first[label] = match_point(
+                            ref_img, uv, tgt_img, uv, wide, ref_mask
+                        )
+                        got = first[label]
+                        if got.uv is not None and got.peak_ratio >= pol.min_peak_ratio:
+                            pairs.setdefault(ref, []).append((uv, got.uv))
+                if how == "markers":
+                    drift = fit_drift(
                         pairs.get(ref, []),
-                        policy.max_consensus_px,
+                        pol.max_consensus_px,
                         project.drift_model,
                         project.drift_robust,
                     )
-                    if use_transform
-                    else None
-                )
                 if drift is not None:
                     project.drift.setdefault(target, {})[ref] = drift
                     report.drifts.append((target, ref, drift))
@@ -985,17 +1007,19 @@ def _match_series(
                         "drift %s -> %s: %s from %d of %d points, rms %.2f px",
                         ref, target, drift.kind, drift.n_inliers, drift.n, drift.rms_px,
                     )  # fmt: skip
-                elif use_transform:
+                elif how == "markers":
                     logger.debug(
                         "%s: no drift, no point matched with peak ratio >= %.2f",
-                        target, policy.min_peak_ratio,
+                        target, pol.min_peak_ratio,
                     )  # fmt: skip
                 found = {}
                 for label in group:
                     point = project.points[label]
                     uv = point.observations[ref]
                     predicted = drift.apply(uv) if drift is not None else None
-                    guess = predicted or first[label].uv or uv
+                    guess = (
+                        predicted or (first[label].uv if label in first else None) or uv
+                    )
                     result = match_point(ref_img, uv, tgt_img, guess, local, ref_mask)
                     used = ref
                     for other in _bank_members(point, members, target, ref, bank):
@@ -1012,16 +1036,16 @@ def _match_series(
                 # every point is checked against the transform of the others, fitted
                 # (robustly) from the pairs measured and the matches found in this image
                 support_ratio = (
-                    policy.geo_min_peak_ratio
-                    if policy.mode == "advanced" and policy.combine == "rescue"
-                    else policy.min_peak_ratio
+                    pol.geo_min_peak_ratio
+                    if pol.mode == "advanced" and pol.combine == "rescue"
+                    else pol.min_peak_ratio
                 )
                 samples = list(known.get(ref, []))
                 owners: list[str | None] = [None] * len(samples)
                 for label in group:
                     got = found[label][0]
                     if got.uv is None or got.peak_ratio < support_ratio:
-                        got = first[label]
+                        got = first.get(label, MatchResult())
                         if got.uv is None or got.peak_ratio < support_ratio:
                             continue
                     samples.append((project.points[label].observations[ref], got.uv))
@@ -1033,7 +1057,7 @@ def _match_series(
                         project.drift_model,
                         project.drift_robust,
                     )
-                    if use_transform and {"geometry", "temporal"} & policy.plan()[0]
+                    if how == "markers" and {"geometry", "temporal"} & pol.plan()[0]
                     else [None] * len(samples)
                 )
                 geo_of = {o: c for o, c in zip(owners, checks, strict=True) if o and c}
@@ -1044,22 +1068,45 @@ def _match_series(
                         predicted=predicted, source="series" if predicted else None
                     )
                     n_drift = drift.n_inliers if drift is not None else 0
-                    check = geo_of.get(label)
-                    geo = (
-                        None
-                        if check is None
-                        else (check.distance, check.support, len(samples) - 1)
-                    )
-                    temporal = (
-                        _temporal_deviation(
-                            project, label, ref, target, members, check.offset, policy
+                    if how == "features" and predicted is not None and result.uv:
+                        # the transform comes from hundreds of features, not from the
+                        # markers: the marker-count rule does not apply
+                        d = math.dist(result.uv, predicted)
+                        geo = (d, n_drift, max(len(samples) - 1, pol.geo_min_markers))
+                        offset = (
+                            result.uv[0] - predicted[0],
+                            result.uv[1] - predicted[1],
                         )
-                        if check is not None and "temporal" in policy.plan()[0]
+                        neighbour = functools.partial(
+                            offset_from_transform, project, label, ref
+                        )
+                    else:
+                        check = geo_of.get(label)
+                        geo = (
+                            None
+                            if check is None
+                            else (check.distance, check.support, len(samples) - 1)
+                        )
+                        offset = check.offset if check is not None else None
+                        neighbour = functools.partial(
+                            offset_from_others, project, label, ref
+                        )
+                    temporal = (
+                        _temporal_deviation(members, target, offset, neighbour, pol)
+                        if geo is not None and "temporal" in pol.plan()[0]
                         else None
                     )
                     decision, reason = (
                         _decide(
-                            result, policy, status, n_drift, geo=geo, temporal=temporal
+                            result,
+                            pol,
+                            status,
+                            n_drift,
+                            geo=geo,
+                            temporal=temporal,
+                            guide="the image-feature transform"
+                            if how == "features"
+                            else "the transform of the other points",
                         )
                         if result.uv is not None
                         else ("failed", "")
@@ -1071,18 +1118,17 @@ def _match_series(
 
 
 def _temporal_deviation(
-    project: Project,
-    label: str,
-    reference: str,
-    target: str,
     members: list[str],
+    target: str,
     offset: tuple[float, float] | None,
+    neighbour_offset: Callable[[str], tuple[float, float] | None],
     policy: AcceptPolicy,
 ) -> tuple[float | None, int]:
     """Deviation [px] of a match from the point's own offset in nearby images in time.
 
-    `offset` is the match minus the position the other points predict (their common
-    motion removed). It is compared with the median of the same offset in up to
+    `offset` is the match minus the position the transformation predicts (the common
+    motion removed); `neighbour_offset(image)` gives the same figure for the point in
+    another image. It is compared with the median of the same offset in up to
     `policy.temporal_neighbours` images before and after `target` (in the order of
     the series, which is the time order) where the point and another one are
     measured. Returns the deviation (None with too few neighbours) and the number of
@@ -1095,7 +1141,7 @@ def _temporal_deviation(
     for step in (-1, 1):
         k, taken = t + step, 0
         while 0 <= k < len(members) and taken < policy.temporal_neighbours:
-            o = offset_from_others(project, label, reference, members[k])
+            o = neighbour_offset(members[k])
             if o is not None:
                 found.append(o)
                 taken += 1

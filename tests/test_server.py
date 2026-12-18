@@ -325,7 +325,7 @@ def test_series_detail_drift_scores_and_valid_json(tmp_path):
         (tmp_path / key).mkdir()
         for i in range(3):
             Image.new("RGB", (40, 30)).save(tmp_path / key / f"{i}.jpg")
-    project = Project()
+    project = Project(transform_source="markers")
     project.sources.image_dir = tmp_path
     # two markers seen in the first and in the second image, shifted by (+5, -2);
     # no master: the first image with a marker is the reference
@@ -558,3 +558,167 @@ def test_demo_formats_have_the_fields_the_app_reads(tmp_path):
         entry = block[block.index(f'name: "{name}"') :].split("\n  { name:")[0]
         missing = [k for k in server_keys if not re.search(rf"\b{k}:", entry)]
         assert not missing, f"demo format {name} lacks {missing}"
+
+
+def test_transformation_settings_source_change_and_state(tmp_path):
+    project = Project()
+    project.sources.image_dir = tmp_path
+    for key in ("p2",):
+        (tmp_path / key).mkdir()
+        for i in range(2):
+            Image.new("RGB", (40, 30)).save(tmp_path / key / f"{i}.jpg")
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    state = client.get("/api/state").get_json()["transformation"]
+    assert state["source"] == "off" and state["features"]["method"] == "sift"
+    r = client.put(
+        "/api/project/transformation",
+        json={"source": "features", "features": {"method": "orb", "work_width": 1200}},
+    )
+    assert r.status_code == 200 and r.get_json()["features"]["method"] == "orb"
+    assert (
+        project.transform_source == "features" and project.features.work_width == 1200
+    )
+    bad = client.put("/api/project/transformation", json={"source": "optical-flow"})
+    assert bad.status_code == 400
+    bad = client.put("/api/project/transformation", json={"features": {"method": "x"}})
+    assert bad.status_code == 400
+    # estimating needs the source: switch back and it is refused
+    client.put("/api/project/transformation", json={"source": "off"})
+    assert client.post("/api/transform/estimate", json={}).status_code == 400
+    # a mask must exist and be readable
+    assert (
+        client.put("/api/series/p2/mask", json={"path": "/nope.png"}).status_code == 400
+    )
+    mask = tmp_path / "m.png"
+    Image.new("L", (40, 30), 255).save(mask)
+    r = client.put("/api/series/p2/mask", json={"path": str(mask)})
+    assert r.get_json()["masks"]["p2"] == str(mask.resolve())
+    assert client.put("/api/series/p9/mask", json={"path": None}).status_code == 404
+
+
+def test_warp_endpoint_writes_images_and_refuses_the_image_folder(tmp_path):
+    import numpy as np
+
+    from gcp_collimator.project import Drift
+
+    folder = tmp_path / "images"
+    (folder / "p2").mkdir(parents=True)
+    for i in range(2):
+        Image.fromarray(np.full((30, 40, 3), 90 + i, np.uint8)).save(
+            folder / "p2" / f"{i}.png"
+        )
+    project = Project()
+    project.sources.image_dir = folder
+    project.series_masters["p2"] = "p2/0.png"
+    project.transforms["p2/1.png"] = Drift(
+        "translation", [1, 0, 2, 0, 1, 1, 0, 0, 1], 5, 5, 0.1
+    )
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    out = tmp_path / "warped"
+    r = client.post("/api/transform/warp", json={"path": str(out)})
+    assert r.status_code == 200 and r.get_json()["written"] == 2
+    assert (out / "p2" / "1.png").is_file()
+    assert (
+        client.post("/api/transform/warp", json={"path": str(folder)}).status_code
+        == 400
+    )
+    assert client.post("/api/transform/warp", json={}).status_code == 400
+
+
+def test_clear_transforms_by_series_and_not_for_markers(tmp_path):
+    from gcp_collimator.project import Drift
+
+    folder = tmp_path / "images"
+    for key in ("p2", "p3"):
+        (folder / key).mkdir(parents=True)
+        for i in range(2):
+            Image.new("RGB", (40, 30)).save(folder / key / f"{i}.png")
+    project = Project(transform_source="features")
+    project.sources.image_dir = folder
+    for key in ("p2", "p3"):
+        project.series_masters[key] = f"{key}/0.png"
+        project.transforms[f"{key}/1.png"] = Drift(
+            "translation",
+            [1, 0, 1, 0, 1, 1, 0, 0, 1],
+            5,
+            5,
+            0.1,
+            "magsac",
+            None,
+            [],
+            "features",
+        )
+        project.feature_signature[key] = "x"
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    assert client.post("/api/transform/clear", json={"series": "p9"}).status_code == 404
+    r = client.post("/api/transform/clear", json={"series": "p2"})
+    assert r.get_json()["cleared"] == 1
+    assert (
+        list(project.transforms) == ["p3/1.png"]
+        and "p2" not in project.feature_signature
+    )
+    assert client.post("/api/transform/clear", json={}).get_json()["cleared"] == 1
+    assert not project.transforms
+    project.transform_source = "markers"
+    assert client.post("/api/transform/clear", json={}).status_code == 400
+
+
+def test_quality_endpoints_score_the_epochs_and_reject(tmp_path):
+    import numpy as np
+
+    folder = tmp_path / "images" / "p1"
+    folder.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for i in range(10):
+        noise = rng.integers(60, 200, (120, 160), dtype=np.uint8)
+        Image.fromarray(np.dstack([noise] * 3)).save(folder / f"a{i}.png")
+    Image.fromarray(np.full((120, 160, 3), 128, np.uint8)).save(
+        folder / "flat.png"
+    )  # no detail
+    project = Project()
+    project.sources.image_dir = tmp_path / "images"
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    r = client.post("/api/quality/run", json={"series": "p1"})
+    assert r.get_json()["computed"] == 11
+    detail = client.get("/api/series/p1").get_json()
+    flat = next(i for i in detail["images"] if i["name"] == "p1/flat.png")
+    assert flat["quality"]["score"] < -5 and flat["quality"]["reason"]
+    assert client.get("/api/state").get_json()["quality"]["candidates"] >= 1
+    listed = client.post("/api/quality/reject", json={"below": -5}).get_json()
+    assert [i["name"] for i in listed["images"]] == ["p1/flat.png"] and not listed[
+        "applied"
+    ]
+    done = client.post(
+        "/api/quality/reject", json={"below": -5, "apply": True}
+    ).get_json()
+    assert done["applied"] and "p1/flat.png" in project.excluded_images
+    assert (
+        client.put("/api/quality/settings", json={"reject_below": "x"}).status_code
+        == 400
+    )
+
+
+def test_move_excluded_images_keeps_subfolders_and_never_overwrites(tmp_path):
+    folder = tmp_path / "images" / "p2"
+    folder.mkdir(parents=True)
+    for i in range(3):
+        Image.new("RGB", (40, 30), (i * 40, 0, 0)).save(folder / f"{i}.png")
+    project = Project()
+    project.sources.image_dir = tmp_path / "images"
+    client = create_app(Session(project, tmp_path / "p.json")).test_client()
+    client.post("/api/images/remove", json={"names": ["p2/0.png", "p2/1.png"]})
+    assert client.get("/api/state").get_json()["excluded"] == 2
+    out = tmp_path / "bad"
+    (out / "p2").mkdir(parents=True)
+    (out / "p2" / "1.png").write_bytes(b"already here")
+    r = client.post("/api/images/move-excluded", json={"path": str(out)}).get_json()
+    assert r["moved"] == 1 and r["already_there"] == ["p2/1.png"]
+    assert (out / "p2" / "0.png").is_file() and not (folder / "0.png").exists()
+    assert (folder / "1.png").is_file()  # the clash was left where it was
+    assert (out / "p2" / "1.png").read_bytes() == b"already here"
+    assert project.excluded_images == {"p2/1.png"}  # the moved one left the list
+    inside = client.post(
+        "/api/images/move-excluded", json={"path": str(tmp_path / "images")}
+    )
+    assert inside.status_code == 400
+    assert client.post("/api/images/move-excluded", json={}).status_code == 400

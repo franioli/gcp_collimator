@@ -2,8 +2,10 @@
 
 What I have to finish soon. Everything else is in [ROADMAP.md](ROADMAP.md).
 
-0. **Transformation from image features** (plan written, waiting for the answers to its open
-   questions): [PLAN_FEATURE_COREGISTRATION.md](plans/PLAN_FEATURE_COREGISTRATION.md).
+0. **Image-feature transformation: try it on Belvedere.** Built (see the plan's implementation
+   notes). Next: improve the p2 mask (leave out the foreground grass, keep more textured stable
+   ground) and re-run *Estimate now*; then track with the source *Image features*.
+   [PLAN_FEATURE_COREGISTRATION.md](plans/PLAN_FEATURE_COREGISTRATION.md).
 
 1. **Smaller stored transforms.** The project file grew (815 KB vs 596 KB for Belvedere)
    because every image stores a 3x3 matrix. Write them compactly or not at all

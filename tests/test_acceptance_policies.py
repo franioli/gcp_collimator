@@ -1,5 +1,6 @@
 """Acceptance policies: quality, quality + geometry, and no transformation."""
 
+import functools
 import math
 
 import pytest
@@ -133,7 +134,7 @@ def test_quality_mode_ignores_the_geometry():
 
 def test_tracking_without_a_transformation_searches_each_point_alone(scene):  # noqa: F811
     report = match_points(
-        scene, mode="series", images=["camA/epoch1.png"], use_transform=False,
+        scene, mode="series", images=["camA/epoch1.png"], transform="off",
         policy=AcceptPolicy(mode="auto"),
     )  # fmt: skip
     assert report.count("accepted") == 6 and not report.drifts
@@ -189,18 +190,13 @@ def test_temporal_deviation_accepts_a_steady_offset_and_flags_a_jump():
     target = "p/d.jpg"
     del project.points["C"].observations[target]  # the image being tracked
     policy = advanced("quality", "geometry", "temporal")
-    steady, n = _temporal_deviation(
-        project, "C", REF, target, SERIES_NAMES, (6.2, 0.1), policy
-    )
+    near = functools.partial(offset_from_others, project, "C", REF)
+    steady, n = _temporal_deviation(SERIES_NAMES, target, (6.2, 0.1), near, policy)
     assert n == 6 and steady == pytest.approx(0.22, abs=0.01)
-    jump, _ = _temporal_deviation(
-        project, "C", REF, target, SERIES_NAMES, (11.0, 0.0), policy
-    )
+    jump, _ = _temporal_deviation(SERIES_NAMES, target, (11.0, 0.0), near, policy)
     assert jump == pytest.approx(5.0, abs=0.01)
     # too few neighbours: not available
-    none, n = _temporal_deviation(
-        project, "C", REF, "p/b.jpg", SERIES_NAMES[:2], (6.0, 0.0), policy
-    )
+    none, n = _temporal_deviation(SERIES_NAMES[:2], "p/b.jpg", (6.0, 0.0), near, policy)
     assert none is None and n < policy.temporal_min_neighbours
 
 

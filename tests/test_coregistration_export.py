@@ -25,7 +25,7 @@ def _scene(tmp_path):
         for x, y in ((100, 80), (300, 90), (200, 220)):
             img[y + dy - 2 : y + dy + 3, x + dx - 2 : x + dx + 3] = 255
         Image.fromarray(img).save(tmp_path / name)
-    project = Project(series_masters={"p2": MASTER})
+    project = Project(series_masters={"p2": MASTER}, transform_source="markers")
     project.sources.image_dir = tmp_path
     for label, (x, y) in {
         "A": (100.5, 80.5),
@@ -93,3 +93,24 @@ def test_server_exports_the_file_and_one_per_series(tmp_path):
     one = client.get("/api/export?format=coregistration-json&series=p2")
     assert "filename=p_p2_coregistration.json" in one.headers["Content-Disposition"]
     assert set(json.loads(one.get_data(as_text=True))["series"]) == {"p2"}
+
+
+def test_export_follows_the_transformation_source(tmp_path):
+    from gcp_collimator.project import Drift
+
+    project = _scene(tmp_path)
+    markers = gc.coregistration(project)
+    assert markers["transformation_source"] == "markers" and markers["features"] is None
+    project.transform_source = "off"
+    images = gc.coregistration(project)["series"]["p2"]["images"]
+    assert images[SHIFTED]["transform"] is None and "off" in images[SHIFTED]["reason"]
+    project.transform_source = "features"
+    project.transforms[SHIFTED] = Drift(
+        "homography", [1, 0, 3, 0, 1, 4, 0, 0, 1], 400, 380, 0.4, "magsac", None, [],
+        "features", "sift", 0.5,
+    )  # fmt: skip
+    feat = gc.coregistration(project)
+    t = feat["series"]["p2"]["images"][SHIFTED]["transform"]
+    assert t["source"] == "features" and t["method"] == "sift" and t["coverage"] == 0.5
+    assert feat["features"]["method"] == "sift"
+    assert feat["series"]["p2"]["images"][EMPTY]["transform"] is None

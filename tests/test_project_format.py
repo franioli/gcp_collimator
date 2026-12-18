@@ -179,6 +179,7 @@ def test_every_parameter_is_written_even_when_unused(tmp_path):
     assert data["points"] == {} and data["series"] == {}
     t = data["settings"]["transformation"]
     assert data["settings"]["series_mode"] is None
+    assert data["settings"]["quality"] == {"reject_below": -1.5}
     assert t["source"] == "off"  # a new project estimates no transformation
     assert t["markers"] == {
         "model": "auto",
@@ -198,6 +199,8 @@ def test_every_parameter_is_written_even_when_unused(tmp_path):
         "master": MASTER,
         "reference": None,
         "mask": None,
+        "estimated_with": None,
+        "quality": {},
         "transforms": {},
     }
     assert load_project(path).series_masters == {"p2": MASTER}
@@ -239,13 +242,13 @@ def test_format_command_normalises_a_file_and_checks_it(tmp_path, capsys):
 def test_transformation_settings_masks_and_feature_transforms_roundtrip(tmp_path):
     project = _project()
     project.transform_source = "features"
-    project.features.method, project.features.work_width = "akaze", 1600
+    project.features.method, project.features.work_width = "orb", 1600
     project.features.debug_every = 10
     mask = tmp_path / "masks" / "p2.png"
     project.series_masks["p2"] = mask
     project.transforms[IMG] = Drift(
         "homography", [1, 0, -14.1, 0, 1, -3.3, 1e-8, 0, 1], 690, 663, 1.1, "magsac",
-        None, [], "features", "akaze", 0.62,
+        None, [], "features", "orb", 0.62,
     )  # fmt: skip
     path = tmp_path / "p.json"
     save_project(project, path)

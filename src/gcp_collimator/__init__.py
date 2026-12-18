@@ -19,6 +19,7 @@ from .api import (
     open_project,
     predict,
 )
+from .features import FeatureReport, estimate_transforms
 from .log import setup_logging
 from .orientation import ColmapOrientation, NoOrientation, Orientation
 from .predict import ImageStatus, predict_point, triangulate_rays
@@ -42,6 +43,7 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 __all__ = [
     "AcceptPolicy",
     "ColmapOrientation",
+    "FeatureReport",
     "ImageInfo",
     "ImageStatus",
     "ImportReport",
@@ -53,6 +55,7 @@ __all__ = [
     "Project",
     "__version__",
     "coregistration",
+    "estimate_transforms",
     "export_csv",
     "export_file",
     "formats",

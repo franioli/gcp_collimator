@@ -175,3 +175,49 @@ tab), and *Estimate now* recomputes only what changed. The cache is disposable.
 3. **Mask:** a PNG path first and the drawing tool in phase 5, one mask per series (its master).
 4. **Feature estimation as an explicit job** (minutes, cached), not on every edit.
 5. **Optical flow** in the first release, or after SIFT / AKAZE / ORB (same pipeline)?
+
+
+## Implementation notes (2026-12-18)
+
+Built: `features.py` (SIFT and ORB; the mask; matches cached per image; MAGSAC / RANSAC / LMedS;
+debug figures), the *Transformation* settings tab, `transform_source` (`off` default for new
+projects, `markers` for older files), tracking from the stored transforms, the export, `gcp-collimator
+transform`, `gc.estimate_transforms`. Decisions on the open questions: SIFT and ORB only (**AKAZE is
+missing from the OpenCV 5.1 build**); no optical flow yet; a mask path per series (no drawing tool
+yet); estimation is an explicit job (*Estimate now*), the marker-based transform stays automatic.
+
+Real data (Belvedere, 3 markers, your masks, SIFT 2400 px, MAGSAC homography, 0.4 s per image):
+
+| | p2 | p3 |
+|---|---|---|
+| with the mask: images with a transform | 46 of 171 | 229 of 266 |
+| without a mask | 132 of 171 | 254 of 266 |
+| p2 markers vs your reviewed ones, same 46 images, mask | median 0.5 px, p90 2.3 | – |
+| same images, no mask | median 0.9 px, p90 3.3 | – |
+
+- The mask makes the transform better but covers fewer p2 images: it keeps the snow ridge, the left
+  slope and the foreground grass, and the hazy early-October images have too few reliable features there.
+- A homography fitted to matches in 2 % of the image gave errors up to 356 px; now only a shift is
+  accepted when the coverage is low, else no transform (p2 marker error: median 0.48 px, p90 1.3, max 3.7).
+- In the debug figures most agreeing matches sit on the foreground grass: close to the camera and
+  moving in the wind. A mask without it would be better.
+
+Not built yet: a "stale" status when the settings or a mask change after an estimation; the Epochs
+table does not show the source and the coverage; drawing the mask in the viewer; neighbour or
+N-days-before references (`PLAN_MOVING_MASTER.md`); optical flow.
+
+### Why hazy images got no transform, and the search radius (2026-12-18)
+
+With the mask, 129 of 170 p2 images had no transform, even with a translation: those images had a
+median of 34 matches of which about 10 agreed, so the matches were wrong, not the model. The camera
+is fixed (true motion here: at most 22 px in p2, 9 px in p3, on a 6000 px frame), so a feature is now
+matched only to master features within `max_shift_px` (150 px): median matches 36 -> 370 in those
+images. Defaults changed to ratio 0.9, radius 150, minimum inliers 15 (30 and 15 give the same marker
+error; 15 gives 24 more images). Result, whole series: images with a transform 275 -> 374 of 435.
+
+Reading the marker comparison again: the scatter of each marker about its median offset is only
+0.5-1 px, but each marker has a constant offset (D63 about (+6.5, +3) px, D68 about (+5, -1.5) px)
+in all images before the 24 October master and about 0.4 px after it. The transforms are consistent
+with each other; the markers do not move rigidly with the masked background (parallax if the camera
+was repositioned, or a change at the markers: not decided). So the error against reviewed markers
+is not a measure of the transform alone.

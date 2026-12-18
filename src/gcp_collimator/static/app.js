@@ -789,10 +789,24 @@ function markersIn(name) {
   return S.points.filter((p) => p.observations && name in p.observations).length;
 }
 
+// Coregistration of an image to its series master: the master (M), a transform (✓), none (–).
+function coregOf(name) {
+  const key = S.byName[name] && S.byName[name].series;
+  if (!S.seriesMode || !key) return null;
+  const s = S.series[key];
+  if (s && (s.master === name || (!s.master && s.reference === name))) return { master: true };
+  const c = (S.coreg || {})[name];
+  if (!c) return { none: true };
+  const status = S.transformation && S.transformation.status && S.transformation.status[key];
+  return c.source === "features" && status && status.state === "stale" ? { ...c, stale: true } : c;
+}
+const coregRank = (name) => { const c = coregOf(name); return !c ? 3 : c.master ? 0 : c.none ? 2 : 1; };
+
 function imageSortValue(name, key) {
   switch (key) {
     case "state": return stateRank(name);
     case "markers": return markersIn(name);
+    case "coreg": return coregRank(name);
     case "resid": return statusOf(name).residual_px ?? null;
     default: return name;
   }
@@ -1096,6 +1110,13 @@ function renderImages() {
     cell(tr, state, cls);
     const markers = markersIn(name);
     cell(tr, markers, "num " + (markers ? "" : "muted"));
+    if (S.seriesMode) {
+      const co = coregOf(name);
+      const flag = cell(tr, !co ? "" : co.master ? "M" : co.none ? "–" : co.stale ? "✓?" : co.warnings && co.warnings.length ? "✓!" : "✓", co && co.none ? "muted" : "");
+      if (co && !co.master && !co.none) flag.title = `${co.kind} (${co.source}), ${co.n_inliers} of ${co.n} points agree, rms ${fmt(co.rms_px, 2)} px` + (co.warnings.length ? `\nwarnings: ${co.warnings.join(", ")}` : "") + (co.stale ? "\nestimated with other settings, mask or master: estimate again (Settings, Coregistration)" : "");
+      else if (co && co.none) flag.title = "no coregistration transform for this image: points are not predicted here";
+      else if (co) flag.title = "master of the series";
+    }
     const bad = st.residual_px != null && st.residual_px > RESIDUAL_WARN_PX;
     cell(tr, fmt(st.residual_px, 2), "num " + (bad ? "bad" : ""));
     tr.onclick = (e) => clickImage(e, name).catch((err) => msgError(err));
@@ -1914,6 +1935,18 @@ async function reloadState() {
   loadLinkMode(); // the default depends on the project type
   $("match-model").value = st.drift_model || "auto";
   $("match-robust").value = st.drift_robust || "exhaustive";
+  S.transformation = st.transformation || null;
+  S.quality = st.quality || null;
+  S.excluded = st.excluded || 0;
+  $("btn-move-excluded").disabled = !S.excluded;
+  $("excluded-count").textContent = S.excluded ? `${S.excluded} removed image${S.excluded === 1 ? "" : "s"} listed` : "no removed images";
+  renderQualityBar();
+  S.coreg = st.coregistration || {};
+  $("th-coreg").hidden = !S.seriesMode;
+  const nT = S.transformation ? S.transformation.n_transforms : 0;
+  $("tf-warp").disabled = !nT;
+  $("tf-warp-note").textContent = nT ? `${nT} transform${nT === 1 ? "" : "s"} available` : "no transforms yet: estimate them above, or set the source to Markers";
+  renderTransformation();
   $("project-type").value = st.series_mode_set == null ? "auto" : st.series_mode_set ? "series" : "block";
   S.crs = st.crs;
   $("crs").value = st.crs || "";
@@ -1936,6 +1969,8 @@ async function reloadState() {
   if (S.label && !S.points.some((p) => p.label === S.label)) { S.label = null; S.detail = null; }
   renderPoints();
   renderSeries();
+  // the series data (images, scores, transforms) may have changed: images removed, quality assessed
+  if (S.scope && S.view === "matching") await loadScope();
   $("welcome").hidden = S.images.length > 0;
   rememberProject();
   if (!S.images.length) renderRecent();
@@ -1948,6 +1983,17 @@ async function reloadState() {
 }
 
 const FOLDER_HELP = {
+  moveexcluded: `<p>Choose the folder the files of the <b>removed images</b> are moved to (by hand or by quality;
+    not the image folder or a folder in it). Their sub-folders are kept, a file that is already there is left
+    alone, and the originals leave the image folder. The images then also leave the list of removed ones: move
+    the files back into the image folder and they are in the project again.</p>`,
+  warp: `<p>Choose the folder the warped images are written to (not the image folder). Each image is
+    warped onto the master of its series with its coregistration transform, so the apparent
+    displacement is gone and the images can be compared pixel by pixel; it keeps its sub-folder and
+    format, has the size of the master, and is black where the image does not reach. The master is
+    copied as it is, and an image with no transform is skipped. With <i>Debug figures</i> on (Settings,
+    Coregistration), a figure of the warped image over the master, with the four corners marked,
+    is written to <code>_debug/</code> for every N-th image.</p>`,
   export: `<p>Copy the images of this project (the ones not removed from it) to a folder,
     keeping their sub-folders. The originals are not changed. With the option below, a
     project file with the markers of these images is written there too: a new project
@@ -2083,8 +2129,8 @@ async function nativeBrowse() {
 
 function openFolderDialog(kind) {
   F.kind = kind;
-  $("fd-title").textContent = { images: "Import images", reconstruction: "Import reconstruction", project: "Open project", export: "Copy images to" }[kind];
-  $("fd-ok").textContent = { project: "Open", export: "Copy here" }[kind] || "Use this folder";
+  $("fd-title").textContent = { images: "Import images", reconstruction: "Import reconstruction", project: "Open project", export: "Copy images to", warp: "Export warped images to", moveexcluded: "Move removed images to" }[kind];
+  $("fd-ok").textContent = { project: "Open", export: "Copy here", warp: "Export here", moveexcluded: "Move here" }[kind] || "Use this folder";
   $("fd-help").innerHTML = FOLDER_HELP[kind];
   $("fd-clear").hidden = !(kind === "reconstruction" && S.sources.reconstruction);
   $("fd-options").innerHTML = kind === "reconstruction"
@@ -2096,7 +2142,7 @@ function openFolderDialog(kind) {
   $("dlg-folder").showModal();
   renderPlaces().catch((e) => { $("fd-error").textContent = e.message; });
   const projectDir = S.projectPath ? S.projectPath.replace(/\/[^/]*$/, "") : "";
-  const current = { images: S.sources.image_dir, reconstruction: S.sources.reconstruction, project: projectDir, export: "" }[kind];
+  const current = { images: S.sources.image_dir, reconstruction: S.sources.reconstruction, project: projectDir, export: "", warp: projectDir, moveexcluded: projectDir }[kind];
   browse(current || S.sources.image_dir || "");
 }
 
@@ -2119,6 +2165,19 @@ async function applyFolder(path) {
       const r = await api("POST", "/api/sources/images", { path });
       resetView();
       text = `${r.n_images} images loaded`;
+    } else if (F.kind === "moveexcluded") {
+      if (!path) throw new Error("choose a folder");
+      const n = S.excluded || 0;
+      if (!confirm(`Move the files of the ${n} removed image${n === 1 ? "" : "s"} to ${path}?\n\nSub-folders are kept; a file that is already there is left alone. The images leave the image folder.`)) return;
+      const r = await api("POST", "/api/images/move-excluded", { path });
+      text = `${r.moved} file${r.moved === 1 ? "" : "s"} moved to ${r.path}` + (r.already_there.length ? `; ${r.already_there.length} already there, left alone` : "") + (r.not_found ? `; ${r.not_found} not in the image folder` : "");
+      if (r.already_there.length) level = "warn";
+    } else if (F.kind === "warp") {
+      if (!path) throw new Error("choose a folder");
+      if (!confirm(`Write the warped images to ${path}?\n\nOne file per image with a transform; existing files of the same name are overwritten. The originals are not changed.`)) return;
+      $("dlg-folder").close();
+      warpImages(path); // a long job: its progress is in Settings, Coregistration
+      return;
     } else if (F.kind === "export") {
       const withProject = $("fd-export-project").checked;
       if (!confirm(`Copy ${S.images.length} images to ${path}?` +
@@ -2161,6 +2220,7 @@ $("btn-report").onclick = (e) => {
   a.click();
 };
 $("btn-copy-images").onclick = () => openFolderDialog("export");
+$("btn-move-excluded").onclick = () => openFolderDialog("moveexcluded");
 $("btn-reconstruction").onclick = () => openFolderDialog("reconstruction");
 $("fd-go").onsubmit = (e) => {
   e.preventDefault();
@@ -2680,6 +2740,7 @@ function renderScope() {
   $("scope-master").textContent = d && d.master ? shortPath(d.master) : "not set (the earliest measured image is used)";
   renderScopePoints();
   renderScopeEpochs();
+  renderQualityBar();
   renderReview();
 }
 
@@ -2761,6 +2822,7 @@ function pointShift(name) {
 
 function epochValue(im, key) {
   if (key === "pdx" || key === "pdy") { const s = pointShift(im.name); return s ? s[key.slice(1)] : null; }
+  if (key === "quality") return im.quality ? im.quality.score : null;
   if (key === "markers") return im.measured;
   if (key === "pending") return im.pending;
   if (key === "score") return im.score;
@@ -2811,11 +2873,17 @@ function renderScopeEpochs() {
   const chosen = new Set(S.imgSel); // Ctrl+A in this table: the epochs fill the windows
   $("scope-epochs-count").textContent = countText(d.images.length, d.images.filter((im) => chosen.has(im.name)).length);
   for (const im of sortedEpochs()) {
+    if (!S.byName[im.name]) continue; // removed since the series data was loaded
     const tr = document.createElement("tr");
     tr.className = (im.name === current ? "active " : "") + (chosen.has(im.name) ? "sel" : "");
     const mark = im.name === d.master ? " (M)" : !d.master && im.name === d.reference ? " (ref)" : "";
     const name = im.name.split("/").pop().replace(/\.[^.]+$/, "") + mark;
     cell(tr, name, "name").title = im.name;
+    const q = im.quality;
+    const qBad = q && S.quality && q.score < S.quality.reject_below;
+    cell(tr, q ? fmt(q.score, 1) : "", "num " + (qBad ? "bad" : q ? "" : "muted")).title = q
+      ? `${q.reason} (the lowest components: ${Object.entries(q.components).sort((a, b) => a[1] - b[1]).slice(0, 2).map(([k, v]) => `${k} ${fmt(v, 1)}`).join(", ")})`
+      : "not assessed: run Assess quality";
     cell(tr, im.measured || "", "num " + (im.measured ? "" : "muted"));
     cell(tr, im.pending || "", "num " + (im.pending ? "pending" : "muted"));
     cell(tr, fmt(im.score, 2), "num").title = "lowest match score in this image";
@@ -2993,6 +3061,7 @@ function renderMatchApplicability() {
       ? "Not used here: no reconstruction is loaded, so there are no oriented images (block mode)."
       : "Not used here: this is not a series project.";
   }
+  $("settings-tab-transformation").hidden = !S.seriesMode;
   // the checks that compare a match with the transformation and the history of the points are
   // for series: in a block project the orientation does the geometry
   for (const c of ["geometry", "temporal"]) {
@@ -3094,6 +3163,273 @@ $("match-robust").onchange = async (e) => {
   }
 };
 
+// ---------------------------------------------------------------- Image quality
+// Assess the images of the active series and remove the poor ones; the score is shown in Epochs.
+function renderQualityBar() {
+  const q = S.quality;
+  if (!q || $("quality-status").dataset.running === "1") return;
+  if (document.activeElement !== $("quality-below")) $("quality-below").value = q.reject_below;
+  // the numbers are for the series in the table: that is what Remove below threshold acts on
+  const d = S.scopeData && S.scopeData.key === S.scope ? S.scopeData : null;
+  const scored = d ? d.images.filter((im) => im.quality) : null;
+  const n = scored ? scored.length : q.scored;
+  const low = scored ? scored.filter((im) => im.quality.score < q.reject_below).length : q.candidates;
+  $("quality-status").textContent = n
+    ? `${n} image${n === 1 ? "" : "s"} scored${d ? " in " + d.key : ""} · ${low} below ${q.reject_below}`
+    : q.measured ? "too few images in a series to score them" : "not assessed yet";
+  $("btn-quality-reject").disabled = !low;
+}
+
+$("quality-below").onchange = async (e) => {
+  const value = parseFloat(e.target.value);
+  if (!Number.isFinite(value)) return renderQualityBar();
+  try {
+    S.quality = await api("PUT", "/api/quality/settings", { reject_below: value });
+    await refreshScope();
+  } catch (err) { msgError(err); }
+  renderQualityBar();
+};
+
+$("btn-quality").onclick = async () => {
+  const status = $("quality-status");
+  const series = S.scope || null;
+  const reject = $("quality-auto").checked;
+  if (reject && !confirm(`Assess the images${series ? " of " + series : ""} and remove those scored below ${S.quality.reject_below} from the project?\n\nThe files stay on disk; their measurements and matches are removed.`)) return;
+  $("btn-quality").disabled = true;
+  status.dataset.running = "1";
+  status.textContent = "starting…";
+  const timer = setInterval(async () => {
+    try {
+      const p = await api("GET", "/api/transform/progress");
+      if (p.running && p.total) status.textContent = `${p.done} of ${p.total} images`;
+    } catch { /* busy */ }
+  }, 700);
+  try {
+    const r = await api("POST", "/api/quality/run", { series, reject });
+    const failed = Object.keys(r.failed || {}).length;
+    msg(`Quality assessed for ${r.computed} image${r.computed === 1 ? "" : "s"}` + (failed ? `, ${failed} unreadable` : "") +
+      (reject ? `; ${r.rejected.length} removed from the project` : ""), { level: failed ? "warn" : "ok" });
+  } catch (err) {
+    msgError(err);
+  } finally {
+    clearInterval(timer);
+    status.dataset.running = "0";
+    $("btn-quality").disabled = false;
+    S.imgSel = new Set(); S.imgAnchor = null;
+    await reloadState();
+  }
+};
+
+$("btn-quality-reject").onclick = async () => {
+  const series = S.scope || null;
+  let r;
+  try { r = await api("POST", "/api/quality/reject", { series, apply: false }); } catch (err) { return msgError(err); }
+  if (!r.images.length) { msg(`No image${series ? " of " + series : ""} is scored below ${r.below}`, { level: "info" }); return; }
+  const list = r.images.slice(0, 8).map((i) => `${i.score}  ${i.reason}  ${i.name.split("/").pop()}`).join("\n");
+  if (!confirm(`Remove ${r.images.length} image${r.images.length === 1 ? "" : "s"} scored below ${r.below}${series ? " from " + series : ""}?\n\n${list}${r.images.length > 8 ? `\n… and ${r.images.length - 8} more` : ""}\n\n` +
+    "The files stay on disk. Their measurements and matches are removed. It cannot be undone (the .json.bak holds the state at the start of the session). Look at the worst ones first.")) return;
+  try {
+    const done = await api("POST", "/api/quality/reject", { series, apply: true });
+    S.imgSel = new Set(); S.imgAnchor = null; S.focus = null;
+    await reloadState();
+    msg(`${done.images.length} image${done.images.length === 1 ? "" : "s"} removed (quality below ${done.below})`, { level: "ok" });
+  } catch (err) { msgError(err); }
+};
+
+// ---------------------------------------------------------------- Settings: Transformation
+// The source of the image -> master transforms, the image-feature estimation (a job with progress)
+// and the stable-area masks. Everything is saved in the project.
+const TF_FIELDS = {
+  method: ["tf-method", "value"], work_width: ["tf-width", "number"], max_features: ["tf-maxfeat", "number"],
+  ratio: ["tf-ratio", "number"], max_shift_px: ["tf-maxshift", "number"], clahe: ["tf-clahe", "checked"], model: ["tf-model", "value"],
+  robust: ["tf-robust", "value"], tolerance_px: ["tf-tol", "number"], min_inliers: ["tf-mininl", "number"],
+  min_coverage: ["tf-mincov", "number"], debug_every: ["tf-debug", "number"],
+};
+
+function renderTransformation() {
+  const tf = S.transformation;
+  if (!tf) return;
+  $("tf-source").value = tf.source;
+  for (const [key, [id, kind]] of Object.entries(TF_FIELDS)) {
+    const el = $(id);
+    if (kind === "checked") el.checked = !!tf.features[key];
+    else el.value = tf.features[key];
+  }
+  $("tf-group-features").hidden = tf.source !== "features";
+  const sel = $("tf-clear-series");
+  const keys = Object.keys(tf.masks || {});
+  if (sel.dataset.keys !== keys.join(",")) {
+    sel.replaceChildren(new Option("all series", ""), ...keys.map((k) => new Option(k, k)));
+    sel.dataset.keys = keys.join(",");
+  }
+  $("tf-clear").disabled = !tf.n_transforms;
+  $("tf-group-markers").hidden = tf.source !== "markers";
+  const box = $("tf-masks");
+  if (!box.dataset.keys || box.dataset.keys !== Object.keys(tf.masks).join(",") || !box.contains(document.activeElement)) {
+    box.replaceChildren();
+    box.dataset.keys = Object.keys(tf.masks).join(",");
+    for (const [key, path] of Object.entries(tf.masks)) {
+      const row = document.createElement("label");
+      row.className = "option tf-mask";
+      const tag = document.createElement("b");
+      tag.textContent = key;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = path || "";
+      input.placeholder = "no mask: the whole image is used";
+      input.style.flex = "1";
+      input.onchange = () => setMask(key, input.value.trim());
+      row.append(tag, " ", input);
+      box.append(row);
+    }
+  }
+  renderTransformStatus();
+}
+
+// Per series: are the image-feature transforms estimated, and with the settings, mask and master
+// now in use? Otherwise the user must estimate again.
+const TF_STATE = {
+  none: ["not estimated", "muted"],
+  current: ["estimated, up to date", "good"],
+  stale: ["settings, mask or master changed since: estimate again", "warn"],
+};
+
+function renderTransformStates() {
+  const tf = S.transformation;
+  const box = $("tf-states");
+  box.replaceChildren();
+  if (!tf || tf.source !== "features") return;
+  let stale = false;
+  for (const [key, st] of Object.entries(tf.status || {})) {
+    const [text, cls] = TF_STATE[st.state];
+    stale ||= st.state === "stale";
+    const line = document.createElement("div");
+    const tag = document.createElement("b");
+    tag.textContent = key;
+    const what = document.createElement("span");
+    what.className = cls;
+    what.textContent = (st.state === "current" ? "● " : st.state === "stale" ? "▲ " : "○ ") + text;
+    const more = document.createElement("span");
+    more.className = "muted small";
+    more.textContent = st.state === "none" ? "" : ` · ${st.estimated} image${st.estimated === 1 ? "" : "s"} with a transform` + (st.missing ? `, ${st.missing} without (too few matches, or added since)` : "");
+    line.append(tag, " ", what, more);
+    box.append(line);
+  }
+  const anyStale = Object.values(tf.status || {}).some((s) => s.state === "stale");
+  $("tf-estimate").textContent = anyStale ? "Re-estimate now" : "Estimate now";
+  $("tf-estimate").classList.toggle("secondary", !anyStale && Object.values(tf.status || {}).every((s) => s.state === "current"));
+}
+
+function renderTransformStatus() {
+  const tf = S.transformation;
+  renderTransformStates();
+  if (!tf || $("tf-cancel").dataset.running === "1") return;
+  const stored = tf.stored || {};
+  const parts = [];
+  const mine = stored.features || 0;
+  parts.push(mine ? `${mine} image-feature transform${mine === 1 ? "" : "s"} stored` : "no image-feature transforms stored");
+  const run = tf.last_run;
+  if (run) {
+    const failed = Object.keys(run.failed || {}).length;
+    parts.push(`last run: ${run.estimated} estimated, ${failed} without${run.cancelled ? ", cancelled" : ""}, ${run.cached} from the cache`);
+  }
+  $("tf-status").textContent = parts.join(" · ");
+  $("tf-status").title = run && run.failed ? Object.entries(run.failed).slice(0, 25).map(([n, why]) => `${n}: ${why}`).join("\n") : "";
+}
+
+async function saveTransformation(body) {
+  try {
+    S.transformation = await api("PUT", "/api/project/transformation", body);
+    await reloadState();
+  } catch (err) {
+    msgError(err);
+    await reloadState();
+  }
+}
+
+$("tf-source").onchange = async (e) => {
+  e.target.blur();
+  const tf = S.transformation;
+  const other = Object.entries(tf.stored || {}).filter(([src]) => src !== e.target.value).reduce((n, [, c]) => n + c, 0);
+  if (other && !confirm(`Changing the source drops the ${other} stored transform${other === 1 ? "" : "s"} of the other source. Continue?`)) {
+    e.target.value = tf.source;
+    return;
+  }
+  await saveTransformation({ source: e.target.value });
+  msg(`Transformation source: ${e.target.value}`, { level: "ok" });
+};
+
+for (const [key, [id, kind]] of Object.entries(TF_FIELDS)) {
+  $(id).onchange = (e) => {
+    if (kind !== "checked" && kind !== "value" && !Number.isFinite(parseFloat(e.target.value))) return renderTransformation();
+    const value = kind === "checked" ? e.target.checked : kind === "number" ? parseFloat(e.target.value) : e.target.value;
+    return saveTransformation({ features: { [key]: value } });
+  };
+}
+
+async function setMask(key, path) {
+  try {
+    S.transformation = await api("PUT", `/api/series/${encodeURIComponent(key)}/mask`, { path: path || null });
+    msg(path ? `Mask of ${key}: ${path.split("/").pop()}` : `Mask of ${key} removed`, { level: "ok" });
+  } catch (err) {
+    msgError(err);
+  }
+  await reloadState();
+}
+
+// A long job of the Coregistration tab (estimation, warping): progress in the status line, Cancel.
+let tfTimer = null;
+async function runTransformJob(url, body, doneText) {
+  const cancel = $("tf-cancel");
+  for (const id of ["tf-estimate", "tf-warp"]) $(id).disabled = true;
+  cancel.hidden = false;
+  cancel.dataset.running = "1";
+  $("tf-status").textContent = "starting…";
+  tfTimer = setInterval(async () => {
+    try {
+      const p = await api("GET", "/api/transform/progress");
+      if (p.running && p.total) $("tf-status").textContent = `${p.done} of ${p.total} images (${Math.round((100 * p.done) / p.total)} %)`;
+    } catch { /* the server is busy: try again */ }
+  }, 800);
+  try {
+    const run = await api("POST", url, body);
+    const [text, level] = doneText(run);
+    msg(text, { level, persist: level === "warn" });
+  } catch (err) {
+    msgError(err);
+  } finally {
+    clearInterval(tfTimer);
+    cancel.hidden = true;
+    cancel.dataset.running = "0";
+    for (const id of ["tf-estimate", "tf-warp"]) $(id).disabled = false;
+    await reloadState();
+  }
+}
+
+$("tf-estimate").onclick = () => runTransformJob("/api/transform/estimate", {}, (run) => {
+  const failed = Object.keys(run.failed || {}).length;
+  return [`Image-feature transforms: ${run.estimated} estimated, ${failed} without${run.cancelled ? " (cancelled)" : ""}`, failed ? "warn" : "ok"];
+});
+$("tf-warp").onclick = () => openFolderDialog("warp");
+$("tf-clear").onclick = async () => {
+  const key = $("tf-clear-series").value;
+  const n = (S.transformation && S.transformation.n_transforms) || 0;
+  if (!confirm(`Remove the estimated transforms of ${key || "all series"}?\n\nThe measurements are not touched; the transforms can be estimated again (Estimate now).`)) return;
+  try {
+    const r = await api("POST", "/api/transform/clear", { series: key || null });
+    msg(`${r.cleared} transform${r.cleared === 1 ? "" : "s"} cleared (${key || "all series"})`, { level: "ok" });
+  } catch (err) {
+    msgError(err);
+  }
+  await reloadState();
+};
+const warpImages = (path) => runTransformJob("/api/transform/warp", { path }, (run) => {
+  const skipped = Object.keys(run.skipped || {}).length;
+  return [`${run.written} warped image${run.written === 1 ? "" : "s"} written to ${run.path}` + (skipped ? `, ${skipped} skipped (no transform)` : "") +
+    (run.figures ? `, ${run.figures} debug figure${run.figures === 1 ? "" : "s"} in _debug/` : "") + (run.cancelled ? " (cancelled)" : ""), skipped ? "warn" : "ok"];
+});
+$("tf-cancel").onclick = () => api("POST", "/api/transform/cancel", {}).catch(msgError);
+
 // What the run does with the matches already there, for the confirmation question.
 function existingText() {
   const matches = {
@@ -3137,7 +3473,10 @@ function geometryWarning(n) {
   if ($("match-policy").value !== "advanced") return "";
   const body = policyBody();
   if (!body.checks.includes("geometry") && !body.checks.includes("temporal")) return "";
-  if (!$("match-use-transform").checked) return " No transformation is estimated, so the geometry and temporal checks are not used: matches are accepted on quality only.";
+  const tf = S.transformation;
+  if (tf && tf.source === "off") return " The transformation source is Nothing, so the geometry and temporal checks are not used: matches are accepted on quality only (see Settings, Coregistration).";
+  if (tf && tf.source === "features" && Object.values(tf.status || {}).some((s) => s.state === "stale")) return " The image-feature transforms were estimated with other settings, mask or master (Settings, Coregistration, Re-estimate now): tracking uses them as they are.";
+  if (tf && tf.source === "features" && !(tf.stored.features > 0)) return " No image-feature transforms are estimated yet (Settings, Coregistration, Estimate now): the geometry and temporal checks are not used and matches are accepted on quality only.";
   if (!body.checks.includes("geometry")) return "";
   return n >= body.geo_min_markers ? "" : ` The geometry check needs at least ${body.geo_min_markers} markers per image and this run tracks ${n}` +
     " (plus any already measured in the image): where it cannot check, it is skipped.";
@@ -3176,7 +3515,7 @@ async function matchScope(all) {
   );
   if (!ok) return;
   await runMatch(
-    { mode: "series", labels, images, policy: policyBody(), use_transform: $("match-use-transform").checked, existing: $("match-existing").value, measurements: $("match-measurements").checked },
+    { mode: "series", labels, images, policy: policyBody(), existing: $("match-existing").value, measurements: $("match-measurements").checked },
     `matching ${labels.length} point(s) in series ${key}`,
   );
 }

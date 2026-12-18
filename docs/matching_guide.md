@@ -101,12 +101,16 @@ your points move rigidly together.
 project that is measured in both the reference and the target image, not only the points tracked in
 this run. Tracking one point on its own is therefore judged against the markers already there.
 
-**Tracking without a transformation.** The option *Estimate a transformation while tracking*
-(`--no-transform`) can be switched off. No transformation is then estimated: each point is
-searched alone in the wide window around its old position, refined around the result, and
-accepted on quality only (the policy then works as an advanced one with the quality check only). Use it when the points
-do not move together, or to see what the matcher finds on its own. The stored coregistration
-transforms are separate: they are fitted from your measurements afterwards, as always.
+**Where the transformation comes from.** *Settings, Coregistration, Estimate the transformation
+from* (`--transform off|features|markers`, saved in the project; new projects start with *off*):
+*image features* use the transforms estimated on request from image features (see below), *markers*
+fit one from the points seen in both images at every tracking step, *off* estimates none. With
+*off* each point is searched alone in the wide window around its old position, refined around the
+result, and accepted on quality only (the policy then works as an advanced one with the quality
+check only); use it when the points do not move together, or to see what the matcher finds on its
+own. With *image features*, the prediction comes straight from the stored transform (no wide pass
+is needed), and the geometry and temporal checks measure against it, so they do not depend on how
+many markers an image has. An image with no feature transform is tracked as *off*.
 
 **Where results are saved.** In the project file: the measurements of each point, its
 `candidates` (pending and rejected matches), and, for series, the master of each series and
@@ -304,7 +308,77 @@ With the policy *auto*, a match is accepted when: peak ratio ≥ 1.3, within 3 p
 position the other points predict (when two of them agree with each other; otherwise of the
 drift prediction), and no refinement step failed. See **Policy** in the basics.
 
-### The coregistration model
+### The transformation from image features
+
+A fixed camera moves a little between epochs; markers alone (three, say) cannot describe that
+motion well, and a wrong one bends the fit. Matching local features of each image against its
+series master gives hundreds of correspondences, and a robust homography fitted to them is the
+transform image -> master. It does not depend on how many markers there are.
+
+1. Draw a **stable-area mask** per series, a PNG or JPEG of any size where **white is used and
+   black is ignored**: leave out whatever moves or changes (glacier, snow, vegetation, water, sky).
+   A rough mask is enough. Without one the whole image is used.
+2. *Settings, Coregistration*: choose *Image features*, type the mask path of each series, press
+   **Estimate now**. It runs on all the images with progress and *Cancel* (what is done is kept),
+   a few minutes for a few hundred 24 MP images, and caches the matches next to the project
+   (`PROJECT.cache/`), so a second run with other model or fit settings is fast. From the command
+   line: `gcp-collimator transform PROJECT --mask p2=p2_mask.png --mask p3=p3_mask.png`.
+3. Each image gets a transform with its matches, inliers, RMS and **coverage** (share of the image
+   inside the hull of the agreeing matches). A fit whose matches cover little of the image
+   (*Minimum coverage*) would run away outside them, so only a **shift** is accepted there (flagged
+   `concentrated`, `reduced_model`: reliable near its matches only), and if a shift does not agree
+   with the matches either, the image gets no transform. An image with too few inliers (*Minimum
+   inliers*) gets none either, with the reason (hover the status line, or see the command's output).
+
+Settings: *Method* (SIFT, robust to light and haze; ORB, faster and weaker), working width,
+most features, ratio test, **search radius**, local contrast equalisation, *Model* and *Robust
+fit* (MAGSAC++, RANSAC, LMedS), tolerance, minimum inliers, minimum coverage. The camera is fixed,
+so a feature is matched only to master features within the *search radius* (150 px by default, full
+resolution): every farther candidate is wrong, and dropping them gives about ten times more correct
+matches in hazy images, where without it most images got no transform at all. *Debug figures:
+every N-th image* writes a figure of the matches (agreeing green, others red, the mask outline on
+the master) to
+`PROJECT_debug/`: look at some to check that the matches lie on stable ground.
+
+**Status.** For each series the Coregistration tab shows whether the transforms are *not estimated*,
+*estimated, up to date*, or *settings, mask or master changed since: estimate again* (the button then
+reads *Re-estimate now*). It compares what the transforms were estimated with (the settings that
+change the result, the mask file, the master) with what is in use now; the debug option does not
+count. In the Images table the **Coreg.** column shows `M` for the master, `✓` for an image with a
+transform (`✓!` with a warning, `✓?` if stale, hover for the details) and `–` for none; a point is
+predicted in an image through its transform, so an image marked `–` has no prediction. Tracking
+uses stale transforms as they are, and says so.
+
+### Judging the quality of the transforms
+
+1. **Numbers per transform** (Epochs table, the Coreg. tooltip, the export): matches and inliers,
+   RMS of the inliers [px, full resolution], coverage, warnings. Look for hundreds of inliers, RMS
+   below the tolerance (about 1 px or less), coverage above the minimum and no warning.
+2. **Against your own markers** (the independent check): map each marker measured in an image to
+   the master with its transform and compare with its measurement in the master. The export
+   (`coregistration-json`) lists this per marker (`residual_px`); a few tenths of a pixel to 1-2 px
+   is good. Use markers on stable ground: a marker on a moving surface measures that motion, not
+   the transform.
+3. **By eye:** the difference view (**D**) warps the master onto the image; a good transform leaves
+   no edges. The debug figures show where the matches lie: they should be spread over stable
+   ground, not on vegetation or snow.
+4. **Coverage and the farthest marker:** a transform is only as good as it is near its matches; the
+   error grows towards the parts of the image that have none.
+
+**Limits.** The mask must leave enough textured stable ground: on a hazy day, or with a mask that
+keeps mostly snow and grass, few images will pass. A homography describes a camera that turns; a
+camera that also shifts leaves parallax on near objects. The features are matched to the master
+only: a single master far in time from an image makes matching harder (a nearer reference is a
+planned extension). AKAZE is not offered: it is missing from the OpenCV build used here.
+
+### The marker-based transformation
+
+With the source *markers* the transform of each image is fitted from the markers measured in both
+the image and the master, and again at every edit. It needs several well spread markers: with
+three, a translation or similarity is all that can be checked.
+
+### The coregistration model (markers)
+
 
 A fixed camera still moves a little between epochs (wind, ground, temperature), so a marker is
 at a slightly different pixel in each image. The **transform** of an image maps it onto the
@@ -512,7 +586,7 @@ master and the points to process.
 | geometry: markers needed | 4 | fewest markers in the image for the geometry to be used (auto and advanced) | Geometry: markers needed | `--geo-min-markers` | `AcceptPolicy(geo_min_markers=)` |
 | temporal: agrees within | 1 px | accepted-by-agreement distance from the neighbours | Temporal: agrees within | `--temporal-px` | `AcceptPolicy(temporal_px=)` |
 | temporal: neighbours | 3 | each side, in series order | Temporal: neighbours on each side | `--temporal-neighbours` | `AcceptPolicy(temporal_neighbours=)` |
-| estimate a transformation | on | series: off tracks each point alone, quality only | Estimate a transformation while tracking | `--no-transform` | `match_points(use_transform=)` |
+| transformation source | project setting (`off`) | series: `off`, `features` or `markers` | Coregistration, Estimate the transformation from | `--transform` (`--no-transform` = off) | `match_points(transform=)` |
 | min peak ratio | 1.3 | smallest accepted peak ratio | Lowest peak ratio | `--min-peak-ratio` | `AcceptPolicy(min_peak_ratio=)` |
 | min score | 0 (off) | smallest accepted score | Lowest score | `--min-score` | `AcceptPolicy(min_score=)` |
 | max distance from prediction | 5 px | block: `triangulated` / `world` | – | `--max-pred-px` | `AcceptPolicy(max_pred_px=)` |

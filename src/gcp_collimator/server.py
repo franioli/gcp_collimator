@@ -6,9 +6,10 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
 import threading
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,11 @@ from .api import (
     merge_imported,
     scan_images,
 )
+from .features import (
+    estimate_transforms,
+    estimation_status,
+    load_stable_mask,
+)
 from .interop import Imported, import_text
 from .log import MEMORY, current_level, ensure_buffer
 from .orientation import ColmapOrientation, NoOrientation, Orientation
@@ -36,6 +42,7 @@ from .predict import point_stats, predict_point, summarize
 from .project import (
     DRIFT_MODELS,
     DRIFT_ROBUST,
+    TRANSFORM_SOURCES,
     Match,
     Project,
     backup_project,
@@ -51,9 +58,11 @@ from .project import (
     series_markers,
     set_match_status,
 )
+from .quality import compute_quality, reject_candidates, scores_for
 from .refine import AcceptPolicy, match_points, params_from_preset, series_reference
 from .report import report_csv
 from .series import coregister, group_series, series_key
+from .warp import export_warped
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +129,10 @@ class Session:
         self.match_cancel = threading.Event()  # set by /api/match/cancel
         # (done, total) while a matching runs
         self.match_progress: tuple[int, int] | None = None
+        # the same for an image-feature transform estimation
+        self.transform_cancel = threading.Event()
+        self.transform_progress: tuple[int, int] | None = None
+        self.transform_report: dict[str, Any] | None = None  # of the last run
         self.native_dialog = native_dialog.available()
         self.images: list[dict[str, Any]] = []
         self.names: list[str] = []
@@ -230,6 +243,7 @@ class Session:
         master = self.project.series_masters.get(key)
         masters = set(self.project.series_masters.values())
         inside = set(members)
+        image_quality = scores_for(self.project, self.names)
         points = list(self.project.points.values())
         # the transform of each image to the reference (master, else the first measured
         # image), image -> master, fitted from the current markers (`Session.save`)
@@ -246,6 +260,14 @@ class Session:
             images.append(
                 {
                     "name": name,
+                    "quality": None
+                    if name not in image_quality
+                    else {
+                        "score": round(image_quality[name].score, 2),
+                        "worst": image_quality[name].worst,
+                        "reason": image_quality[name].reason,
+                        "components": image_quality[name].components,
+                    },
                     "measured": sum(name in p.observations for p in points),
                     "pending": statuses.count("pending"),
                     "rejected": statuses.count("rejected"),
@@ -364,6 +386,72 @@ class Session:
             oriented, len(self.images),
         )  # fmt: skip
         return oriented
+
+    def transformation_state(self) -> dict[str, Any]:
+        """The transformation settings, masks and what is stored, for the GUI."""
+        project = self.project
+        by_source: dict[str, int] = {}
+        for drift in project.transforms.values():
+            by_source[drift.source or "markers"] = (
+                by_source.get(drift.source or "markers", 0) + 1
+            )
+        return {
+            "source": project.transform_source,
+            "features": asdict(project.features),
+            "markers": {
+                "model": project.drift_model,
+                "robust": project.drift_robust,
+                "tolerance_px": project.drift_tolerance_px,
+            },
+            "masks": {
+                key: str(project.series_masks[key])
+                if key in project.series_masks
+                else None
+                for key in group_series(self.names)
+            },
+            "stored": by_source,
+            "n_transforms": len(project.transforms),
+            "status": {
+                key: estimation_status(project, key, members)
+                for key, members in group_series(self.names).items()
+            },
+            "last_run": self.transform_report,
+        }
+
+    def quality_state(self) -> dict[str, Any]:
+        """Quality settings and counts for the GUI (the scores go with the images)."""
+        project = self.project
+        scores = scores_for(project, self.names)
+        return {
+            "reject_below": project.quality_reject_below,
+            "measured": sum(n in set(self.names) for n in project.quality),
+            "scored": len(scores),
+            "candidates": sum(
+                s.score < project.quality_reject_below for s in scores.values()
+            ),
+        }
+
+    def coregistration_flags(self) -> dict[str, dict[str, Any]]:
+        """Image -> summary of its transform to the master, for the Images table."""
+        return {
+            name: {
+                "kind": d.kind,
+                "source": d.source or "markers",
+                "n": d.n,
+                "n_inliers": d.n_inliers,
+                "rms_px": json_num(d.rms_px),
+                "warnings": d.warnings,
+            }
+            for name, d in self.project.transforms.items()
+        }
+
+    def cache_dirs(self) -> tuple[Path, Path]:
+        """Folders for the cached feature matches and the debug figures."""
+        stem = self.project_path.with_suffix("")
+        return (
+            stem.parent / f"{stem.name}.cache" / "features",
+            stem.parent / f"{stem.name}_debug",
+        )
 
     def save(self) -> None:
         """Fit the transforms again from the current markers and persist the project."""
@@ -506,6 +594,10 @@ def create_app(session: Session) -> Flask:
                 series_mode_set=session.project.series_mode,
                 drift_model=session.project.drift_model,
                 drift_robust=session.project.drift_robust,
+                transformation=session.transformation_state(),
+                coregistration=session.coregistration_flags(),
+                quality=session.quality_state(),
+                excluded=len(session.project.excluded_images),
                 summary=summary,
                 oriented=session.oriented,
                 sources={
@@ -768,6 +860,54 @@ def create_app(session: Session) -> Flask:
             session.save()
         return jsonify(removed=len(names), measurements=dropped)
 
+    @app.post("/api/images/move-excluded")
+    def move_excluded() -> Response:
+        """Move the files of the removed images to a folder: `{"path": "..."}`.
+
+        The sub-folders are kept (`p2/a.jpg` -> `path/p2/a.jpg`). A file that already
+        exists there is left alone and reported. The names of the images moved leave the
+        list of removed images (their files are gone from the image folder), so moving
+        them back brings them back into the project.
+        """
+        raw = request.get_json(force=True).get("path")
+        if not raw:
+            abort(400, "no destination folder")
+        target = Path(str(raw)).expanduser().resolve()
+        with session.lock:
+            source = session.image_dir
+            if source is None:
+                abort(400, "no image folder in this project")
+            root = source.resolve()
+            if target == root or root in target.parents:
+                abort(400, "the destination must not be the image folder or inside it")
+            moved, missing, clashes = [], [], []
+            for name in sorted(session.project.excluded_images):
+                src = root / name
+                dst = target / name
+                if not src.is_file():
+                    missing.append(name)
+                elif dst.exists():
+                    clashes.append(name)
+                else:
+                    try:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(src), str(dst))
+                    except OSError as err:
+                        abort(400, f"cannot move {name}: {err}")
+                    moved.append(name)
+            session.project.excluded_images -= set(moved) | set(missing)
+            session.save()
+            logger.info(
+                "moved %d removed image(s) to %s (%d already there, %d not found)",
+                len(moved), target, len(clashes), len(missing),
+            )  # fmt: skip
+            return jsonify(
+                moved=len(moved),
+                already_there=clashes,
+                not_found=len(missing),
+                path=str(target),
+            )
+
     @app.post("/api/images/export")
     def export_images() -> Response:
         """Copy the project's images to a folder: `{"path", "project": bool}`.
@@ -850,8 +990,9 @@ def create_app(session: Session) -> Flask:
         `series`), `preset` (`zncc`, `oc`, `robust`), `search_radius`,
         `series_radius`, `local_radius`, `masters` (series: images to cut the
         templates from), `warp`, `band_px`, `bank`, `masks_dir` (see `match_points`),
-        `policy` (`AcceptPolicy` fields; default manual review), `use_transform`
-        (series: estimate a transformation to guide the tracking, default true) and
+        `policy` (`AcceptPolicy` fields; default manual review), `transform`
+        (series: `off`, `features` or `markers`: where the transformation that guides
+        the tracking comes from; default the project's setting) and
         `existing` (`keep`, `rejected` or `all`: what to do with the matches already
         there) and `measurements` (also search where a point is measured), see
         `match_points`; `retry_rejected` still means `rejected`).
@@ -876,6 +1017,9 @@ def create_app(session: Session) -> Flask:
         masks_dir = body.get("masks_dir") or None
         if masks_dir is not None and not Path(masks_dir).is_dir():
             abort(400, f"masks folder not found: {masks_dir}")
+        transform = body.get("transform") or None
+        if transform is not None and transform not in TRANSFORM_SOURCES:
+            abort(400, f"transform must be one of {', '.join(TRANSFORM_SOURCES)}")
         session.match_cancel.clear()
         session.match_progress = (0, 0)
         with session.lock:
@@ -897,7 +1041,7 @@ def create_app(session: Session) -> Flask:
                     warp=str(body.get("warp", "none")),
                     band_px=float(body.get("band_px", 4.0)),
                     bank=int(body.get("bank", 0)),
-                    use_transform=bool(body.get("use_transform", True)),
+                    transform=transform,
                     masks_dir=masks_dir,
                     progress=lambda done, total: setattr(
                         session, "match_progress", (done, total)
@@ -928,6 +1072,318 @@ def create_app(session: Session) -> Flask:
         """Stop the running matching after the current point (no session lock)."""
         session.match_cancel.set()
         logger.info("matching: cancel requested")
+        return jsonify(ok=True)
+
+    # ------------------------------------------------- transformation (series)
+    @app.put("/api/project/transformation")
+    def set_transformation() -> Response:
+        """Settings of the transformation between the images of a series.
+
+        Body (all optional): `source` (`off`, `features`, `markers`), `features`
+        (`FeatureSettings` fields) and `markers` (`model`, `robust`, `tolerance_px`).
+        Changing the source drops the stored transforms of the other source; the
+        marker-based ones are fitted again at once, the feature-based ones come from
+        `/api/transform/estimate`.
+        """
+        body = request.get_json(force=True)
+        project = session.project
+        with session.lock:
+            source = body.get("source", project.transform_source)
+            if source not in TRANSFORM_SOURCES:
+                abort(400, f"source must be one of {', '.join(TRANSFORM_SOURCES)}")
+            try:
+                features = replace(project.features, **(body.get("features") or {}))
+            except (TypeError, ValueError) as err:
+                abort(400, str(err))
+            markers = body.get("markers") or {}
+            model = markers.get("model", project.drift_model)
+            robust = markers.get("robust", project.drift_robust)
+            if model not in DRIFT_MODELS or robust not in DRIFT_ROBUST:
+                abort(400, "unknown model or robust method")
+            try:
+                tol = float(markers.get("tolerance_px", project.drift_tolerance_px))
+            except (TypeError, ValueError):
+                abort(400, "tolerance_px must be a number")
+            project.features = features
+            project.drift_model, project.drift_robust = model, robust
+            project.drift_tolerance_px = tol
+            if source != project.transform_source:
+                project.transform_source = source
+                keep = source if source != "off" else None
+                for name in [
+                    n
+                    for n, d in project.transforms.items()
+                    if (d.source or "markers") != keep
+                ]:
+                    del project.transforms[name]
+                if keep != "features":
+                    project.feature_signature.clear()
+                logger.info("transformation source: %s", source)
+            session.save()
+            return jsonify(session.transformation_state())
+
+    @app.put("/api/series/<key>/mask")
+    def set_series_mask(key: str) -> Response:
+        """Stable-area mask of a series: `{"path": "..."}` (null removes it)."""
+        raw = request.get_json(force=True).get("path")
+        with session.lock:
+            if key not in group_series(session.names):
+                abort(404, f"unknown series {key}")
+            if not raw:
+                session.project.series_masks.pop(key, None)
+            else:
+                path = Path(str(raw)).expanduser()
+                if not path.is_file():
+                    abort(400, f"mask not found: {path}")
+                try:
+                    load_stable_mask(path)
+                except Exception as err:
+                    abort(400, f"cannot read the mask: {err}")
+                session.project.series_masks[key] = path.resolve()
+            session.save()
+            return jsonify(session.transformation_state())
+
+    @app.post("/api/transform/estimate")
+    def estimate_transform() -> Response:
+        """Estimate the image -> master transforms from image features.
+
+        Body: `series` (one series key, default all) and `images` (default every
+        image of the series). Stoppable with `/api/transform/cancel`. Keeps what was
+        estimated when cancelled.
+        """
+        body = request.get_json(force=True)
+        if session.project.transform_source != "features":
+            abort(400, "set the transformation source to image features first")
+        with session.lock:
+            names = body.get("images") or session.names
+            if body.get("series"):
+                names = [n for n in names if series_key(n) == body["series"]]
+            session.transform_cancel.clear()
+            session.transform_progress = (0, 0)
+            cache, debug = session.cache_dirs()
+            try:
+                result = estimate_transforms(
+                    session.project,
+                    names,
+                    progress=lambda d, t: setattr(
+                        session, "transform_progress", (d, t)
+                    ),
+                    cancel=session.transform_cancel.is_set,
+                    cache_dir=cache,
+                    debug_dir=debug if session.project.features.debug_every else None,
+                )
+            except (ImportError, ValueError) as err:
+                abort(501 if isinstance(err, ImportError) else 400, str(err))
+            except Exception:
+                logger.exception("transform estimation failed")
+                raise
+            finally:
+                session.transform_progress = None
+            session.transform_report = {
+                "estimated": len(result.estimated),
+                "failed": result.failed,
+                "warnings": result.warnings,
+                "cached": result.cached,
+                "cancelled": result.cancelled,
+                "skipped_series": result.skipped_series,
+                "debug_dir": str(debug)
+                if session.project.features.debug_every
+                else None,
+            }
+            session.save()
+            return jsonify(session.transform_report)
+
+    # ------------------------------------------------------- image quality
+    @app.post("/api/quality/run")
+    def run_quality() -> Response:
+        """Measure the quality of the images (`series` and `images` as for transforms).
+
+        With `reject` true, the images whose score is below the project's threshold are
+        taken out of the project afterwards (as `/api/images/remove`). Progress and
+        cancel are those of the other long jobs.
+        """
+        body = request.get_json(force=True)
+        with session.lock:
+            names = body.get("images") or session.names
+            if body.get("series"):
+                names = [n for n in names if series_key(n) == body["series"]]
+            session.transform_cancel.clear()
+            session.transform_progress = (0, 0)
+            try:
+                result = compute_quality(
+                    session.project,
+                    names,
+                    progress=lambda d, t: setattr(
+                        session, "transform_progress", (d, t)
+                    ),
+                    cancel=session.transform_cancel.is_set,
+                )
+            except (ImportError, ValueError) as err:
+                abort(501 if isinstance(err, ImportError) else 400, str(err))
+            finally:
+                session.transform_progress = None
+            rejected, dropped = [], 0
+            if body.get("reject") and not result.cancelled:
+                found = reject_candidates(
+                    session.project,
+                    session.project.quality_reject_below,
+                    body.get("series"),
+                    session.names,
+                )
+                rejected = [n for n, _ in found]
+                if rejected:
+                    dropped = exclude_images(session.project, rejected)
+                    session._index_images()
+            session.save()
+            logger.info(
+                "image quality: %d measured, %d failed, %d rejected",
+                result.computed, len(result.failed), len(rejected),
+            )  # fmt: skip
+            return jsonify(
+                computed=result.computed,
+                failed=result.failed,
+                cancelled=result.cancelled,
+                rejected=rejected,
+                measurements=dropped,
+            )
+
+    @app.put("/api/quality/settings")
+    def set_quality_settings() -> Response:
+        """The threshold: `{"reject_below": -1.5}` (a score; lower is worse)."""
+        try:
+            value = float(request.get_json(force=True)["reject_below"])
+        except (KeyError, TypeError, ValueError):
+            abort(400, "reject_below must be a number")
+        with session.lock:
+            session.project.quality_reject_below = value
+            session.save()
+            return jsonify(session.quality_state())
+
+    @app.post("/api/quality/reject")
+    def reject_by_quality() -> Response:
+        """Images scored below a threshold: `{"below", "series", "apply": bool}`.
+
+        Lists them (worst first); with `apply`, takes them out of the project (the files
+        stay, as in `/api/images/remove`).
+        """
+        body = request.get_json(force=True)
+        with session.lock:
+            below = float(body.get("below", session.project.quality_reject_below))
+            found = reject_candidates(
+                session.project, below, body.get("series"), session.names
+            )
+            dropped = 0
+            if body.get("apply") and found:
+                dropped = exclude_images(session.project, [n for n, _ in found])
+                session._index_images()
+                session.save()
+            return jsonify(
+                below=below,
+                images=[
+                    {"name": n, "score": round(s.score, 2), "reason": s.reason}
+                    for n, s in found
+                ],
+                applied=bool(body.get("apply")),
+                measurements=dropped,
+            )
+
+    @app.post("/api/transform/clear")
+    def clear_transforms() -> Response:
+        """Remove the stored image-feature transforms: `{"series": "p2"}` or all.
+
+        Measurements are not touched. The marker-based transforms are refitted at
+        every edit, so there is nothing to clear for that source.
+        """
+        key = request.get_json(force=True).get("series") or None
+        project = session.project
+        with session.lock:
+            if project.transform_source == "markers":
+                abort(
+                    400,
+                    "marker-based transforms are refitted at every edit; "
+                    "set the source to Nothing to have none",
+                )
+            if key is not None and key not in group_series(session.names):
+                abort(404, f"unknown series {key}")
+            gone = [
+                n for n in project.transforms if key is None or series_key(n) == key
+            ]
+            for name in gone:
+                del project.transforms[name]
+            for k in [key] if key else list(project.feature_signature):
+                project.feature_signature.pop(k, None)
+            session.transform_report = None
+            session.save()
+            logger.info("cleared %d transform(s) of %s", len(gone), key or "all series")
+            return jsonify(cleared=len(gone), series=key)
+
+    @app.post("/api/transform/warp")
+    def warp_images() -> Response:
+        """Write the images warped onto their series master (needs transforms).
+
+        Body: `path` (output folder, not the image folder), `series` (default all)
+        and `images`. Progress and cancel are those of the estimation. With the
+        debug option on, a figure of the warped image over the master is written to
+        `path/_debug/` for every N-th image.
+        """
+        body = request.get_json(force=True)
+        raw = body.get("path")
+        if not raw:
+            abort(400, "no output folder")
+        out = Path(str(raw)).expanduser()
+        with session.lock:
+            if not session.project.transforms:
+                abort(
+                    400, "no transforms yet: set a source in Settings, Coregistration"
+                )
+            names = body.get("images") or session.names
+            if body.get("series"):
+                names = [n for n in names if series_key(n) == body["series"]]
+            session.transform_cancel.clear()
+            session.transform_progress = (0, 0)
+            try:
+                result = export_warped(
+                    session.project,
+                    names,
+                    out,
+                    progress=lambda d, t: setattr(
+                        session, "transform_progress", (d, t)
+                    ),
+                    cancel=session.transform_cancel.is_set,
+                    debug_dir=out / "_debug"
+                    if session.project.features.debug_every
+                    else None,
+                )
+            except (ImportError, ValueError, OSError) as err:
+                abort(501 if isinstance(err, ImportError) else 400, str(err))
+            finally:
+                session.transform_progress = None
+            logger.info(
+                "warped images: %d written to %s, %d skipped",
+                len(result.written),
+                out,
+                len(result.skipped),
+            )
+            return jsonify(
+                written=len(result.written),
+                skipped=result.skipped,
+                figures=result.figures,
+                cancelled=result.cancelled,
+                path=str(out),
+            )
+
+    @app.get("/api/transform/progress")
+    def transform_progress() -> Response:
+        """Progress of the running estimation (no session lock)."""
+        done, total = session.transform_progress or (0, 0)
+        return jsonify(
+            running=session.transform_progress is not None, done=done, total=total
+        )
+
+    @app.post("/api/transform/cancel")
+    def cancel_transform() -> Response:
+        """Stop the running estimation after the current image (no session lock)."""
+        session.transform_cancel.set()
         return jsonify(ok=True)
 
     @app.post("/api/project/drift-model")

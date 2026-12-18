@@ -75,7 +75,7 @@ def scene(tmp_path):
             tmp_path / cam / "epoch2.png"
         )
     Image.fromarray(np.zeros((40, 40), np.uint8)).save(tmp_path / "top.png")
-    project = Project()
+    project = Project(transform_source="markers")
     project.sources.image_dir = tmp_path
     for label, uv in POINTS.items():
         project.points[label] = Point(label, observations={"camA/epoch0.png": uv})
@@ -337,7 +337,7 @@ def test_project_type_is_auto_from_the_folders_unless_set(scene, tmp_path):
 def test_a_flat_folder_is_a_block_project_by_default(tmp_path):
     Image.new("RGB", (40, 30)).save(tmp_path / "a.jpg")
     Image.new("RGB", (40, 30)).save(tmp_path / "b.jpg")
-    project = Project()
+    project = Project(transform_source="markers")
     project.sources.image_dir = tmp_path
     client = create_app(Session(project, tmp_path / "p.json")).test_client()
     state = client.get("/api/state").get_json()
@@ -487,7 +487,7 @@ def test_template_bank_uses_the_epoch_that_looks_most_like_the_target(tmp_path):
     uv = (290.5, 110.5)
 
     def run(bank: int):
-        project = Project()
+        project = Project(transform_source="markers")
         project.sources.image_dir = tmp_path
         project.points["P"] = Point(
             "P", observations={"cam/e0.png": uv, "cam/e1.png": _moved(uv, m1)}
@@ -689,3 +689,49 @@ def test_the_model_and_robust_fit_can_be_set_and_refit_the_transforms(scene, tmp
     detail = client.get("/api/series/camA").get_json()
     kinds = {i["drift"]["kind"] for i in detail["images"] if i["drift"]}
     assert kinds == {"translation"} and detail["direction"] == "image_to_master"
+
+
+def test_tracking_uses_the_stored_feature_transforms(scene):
+    from gcp_collimator import AcceptPolicy
+    from gcp_collimator.features import estimate_transforms
+
+    scene.transform_source = "features"
+    scene.series_masters["camA"] = "camA/epoch0.png"
+    scene.features.min_inliers, scene.features.clahe = 8, False
+    names = ["camA/epoch0.png", "camA/epoch1.png", "camA/epoch2.png"]
+    assert not estimate_transforms(scene, names).failed
+    report = match_points(
+        scene, mode="series", transform="features", policy=AcceptPolicy(mode="auto")
+    )
+    assert report.count("accepted") == 12
+    for image in names[1:]:
+        for label in POINTS:
+            assert _error(scene, label, image) < 0.4
+    # a point seen only in the master is predicted elsewhere through the transforms
+    scene.points["P2"].observations = {"camA/epoch0.png": POINTS["P2"]}
+    from gcp_collimator.predict import predict_point
+
+    status = predict_point(
+        NoOrientation(), scene.points["P2"], names, transforms=scene.transforms,
+        references=scene.reference_images(),
+    )  # fmt: skip
+    for name in names[1:]:
+        true = _moved(POINTS["P2"], MOTIONS[name.split("/")[1]])
+        assert status[name].source == "series"
+        assert np.hypot(*(np.array(status[name].predicted) - true)) < 1.0
+    # the prediction came from the features: the stored drift is that transform
+    assert scene.drift["camA/epoch1.png"]["camA/epoch0.png"].source == "features"
+    # the marker-based fit is not run: the feature transforms are still there
+    assert scene.transforms["camA/epoch1.png"].source == "features"
+
+
+def test_an_image_without_a_feature_transform_is_tracked_alone(scene):
+    from gcp_collimator import AcceptPolicy
+
+    scene.transform_source = "features"
+    scene.series_masters["camA"] = "camA/epoch0.png"  # no transform estimated
+    report = match_points(
+        scene, mode="series", transform="features", policy=AcceptPolicy(mode="auto")
+    )
+    assert report.count("accepted") == 12 and not report.drifts
+    assert not scene.transforms  # nothing is fitted from markers in this mode

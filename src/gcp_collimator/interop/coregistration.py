@@ -10,7 +10,7 @@ afterwards by the reader; nothing here changes a stored measurement
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any
 
@@ -53,6 +53,9 @@ def _transform(drift: Drift) -> dict[str, Any]:
         "matrix": _rows(drift.matrix),
         "matrix_opencv": _rows(to_opencv(drift.matrix)),
         "params": transform_params(drift),
+        "source": drift.source or "markers",
+        "method": drift.method or None,
+        "coverage": _num(drift.coverage),
         "robust": drift.robust,
         "n_points": drift.n,
         "n_inliers": drift.n_inliers,
@@ -115,19 +118,41 @@ def _image(
     elif drift is not None:
         out["transform"] = _transform(drift)
     else:
-        out["reason"] = (
-            "no master or measured image in the series"
-            if reference is None
-            else "no marker measured in both this image and the master"
-        )
+        if project.transform_source == "off":
+            out["reason"] = "the transformation source is off"
+        elif project.transform_source == "features":
+            out["reason"] = (
+                "no master image in the series"
+                if reference is None
+                else "no image-feature transform (too few inliers, or not estimated)"
+            )
+        else:
+            out["reason"] = (
+                "no master or measured image in the series"
+                if reference is None
+                else "no marker measured in both this image and the master"
+            )
     return out
 
 
 def build(project: Project, image_sizes: ImageSizes) -> dict[str, Any]:
-    """Coregistration of every image of `image_sizes`, fitted from the markers now."""
+    """Coregistration of every image of `image_sizes`, by the project's source.
+
+    Markers: fitted from the markers now. Image features: the stored transforms (the
+    estimation is a separate job). Off: none, every image is listed with a null.
+    """
     names = sorted(image_sizes)
-    fresh = replace(project, transforms={}, transform_reference={})
-    coregister(fresh, names)
+    if project.transform_source == "features":
+        fresh = replace(
+            project,
+            transforms={
+                n: d for n, d in project.transforms.items() if n in image_sizes
+            },
+            transform_reference=dict(project.transform_reference),
+        )
+    else:
+        fresh = replace(project, transforms={}, transform_reference={})
+        coregister(fresh, names)
     references = fresh.reference_images()
     series: dict[str, Any] = {}
     for key, members in sorted(group_series(names).items()):
@@ -148,9 +173,13 @@ def build(project: Project, image_sizes: ImageSizes) -> dict[str, Any]:
         "direction": "image_to_master",
         "description": DESCRIPTION,
         "pixel_convention": PIXEL_CONVENTION,
+        "transformation_source": project.transform_source,
         "model": project.drift_model,
         "robust": project.drift_robust,
         "tolerance_px": project.drift_tolerance_px,
+        "features": asdict(project.features)
+        if project.transform_source == "features"
+        else None,
         "series": series,
     }
 
