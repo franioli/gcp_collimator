@@ -235,6 +235,16 @@ Notes:
 Images in one folder per camera (`p2/…`). Measure the points in one epoch, then find
 them in the others: [matching guide, series project](matching_guide.md#4-series-project-a-fixed-camera-over-time).
 
+### Filter the images by a point
+
+The Images table (Points view) and the Epochs table (Series view) have a **point** filter, like
+Metashape's *Filter Photos by Markers*. With a point selected, choose *point measured* (a manual
+measurement or an accepted match), *match waiting for review*, *match rejected*, *point not measured*
+or *all images*; each option shows its count. Only those images are listed, **N** and **P** step
+through them, and **Ctrl+A** selects them all: for example to remove the point from the images where
+its match was rejected, or to review the pending ones. The filter follows the active point and is
+shared by the two tables.
+
 ### C2. Find the poor images first (series)
 
 Fog, blur, haze, low light and washed-out frames are useless for tracking and coregistration.

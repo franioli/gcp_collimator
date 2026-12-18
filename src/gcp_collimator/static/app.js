@@ -746,6 +746,42 @@ function updateHintChip(pane) {
 const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 // -------------------------------------------------------------------- lists
+// Filter of the Images and Epochs tables by the state of the active point (like Filter Photos by
+// Markers): measured (manual or accepted), match waiting for review, match rejected, not measured.
+const MARKER_FILTERS = [
+  ["all", "all images"], ["measured", "point measured"], ["pending", "match waiting for review"],
+  ["rejected", "match rejected"], ["none", "point not measured"],
+];
+function markerState(name) {
+  const m = pendingOf()[name];
+  return { measured: !!statusOf(name).measured, pending: !!(m && m.status === "pending"), rejected: !!(m && m.status === "rejected") };
+}
+function passesMarkerFilter(name) {
+  const f = S.markerFilter;
+  if (!f || f === "all" || !S.label || !S.detail) return true;
+  const s = markerState(name);
+  return f === "measured" ? s.measured : f === "pending" ? s.pending : f === "rejected" ? s.rejected : !s.measured;
+}
+function renderMarkerFilters() {
+  const names = S.images.map((im) => im.name);
+  const counts = { all: names.length, measured: 0, pending: 0, rejected: 0, none: 0 };
+  if (S.label && S.detail) for (const n of names) {
+    const s = markerState(n);
+    counts.measured += s.measured; counts.pending += s.pending; counts.rejected += s.rejected; counts.none += !s.measured;
+  }
+  for (const sel of document.querySelectorAll(".marker-filter")) {
+    sel.replaceChildren(...MARKER_FILTERS.map(([v, t]) => new Option(v === "all" || !S.label ? t : `${t} (${counts[v]})`, v)));
+    sel.value = S.markerFilter || "all";
+    sel.disabled = !S.label;
+    sel.title = S.label ? `the state of ${S.label} in each image` : "select a point first";
+  }
+}
+document.addEventListener("change", (e) => {
+  if (!e.target.classList || !e.target.classList.contains("marker-filter")) return;
+  S.markerFilter = e.target.value;
+  renderImages(); // also redraws the Epochs table
+});
+
 function statusOf(name) {
   return (S.detail && S.detail.status[name]) || {};
 }
@@ -818,6 +854,7 @@ function navList() {
   const only = navSeries();
   const names = S.images.filter((im) => {
     if (only && im.series !== only) return false;
+    if (!passesMarkerFilter(im.name)) return false;
     if (!filter || !im.oriented) return true;
     const st = statusOf(im.name);
     return st.measured || st.predicted || (st.epipolar && st.epipolar.length);
@@ -1078,6 +1115,7 @@ function renderImages() {
   updateMasterButton();
   renderScopeEpochs();
   if (reviewMode() === "epoch") renderReview(); // the epoch is the active image
+  renderMarkerFilters();
   markSortHeader($("images"), IMG_SORT);
   const body = $("images").tBodies[0];
   body.replaceChildren();
@@ -2846,7 +2884,7 @@ function sortedEpochs() {
   if (!d || d.key !== S.scope) return [];
   const { key, dir } = S.epochSort;
   // no value sorts last, whatever the direction
-  return [...d.images].sort((a, b) => {
+  return [...d.images].filter((im) => passesMarkerFilter(im.name)).sort((a, b) => {
     const va = epochValue(a, key), vb = epochValue(b, key);
     if (va == null || vb == null) return (va == null) - (vb == null) || byLabel(a.name, b.name);
     const c = typeof va === "string" ? byLabel(va, vb) : va - vb;
@@ -2871,8 +2909,9 @@ function renderScopeEpochs() {
   if (!d || d.key !== S.scope) { $("scope-epochs-count").textContent = ""; return; }
   const current = activePane().name;
   const chosen = new Set(S.imgSel); // Ctrl+A in this table: the epochs fill the windows
-  $("scope-epochs-count").textContent = countText(d.images.length, d.images.filter((im) => chosen.has(im.name)).length);
-  for (const im of sortedEpochs()) {
+  const rows = sortedEpochs();
+  $("scope-epochs-count").textContent = countText(rows.length === d.images.length ? `${rows.length}` : `${rows.length} of ${d.images.length}`, d.images.filter((im) => chosen.has(im.name)).length);
+  for (const im of rows) {
     if (!S.byName[im.name]) continue; // removed since the series data was loaded
     const tr = document.createElement("tr");
     tr.className = (im.name === current ? "active " : "") + (chosen.has(im.name) ? "sel" : "");

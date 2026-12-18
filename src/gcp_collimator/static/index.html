@@ -86,6 +86,11 @@
     </section>
     <section id="images-section" data-block="images" aria-labelledby="h-images">
       <h2 id="h-images">Images <span id="images-count" class="muted small"></span> <span id="active-label" class="muted"></span></h2>
+      <div class="images-bar">
+        <label class="option small" title="Show only the images where the selected point is measured, waiting for review or rejected (like Filter Photos by Markers). Ctrl+A then selects the images shown; N and P step through them.">point
+          <select class="marker-filter" aria-label="Show the images by the state of the selected point"></select>
+        </label>
+      </div>
       <div id="series-filter-row" class="images-bar" hidden>
         <label class="option small">series
           <select id="series-filter" aria-label="Show the images of one series"></select>
@@ -162,6 +167,11 @@
     </section>
     <section id="scope-epochs-section" data-block="series-epochs" aria-labelledby="h-scope-epochs">
       <h2 id="h-scope-epochs">Epochs <span id="scope-epochs-count" class="muted small"></span></h2>
+      <div class="images-bar">
+        <label class="option small" title="Show only the epochs where the selected point is measured, waiting for review or rejected. Ctrl+A then selects the epochs shown, e.g. to remove the point from them.">point
+          <select class="marker-filter" aria-label="Show the epochs by the state of the selected point"></select>
+        </label>
+      </div>
       <div id="quality-bar" class="buttons">
         <button id="btn-quality" type="button" class="secondary" title="Measure the quality of the images of this series (blur, fog and haze, low light, washed out) and score each against the others of the series: 0 is typical, negative is worse. Takes a few seconds per hundred images.">Assess quality</button>
         <label class="small" title="images scored below this are reject candidates (the default is about the worst tenth of an archive with bad images in it)">reject below <input type="number" id="quality-below" step="0.1" style="width: 5em"></label>
